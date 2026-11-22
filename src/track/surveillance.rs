@@ -248,6 +248,10 @@ impl Track for SurveillanceTrack {
         "lineage surveillance"
     }
 
+    fn locus(&self, region: &crate::Region) -> Option<String> {
+        crate::track::axis::time_locus(region, self.time_decimals)
+    }
+
     fn height(&self, _scale: &Scale) -> f64 {
         self.height
     }

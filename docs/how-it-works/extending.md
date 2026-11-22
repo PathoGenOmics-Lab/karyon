@@ -100,6 +100,7 @@ may paint in, and clips it there.
 | `on_coordinates()` | whether the track is laid on the shared coordinate axis | `true` |
 | `notes(&Region, px_per_bp, &Theme)` | what the track leaves off the page at this zoom, a sentence each, which `Figure::notes()` gathers and the command line prints | none |
 | `footnotes(&Region, px_per_bp, &Theme)` | what a reader of the figure has to be told to read the track as drawn, a sentence each, which the figure writes under the band, broken to its width, and `Figure::footnotes()` gathers for the command line to print as well | none |
+| `locus(&Region)` | the window as the track writes it where that is not the window's own `chr1:1-1000`, which the figure's title, its description and the locus at its top right take from the first track giving one: a ruler or a track of a continuous time kept to decimals gives `year:2015.25-2015.5` for the thousandths it is drawn over | `None` |
 | `draw(&mut DrawContext)` | the marks | required |
 
 Return `false` from `on_coordinates` only when the track's x is not the

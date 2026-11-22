@@ -1852,6 +1852,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A figure over a continuous time is titled and described in its own units,
+  `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
+  `/Title` and `/Subject`, as its ruler counts the times. The time is drawn
+  over thousandths of its unit, and the figure named itself by those,
+  `year:2015251-2015501` over a table from 2015.25 to 2015.5 and
+  `time:2020001-2020751` over one from 2020 to 2020.75, a span one off at
+  each end of what it stands for. `Track::locus` gives the window as a track
+  writes it, which a counting `AxisTrack` with decimals and a
+  `PhylodynamicTrack` or `SurveillanceTrack` with `time_decimals` do, and a
+  figure takes the first one given, with or without a ruler.
 - A FASTA of several slices of one sequence, as `samtools faidx ref.fa
   chr1:101-200 chr1:1-50` writes, answers a window between them, or past
   them all, as a window past one slice is answered: `its slices of chr1 hold

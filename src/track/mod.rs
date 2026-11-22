@@ -585,6 +585,19 @@ pub trait Track: Send + Sync {
         self.on_coordinates()
     }
 
+    /// How this track writes the window, where it writes it otherwise than
+    /// the window's own `chr1:1-1000`: the figure's title, its description
+    /// and the locus at its top right take it from the first track that
+    /// gives one.
+    ///
+    /// `None` by default. A ruler and a track of a continuous time kept to
+    /// decimals give the times they count, so a figure in decimal years from
+    /// 2015.25 to 2015.5, drawn over the thousandths 2,015,250 to 2,015,500,
+    /// is `year:2015.25-2015.5` where its title said `year:2015251-2015501`.
+    fn locus(&self, _region: &Region) -> Option<String> {
+        None
+    }
+
     /// Whether a stretch the figure [shades](crate::Figure::shade) is drawn
     /// across this band.
     ///

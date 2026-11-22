@@ -533,7 +533,7 @@ impl Figure {
     /// window every figure is given, which for a tree was a placeholder the
     /// command line made up.
     fn document_name(&self) -> String {
-        let region = self.names_region().then(|| self.region.to_string());
+        let region = self.names_region().then(|| self.locus());
         match (&self.title, region) {
             (Some(title), Some(region)) => format!("{title}, {region}"),
             (Some(title), None) => title.clone(),
@@ -547,6 +547,20 @@ impl Figure {
                 }
             }
         }
+    }
+
+    /// The window as the figure writes it: as the first track that writes
+    /// it otherwise gives it, [`Track::locus`], or as the window writes
+    /// itself, `chr1:1-1000`.
+    ///
+    /// A figure of a continuous time is drawn over thousandths of its unit,
+    /// so its title and its description said `year:2015251-2015501` of a
+    /// table that runs from 2015.25 to 2015.5, under a ruler that said so.
+    fn locus(&self) -> String {
+        self.tracks
+            .iter()
+            .find_map(|track| track.locus(&self.region))
+            .unwrap_or_else(|| self.region.to_string())
     }
 
     /// The alt text: whatever [`Figure::description`] was given, or a
@@ -571,7 +585,7 @@ impl Figure {
             .collect();
         // The window only where something shows it.
         let over = if self.names_region() {
-            format!(" over {}", self.region)
+            format!(" over {}", self.locus())
         } else {
             String::new()
         };
@@ -625,7 +639,7 @@ impl Figure {
             svg.describe(&self.document_name(), &self.document_description());
         }
 
-        let locus = self.region.to_string();
+        let locus = self.locus();
         let (pill_width, pill_height) = locus_pill(&locus, &theme);
         if let Some(title) = &self.title {
             let room = if self.shows_region_label() {
@@ -1596,6 +1610,44 @@ mod tests {
         let svg = Figure::new(region()).show_region_label(false).to_svg();
         assert!(!drawn_text(&svg).contains("chr1:1-1000"));
         assert!(svg.contains("<title id=\"karyon-title\">chr1:1-1000</title>"));
+    }
+
+    /// A continuous time is drawn over thousandths of its unit, and the
+    /// figure named itself by them: `year:2015251-2015501` over a table from
+    /// 2015.25 to 2015.5, under a ruler that read 2015.25 to 2015.5. A ruler
+    /// or a track that counts the time to decimals writes the window as it
+    /// writes the times, in the title, the description and the locus.
+    #[test]
+    fn a_window_of_a_continuous_time_is_written_in_its_units() {
+        let thousandths = Region::new("year", 2_015_250, 2_015_501).unwrap();
+        let named = |figure: Figure| {
+            let svg = figure.to_svg();
+            let title = svg.split("<title id=\"karyon-title\">").nth(1).unwrap();
+            let desc = svg.split("<desc id=\"karyon-desc\">").nth(1).unwrap();
+            (
+                title[..title.find('<').unwrap()].to_string(),
+                desc[..desc.find('<').unwrap()].to_string(),
+            )
+        };
+        let ruler = AxisTrack::new().counting().decimals(3).label("year");
+        let (title, desc) = named(Figure::new(thousandths.clone()).push(ruler));
+        assert_eq!(title, "year:2015.25-2015.5");
+        assert!(desc.contains("over year:2015.25-2015.5,"), "{desc}");
+        // A track of the time says so with no ruler at all.
+        let skyline = crate::PhylodynamicTrack::new(Vec::new()).time_decimals(3);
+        let (title, _) = named(Figure::new(thousandths.clone()).push(skyline));
+        assert_eq!(title, "year:2015.25-2015.5");
+        // The pill at the top right writes it so too.
+        let svg = Figure::new(thousandths.clone())
+            .push(AxisTrack::new().counting().decimals(3))
+            .to_svg();
+        assert!(drawn_text(&svg).contains("year:2015.25-2015.5"), "{svg}");
+        // Whole units, and bases, are written as the window writes itself.
+        let weeks = Region::new("week", 0, 4).unwrap();
+        let (title, _) = named(Figure::new(weeks).push(AxisTrack::new().counting()));
+        assert_eq!(title, "week:1-4");
+        let (title, _) = named(Figure::new(thousandths).push(AxisTrack::new()));
+        assert_eq!(title, "year:2015251-2015501");
     }
 
     #[test]
