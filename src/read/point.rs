@@ -681,6 +681,12 @@ pub struct Associations {
     /// it first names them: `AGE` and `PC1`, where PLINK was given
     /// covariates and not told `hide-covar`.
     pub left_out: Vec<String>,
+    /// What the values measure, by the header's name for their column, as a
+    /// scan's axis is titled: `-log10 p` for p-values, which come back as
+    /// that, and for a column of their logarithm, as REGENIE's `LOG10P` or a
+    /// `-log10(p)`; otherwise the column's own name, `FST` or `score`. `None`
+    /// for a table with no header, which says nothing of what it holds.
+    pub quantity: Option<String>,
 }
 
 impl Associations {
@@ -743,6 +749,7 @@ pub fn association_table(text: &str, region: &Region) -> Result<Associations, Re
         zeros: read.zeros,
         test: read.test,
         left_out: read.left_out,
+        quantity: read.quantity,
     })
 }
 
@@ -764,6 +771,8 @@ pub struct GenomeAssociations {
     pub test: Option<String>,
     /// The tests whose rows are left out, as [`Associations::left_out`].
     pub left_out: Vec<String>,
+    /// What the values measure, as [`Associations::quantity`].
+    pub quantity: Option<String>,
 }
 
 /// Reads every row of an association table, on every sequence, for a scan
@@ -810,6 +819,7 @@ pub fn genome_associations(text: &str) -> Result<GenomeAssociations, ReadError> 
         zeros: read.zeros,
         test: read.test,
         left_out: read.left_out,
+        quantity: read.quantity,
     })
 }
 
@@ -849,6 +859,8 @@ struct Read<'t> {
     /// The test drawn of several, and the others, left out.
     test: Option<String>,
     left_out: Vec<String>,
+    /// What the values measure, by the header.
+    quantity: Option<String>,
 }
 
 /// Reads the rows `rows` asks for out of an association table.
@@ -983,6 +995,7 @@ fn association_rows<'t>(text: &'t str, rows: Rows<'_>) -> Result<Read<'t>, ReadE
         zeros,
         test: None,
         left_out: Vec::new(),
+        quantity: named.map(|name| measured(name, p_values)),
     })
 }
 
@@ -1149,6 +1162,8 @@ struct Wide {
     /// The column naming the test each row is, `TEST` as PLINK, PLINK 2 and
     /// REGENIE write it.
     test: Option<usize>,
+    /// What the value column measures, by its name.
+    quantity: String,
 }
 
 impl Wide {
@@ -1213,6 +1228,7 @@ impl Wide {
             p_values,
             id,
             test: find(&["test"]),
+            quantity: measured(names[value].trim(), p_values),
         })
     }
 
@@ -1311,6 +1327,7 @@ impl Wide {
             zeros: read.iter().filter(|row| row.zero).count(),
             points: read.iter().map(|row| (row.sequence, row.point)).collect(),
             p_values: self.p_values,
+            quantity: Some(self.quantity.clone()),
             test: drawn.map(|at| tests[at].to_string()),
             left_out: match drawn {
                 Some(at) => tests
@@ -1378,6 +1395,31 @@ struct WideRow<'t> {
     test: Option<usize>,
     name: Option<&'t str>,
     zero: bool,
+}
+
+/// What a column of values measures, as a scan's axis is titled: `-log10 p`
+/// for p-values, which are drawn as that, and for a column of their logarithm
+/// already taken; any other column's own name, as written.
+fn measured(name: &str, p_values: bool) -> String {
+    if p_values || names_minus_log10_p(name) {
+        "-log10 p".to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+/// Whether a column name says it holds `-log10` of a p-value: REGENIE's
+/// `LOG10P`, which REGENIE defines as that, and a name that writes the minus,
+/// as `-log10(p)`, `mlog10p` and `neglog10p` do. A name such as
+/// `log10_pvalue` does not say which sign it is, and keeps its own name.
+fn names_minus_log10_p(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    let squashed: String = lower.chars().filter(char::is_ascii_alphanumeric).collect();
+    let minus = lower.starts_with('-')
+        || ["m", "n", "neg", "minus"]
+            .iter()
+            .any(|sign| squashed.starts_with(&format!("{sign}log")));
+    squashed == "log10p" || (minus && squashed.contains("log") && squashed.contains('p'))
 }
 
 /// Whether a column name says it holds p-values, or q-values, which a scan
@@ -2276,6 +2318,44 @@ locus\t0.4
         assert_eq!(table.zeros, 2);
         assert!((table.points[0].value - 307.652_655_568_588_8).abs() < 1e-9);
         assert_eq!(genome_associations(zero).unwrap().zeros, 2);
+    }
+
+    /// What a scan's values measure is what its header calls them: a
+    /// REGENIE scan holds -log10 p as a PLINK one does once converted, and
+    /// an FST or a score is called what it is. Only p-values were titled, so
+    /// a REGENIE scan across a genome read off no title beside a PLINK one
+    /// titled -log10 p, and an FST was a column of numbers with no name.
+    #[test]
+    fn a_scan_says_what_its_values_measure_by_its_header() {
+        let region = Region::parse("1:1-1000").unwrap();
+        let quantity = |table: &str| association_table(table, &region).unwrap().quantity;
+        let regenie = "CHROM GENPOS ID ALLELE0 ALLELE1 A1FREQ N TEST BETA SE CHISQ LOG10P EXTRA\n\
+                       1 150 rs1 A G 0.1 900 ADD 0.1 0.01 3.2 7.5 NA\n";
+        assert_eq!(quantity(regenie).as_deref(), Some("-log10 p"));
+        assert_eq!(
+            genome_associations(regenie).unwrap().quantity.as_deref(),
+            Some("-log10 p")
+        );
+        let plink = "CHR SNP BP A1 P\n1 rs1 150 A 0.5\n";
+        assert_eq!(quantity(plink).as_deref(), Some("-log10 p"));
+        for (name, measured) in [
+            ("FST", "FST"),
+            ("score", "score"),
+            ("-log10(p)", "-log10 p"),
+            ("mlog10p", "-log10 p"),
+            ("neglog10p", "-log10 p"),
+            ("pvalue", "-log10 p"),
+            ("log10_pvalue", "log10_pvalue"),
+            ("P_log10", "P_log10"),
+            ("PIP", "PIP"),
+        ] {
+            let three = format!("chrom\tpos\t{name}\n1\t100\t0.5\n");
+            assert_eq!(quantity(&three).as_deref(), Some(measured), "{name}");
+            let two = format!("pos\t{name}\n100\t0.5\n");
+            assert_eq!(quantity(&two).as_deref(), Some(measured), "{name}");
+        }
+        // A table with no header says nothing of what it holds.
+        assert_eq!(quantity("1\t100\t2.5\n"), None);
     }
 
     #[test]

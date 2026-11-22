@@ -742,8 +742,12 @@ column holds:
   written as 0 has no logarithm, and is drawn at 307.65, as high as a double
   reaches, with a note saying how many tests are there.
 - **Anything else** is drawn as written, in the units `--threshold` is given
-  in. A name that mentions a logarithm, as `LOG10P`, `-log10(p)` and
-  `mlog10p` do, is always read as one already taken.
+  in, and the axis is titled with the column's own name, as `FST` or `score`.
+  A name that mentions a logarithm, as `LOG10P`, `-log10(p)` and `mlog10p` do,
+  is always read as one already taken, and one that says it is minus the
+  logarithm of a p-value, as those three do, is titled `-log10 p`, as a column
+  of p-values is, so a REGENIE scan reads off the title and the ceiling of a
+  PLINK one beside it. A table with no header has no title.
 
 A table with no header says nothing about its values. If every one of them lies
 between 0 and 1 it is refused, since that is how p-values look and drawn as

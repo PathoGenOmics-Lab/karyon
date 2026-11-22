@@ -254,8 +254,9 @@ fn said_for(kind: args::Kind, flag: &str) -> Option<&'static str> {
 "
         }
         (Kind::Manhattan, "--label") => {
-            "    --label <TEXT>       the name in the left gutter. A column of p-values is
-                         titled -log10 p under it already
+            "    --label <TEXT>       the name in the left gutter. The axis is titled under
+                         it by the table's header already: -log10 p for
+                         p-values and LOG10P, or the column's own name, FST
 "
         }
         (Kind::CopyNumber, "--sample") => {
@@ -1344,8 +1345,10 @@ mod tests {
         assert!(!scan.contains("phylogeny"), "{scan}");
         assert!(scan.contains("p = 5e-8"), "{scan}");
         // A --label of -log10 p printed the title twice, and the help did not
-        // say the axis has one.
-        assert!(scan.contains("titled -log10 p under it already"), "{scan}");
+        // say the axis has one, nor that it is the header's.
+        assert!(scan.contains("titled under"), "{scan}");
+        assert!(scan.contains("-log10 p for"), "{scan}");
+        assert!(scan.contains("p-values and LOG10P"), "{scan}");
         // `--max` is a top on one track, both ends on another and a colour on
         // a third, and each is told only its own.
         let windows = help_on("windows").unwrap();

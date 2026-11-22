@@ -485,7 +485,7 @@ Association statistics: one point per test, height by significance, a line where
 | `.axis(QuantitativeAxis::new())` | Replaces the value axis | automatic |
 | `.color("#9ca3af")` | Colour of points below the line | theme muted grey |
 | `.significant_color("#d55e00")` | Colour of points at or above it | a palette colour |
-| `.axis_title("-log10 p")` | What the axis measures, under the track's name (set by the command line for a file of p-values); left out where the name says the same | none |
+| `.axis_title("-log10 p")` | What the axis measures, under the track's name (set by the command line from the table's header: `-log10 p` for p-values and `LOG10P`, otherwise the column's own name); left out where the name says the same | none |
 | `.unit("x")` | Suffix after the top number, for a unit written as a symbol | none |
 | `.show_scale(false)` | Shows or hides the value axis | shown |
 | `.linkage(lead, r2)` | Colours each point by its r² with the lead variant at `lead`, 0-based, in LocusZoom's five bins, and draws the lead as a purple diamond with its position over it (`--ld`) | one colour |
@@ -497,7 +497,7 @@ Association statistics: one point per test, height by significance, a line where
 
 There is no default threshold, on purpose, and `significant()` returns nothing until there is one. `genome_wide_threshold` is a Bonferroni correction for a million independent tests: the convention in human GWAS, and often the wrong number elsewhere, because the right one follows from how many independent tests were really run, and a shorter genome or stronger linkage leaves far fewer than a million.
 
-`Association::from_p_value` converts a p-value to `-log10(p)`; `Association::new` plots the value as it is. The command line reads the header: a column named as p-values are, `P`, `pvalue`, `p_wald` and the like, is drawn as `-log10` with the axis saying so, and `--threshold` is then a p-value too; any other column, `-log10(p)` or another score, is drawn as written with a `--threshold` in the same units. [The association table](../guide/formats.md#the-association-table) has the whole rule. In Rust, name what the axis measures with `axis_title`.
+`Association::from_p_value` converts a p-value to `-log10(p)`; `Association::new` plots the value as it is. The command line reads the header: a column named as p-values are, `P`, `pvalue`, `p_wald` and the like, is drawn as `-log10` with the axis saying so, and `--threshold` is then a p-value too; any other column, `-log10(p)` or another score, is drawn as written with a `--threshold` in the same units, under its own name, or under `-log10 p` where the name says it is one, as REGENIE's `LOG10P` does. `read::point::association_table` says what the axis is titled in `quantity`. [The association table](../guide/formats.md#the-association-table) has the whole rule. In Rust, name what the axis measures with `axis_title`.
 
 Points are small on purpose, since the plot is read as a texture with towers in it, and a hit gets a ring rather than a bigger disc.
 

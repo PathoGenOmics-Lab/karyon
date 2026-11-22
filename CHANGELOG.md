@@ -1852,6 +1852,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A scan's axis is titled by what its table's header calls the values:
+  `-log10 p` for p-values and for a column of their logarithm, as REGENIE's
+  `LOG10P` and a `-log10(p)` are, and otherwise the column's own name, `FST`
+  or `score`. Only a column of p-values was titled, so a REGENIE scan beside a
+  PLINK one read off no title, and on its own ceiling under `--same-scale`,
+  though both are -log10 p, and an FST was a column of numbers named nowhere
+  in the figure. A table with no header is still untitled.
+  `Associations::quantity` and `GenomeAssociations::quantity` say what the
+  axis is titled.
 - A PLINK, PLINK 2 or REGENIE table that tests each variant several ways is
   drawn from `ADD`, the variant's additive test, and the command names the
   tests it left out: `covar.PHENO1.glm.linear: its ADD test is drawn, and its

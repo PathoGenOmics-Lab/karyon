@@ -2640,10 +2640,12 @@ struct Spread {
 
 /// What a track across a whole genome holds, by its kind.
 enum Spreading {
-    /// A scan's points on each sequence, 0-based on it.
+    /// A scan's points on each sequence, 0-based on it, whether they were
+    /// p-values, and what they measure, as its axis is titled.
     Scan {
         sequences: Vec<(String, Vec<crate::Association>)>,
         p_values: bool,
+        quantity: Option<String>,
     },
     /// A signal painted on each sequence from its base nought, and how far
     /// its rows reach there.
@@ -2756,6 +2758,7 @@ impl Spread {
             Spreading::Scan {
                 sequences,
                 p_values,
+                quantity,
             } => {
                 let points: Vec<crate::Association> = sequences
                     .iter()
@@ -2767,8 +2770,8 @@ impl Spread {
                     })
                     .collect();
                 let mut track = ManhattanTrack::new(points).bands(genome.boundaries());
-                if p_values {
-                    track = track.axis_title("-log10 p");
+                if let Some(quantity) = quantity {
+                    track = track.axis_title(quantity);
                 }
                 let mut track = thresholded(track, spec, p_values, &path)?;
                 if let Some(height) = spec.height {
@@ -3072,6 +3075,7 @@ fn spread_of(
             Spreading::Scan {
                 sequences: gathered(invocation, read.sequences),
                 p_values: read.p_values,
+                quantity: read.quantity,
             }
         }
         Kind::Coverage => {
@@ -8568,9 +8572,11 @@ fn built(
                 }
                 track = track.recombination(rates);
             }
-            // Drawn as -log10, and the axis says so, since the file said p.
-            if table.p_values {
-                track = track.axis_title("-log10 p");
+            // What the values measure, as the header names their column:
+            // -log10 p for p-values, drawn as that, and for REGENIE's LOG10P,
+            // and a column's own name, FST, for anything else.
+            if let Some(quantity) = &table.quantity {
+                track = track.axis_title(quantity);
             }
             let mut track = thresholded(track, spec, table.p_values, &path)?;
             if let Some(height) = height {
@@ -11541,6 +11547,60 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
             build_files(&invocation(line), &mut held, |_, _| None).unwrap();
             assert_eq!(held.notes, [said], "{line}");
         }
+    }
+
+    /// A scan's axis is titled by what its header calls the values: REGENIE's
+    /// LOG10P is -log10 p, as a PLINK scan's p-values are once drawn, over a
+    /// place and across a genome, and an FST is an FST. Only a column of
+    /// p-values was titled, and the gutter said the file's name alone.
+    #[test]
+    fn a_scan_is_titled_by_what_its_header_calls_its_values() {
+        let mut held = Held::new();
+        held.insert(
+            "step2.regenie",
+            "CHROM GENPOS ID ALLELE0 ALLELE1 A1FREQ N TEST BETA SE CHISQ LOG10P EXTRA\n\
+             1 150 rs1 A G 0.1 900 ADD 0.1 0.01 3.2 7.5 NA\n\
+             1 480 rs2 A G 0.1 900 ADD 0.1 0.01 3.2 0.5 NA\n",
+        );
+        held.insert(
+            "plink.assoc",
+            "CHR SNP BP A1 P\n1 rs1 150 A 3e-8\n1 rs2 480 A 0.3\n",
+        );
+        held.insert("fst.tsv", "chrom\tpos\tFST\n1\t150\t0.52\n1\t480\t0.08\n");
+        held.insert("bare.tsv", "1\t150\t3.5\n1\t480\t0.5\n");
+        let titles = |held: &mut Held, line: &str| -> Vec<String> {
+            let svg = build_files(&invocation(line), held, |_, _| None).unwrap();
+            svg.split("<text")
+                .skip(1)
+                .filter(|text| text.contains("font-size=\"10.5\" text-anchor=\"end\">"))
+                .filter_map(|text| {
+                    text.split_once('>')?
+                        .1
+                        .split_once('<')
+                        .map(|(t, _)| t.to_string())
+                })
+                .filter(|text| text.parse::<f64>().is_err())
+                .collect()
+        };
+        for place in ["1:1-600 ", ""] {
+            for (file, title) in [
+                ("step2.regenie", "-log10 p"),
+                ("plink.assoc", "-log10 p"),
+                ("--manhattan fst.tsv", "FST"),
+            ] {
+                let line = format!("{place}{file}");
+                assert_eq!(titles(&mut held, &line), [title], "{line}");
+            }
+        }
+        assert!(titles(&mut held, "1:1-600 --manhattan bare.tsv").is_empty());
+        // Two scans of one quantity, from two tools, share a ceiling.
+        let shared = build_files(
+            &invocation("1:1-600 step2.regenie plink.assoc --same-scale"),
+            &mut held,
+            |_, _| None,
+        )
+        .unwrap();
+        assert!(shared.contains(">-log10 p</text>"), "{shared}");
     }
 
     /// PLINK 2 given covariates and named on its own: each variant's own
