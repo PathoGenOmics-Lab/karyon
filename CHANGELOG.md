@@ -1852,6 +1852,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- PLINK 2's own name for a binary trait's results, `.glm.logistic.hybrid`,
+  is drawn as a scan when it is named on its own, as `.glm.logistic` and
+  `.glm.firth` are. It is what `--glm` writes by default, and it was looked up
+  as a gene. A file named on its own whose ending says nothing karyon knows,
+  as a `.narrowPeak` or a `.cov`, is answered as a `.tsv` is, `p.narrowPeak:
+  its name does not say what it holds; put its track before it`, where it was
+  answered as no gene and no sequence and told to add the annotation that
+  names it. A word is still a gene or a sequence first, and only a word no
+  file of the figure names is asked whether it is a file.
 - `ManhattanTrack::threshold_label` counts the same written before the
   threshold or after it. `threshold` cleared it, so
   `.threshold_label("suggestive").threshold(5.0)` drew a line that said `5`;

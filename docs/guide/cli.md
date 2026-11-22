@@ -80,7 +80,7 @@ Four rules cover every command:
 | `.aln`, `.afa` | an alignment (`--msa`) |
 | `.nwk`, `.newick`, `.tree`, `.treefile` | a phylogeny (`--tree`) |
 | `.paf` | synteny (`--synteny`) |
-| `.assoc`, `.glm.linear`, `.regenie` | an association scan (`--manhattan`) |
+| `.assoc`, `.qassoc`, `.assoc.linear`, `.assoc.logistic`, `.glm.linear`, `.glm.logistic`, `.glm.logistic.hybrid`, `.glm.firth`, `.regenie` | an association scan (`--manhattan`) |
 | `.cns`, `.seg` | copy number (`--copy-number`), from CNVkit, or the table IGV and GISTIC2 read; a `.seg` of log ratios needs `--ploidy` |
 | `.ld`, `.bedpe` | pairs of positions (`--pairs`) |
 | `.hic` | a contact map (`--pairs`), read through its index at one resolution |
@@ -91,7 +91,10 @@ Any of these may end in `.gz`, except the four read through their index,
 which are read as they are written and not out of a `.gz`. A name that could
 be several things, `.tsv` or `.txt`, needs its track's flag, except the
 genetic maps HapMap and the imputation panels ship, whose names say what they
-are.
+are. So does a file whose ending says nothing karyon knows, as `.narrowPeak`
+or `.cov`: named on its own it is taken for a place, a gene or a sequence, and
+where no file of the figure names one so, the answer asks for its track as it
+does for a `.tsv`.
 
 An option and its value may be written as two words or joined by `=`, as
 `--label depth` or `--label=depth`.

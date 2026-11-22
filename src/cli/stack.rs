@@ -138,6 +138,13 @@ pub enum BuildError {
         /// The locus that was asked for.
         region: String,
     },
+    /// A word named as a place that is no gene and no sequence, and is a file
+    /// the figure can open: a file named on its own whose name does not say
+    /// what it holds, as `.narrowPeak` or a `.cov` does not.
+    Unplaced {
+        /// The word, which is the file's name.
+        path: String,
+    },
     /// A place named by a word that no file of the figure names.
     Nowhere {
         /// The word.
@@ -754,6 +761,11 @@ impl fmt::Display for BuildError {
                 }
                 Ok(())
             }
+            BuildError::Unplaced { path } => write!(
+                f,
+                "{path}: its name does not say what it holds; put its track before it, as \
+                 --matrix {path} or --manhattan {path}, or give it to a track as --traits {path}"
+            ),
             BuildError::Nowhere {
                 name,
                 held,
@@ -4751,6 +4763,11 @@ fn frameshift(rows: &[read::interval::CdsRow], strand: crate::Strand) -> Option<
 
 /// The refusal of a name no file of the figure has, with the genes named
 /// nearly the same and the sequences each file does name.
+///
+/// A name that is a file the figure can open is refused as a file whose name
+/// does not say what it holds, as a `.tsv` is: a `.narrowPeak` or a `.cov`
+/// named on its own was looked up as a gene, and the answer said to add an
+/// annotation naming it.
 fn nowhere(
     name: &str,
     invocation: &Invocation,
@@ -4758,6 +4775,14 @@ fn nowhere(
     names: &[String],
     annotated: bool,
 ) -> BuildError {
+    if matches!(
+        files.seekable(&Source::Path(std::path::PathBuf::from(name))),
+        Ok(Some(_))
+    ) {
+        return BuildError::Unplaced {
+            path: name.to_string(),
+        };
+    }
     // Read again, and only here, as the empty window's message is: a figure
     // that finds its place has no need to know.
     let mut held: Vec<Naming> = Vec::new();
@@ -12131,6 +12156,51 @@ chr2\t300\t.\tA\tG\t.\t.\t.
             unreachable!("a figure")
         };
         build_files(&invocation, &mut Disk::default(), |_, _| None)
+    }
+
+    /// A file named on its own whose name says nothing karyon knows is a
+    /// file, and is answered as a `.tsv` is, asking for its track, on disk and
+    /// held alike. It was looked up as a gene, and the answer said to add the
+    /// annotation that names it. A word that is no file is still no gene and
+    /// no sequence, and a directory is no file.
+    #[test]
+    fn a_file_named_as_a_place_is_asked_for_its_track() {
+        let dir = Scratch::new("unplaced");
+        let cov = dir.write("sample.cov", b"chr1\t0\t100\t12\n");
+        let peaks = dir.write(
+            "p.narrowPeak",
+            b"chr1\t10\t90\tpeak1\t0\t.\t5\t-1\t-1\t40\n",
+        );
+        let depth = dir.write("depth.bedgraph", b"chr1\t0\t100\t12\n");
+        let said = |path: &str| {
+            format!(
+                "{path}: its name does not say what it holds; put its track before it, as \
+                 --matrix {path} or --manhattan {path}, or give it to a track as --traits {path}"
+            )
+        };
+        for (line, path) in [
+            (format!("chr1:1-100 {cov}"), &cov),
+            (format!("chr1:1-100 {depth} {peaks}"), &peaks),
+            (cov.clone(), &cov),
+        ] {
+            let error = drawn_from_disk(&line).unwrap_err();
+            assert_eq!(error.to_string(), said(path), "{line}");
+        }
+        let mut held = Held::new();
+        held.insert("p.narrowPeak", "chr1\t10\t90\tpeak1\n");
+        held.insert("depth.bedgraph", "chr1\t0\t100\t12\n");
+        let error = held_figure(&mut held, "chr1:1-100 depth.bedgraph p.narrowPeak").unwrap_err();
+        assert_eq!(error.to_string(), said("p.narrowPeak"));
+        // A word that names no file, or names a directory, is a place still.
+        for word in ["rpoX".to_string(), dir.0.display().to_string()] {
+            let error = drawn_from_disk(&format!("chr1:1-100 {depth} {word}")).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .starts_with(&format!("no gene and no sequence is called {word}")),
+                "{error}"
+            );
+        }
     }
 
     /// A BAM was refused, with the samtools command to pipe it through; it is

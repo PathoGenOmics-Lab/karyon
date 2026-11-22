@@ -1306,11 +1306,14 @@ impl Kind {
         if file.contains("genetic_map") {
             return Some(Kind::Recombination);
         }
+        // PLINK 2 names a binary trait's results `.glm.logistic.hybrid`
+        // unless told otherwise, its firth-fallback default.
         for ending in [
             ".assoc.linear",
             ".assoc.logistic",
             ".glm.linear",
             ".glm.logistic",
+            ".glm.logistic.hybrid",
             ".glm.firth",
         ] {
             if file.ends_with(ending) {
@@ -6683,6 +6686,8 @@ mod tests {
             ("pair.paf", Kind::Synteny),
             ("scan.assoc", Kind::Manhattan),
             ("scan.PHENO1.glm.linear", Kind::Manhattan),
+            ("plink2.PHENO1.glm.logistic.hybrid", Kind::Manhattan),
+            ("scan.PHENO1.glm.firth.gz", Kind::Manhattan),
             ("step1.regenie", Kind::Manhattan),
             ("run/SJ.out.tab", Kind::Junctions),
             ("hg38.cytoBand.txt", Kind::Ideogram),
