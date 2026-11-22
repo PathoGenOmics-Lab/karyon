@@ -1852,6 +1852,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A table of windows in the wide form that gives a window twice, or two
+  windows that overlap, is refused, as the long form already was: a heatmap
+  has one cell for each sample in each window. Each was drawn, a window
+  listed twice painted with its second row and counted twice in its tooltip,
+  `S1, 4 of 4 windows called` over a table of two windows. A long table whose
+  samples are numbers, as `isolate 101` and `102`, under a fourth column not
+  headed as a sample, is that shape, and drew its sample names as values on
+  a key running to 102; the refusal names the window and the line, and says
+  that such a table is read as a long one where its fourth column is headed
+  `sample`.
 - A sample sheet and a matrix table read a header written behind a `#`, as
   QIIME writes its mapping file's `#SampleID`, PLINK 2 its `.psam`'s `#IID`,
   and R or pandas a header commented out. It was passed over as a comment

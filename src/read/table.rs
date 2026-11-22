@@ -194,9 +194,9 @@ impl Rows<'_> {
 ///
 /// A line that is neither a window nor the header, a comment or a `track` or
 /// `browser` line; a window whose count of values is not the header's count of
-/// samples, or the first window's where there is no header; and a value that is
-/// not a number and not empty, `.` or `NA`. Of a table in the long form, what
-/// [`long_windows`] refuses.
+/// samples, or the first window's where there is no header; a value that is
+/// not a number and not empty, `.` or `NA`; and a window given twice, or two
+/// that overlap. Of a table in the long form, what [`long_windows`] refuses.
 pub fn windows(text: &str, region: &Region) -> Result<WindowMatrix, ReadError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if is_long(text) {
@@ -288,6 +288,9 @@ fn wide(
     // names its samples by.
     let mut width = 0;
     let mut kept = false;
+    // Each window handed on, with its sequence and its line, for the check
+    // that no window is given twice and no two overlap.
+    let mut given: Vec<(&str, u64, u64, usize)> = Vec::new();
     for (index, raw) in super::split_lines(text).enumerate() {
         let line = index + 1;
         if raw.trim().is_empty() {
@@ -357,13 +360,56 @@ fn wide(
             .map(|(sample, field)| cell(field, sample + 4, line))
             .collect::<Result<Vec<f64>, ReadError>>()?;
         kept = true;
+        given.push((sequence, start, end, line));
         each(sequence, (start, end), cells);
     }
+    tiled(given, width)?;
     Ok(names.unwrap_or_else(|| {
         (0..width)
             .map(|column| format!("column {}", column + 4))
             .collect()
     }))
+}
+
+/// Refuses a window a wide table gives twice, and two windows that overlap,
+/// as the long form refuses them: a heatmap has one cell for each sample in
+/// each window, and neither has one answer. Each was drawn, so a window
+/// listed twice with two values was painted with the second over the
+/// first, and its tooltip counted it twice. `width` is how many values a
+/// window holds: a table of two is the shape of a long table, a sample and
+/// its value to a row, whose samples are numbers and whose fourth column is
+/// not headed as a sample, and the refusal says how to have it read so.
+fn tiled(mut given: Vec<(&str, u64, u64, usize)>, width: usize) -> Result<(), ReadError> {
+    given.sort_unstable();
+    for pair in given.windows(2) {
+        let ((sequence, start, end, _), (next, from, to, line)) = (pair[0], pair[1]);
+        if sequence != next {
+            continue;
+        }
+        if (start, end) == (from, to) {
+            let long = if width == 2 {
+                "; a table of a sample and its value to a row is read as one where its \
+                 fourth column is headed sample"
+            } else {
+                ""
+            };
+            return Err(ReadError::at(
+                line,
+                format!(
+                    "the window {start}-{end} on {sequence} is given a second time, and a \
+                     table of windows gives each window once, with a value for each \
+                     sample{long}"
+                ),
+            ));
+        }
+        if end > from {
+            return Err(ReadError::whole(format!(
+                "two windows on {sequence} overlap, {start}-{end} and {from}-{to}: a heatmap \
+                 has one cell for each sample in each window"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The names a column of samples goes by in the header of a long table.
@@ -635,6 +681,51 @@ mod tests {
         let overlap = "chr1\t0\t100\tS1\t3\nchr1\t50\t150\tS1\t4\n";
         let error = windows(overlap, &region("chr1:1-200")).unwrap_err();
         assert!(error.reason.contains("overlap"), "{}", error.reason);
+    }
+
+    /// A wide table that gives one window twice, or two that overlap, is
+    /// refused as the long form is: each was drawn, a window listed twice
+    /// painted with its second row's values and counted twice in its
+    /// tooltip. A long table whose samples are numbers and whose fourth
+    /// column is headed otherwise is that shape, and drew its sample names
+    /// as values; the refusal says how to have it read as what it is.
+    #[test]
+    fn a_wide_table_gives_each_window_once() {
+        let twice = "chrom\tstart\tend\tS1\tS2\nchr1\t0\t100\t10\t20\n\
+                     chr1\t100\t200\t30\t40\nchr1\t0\t100\t99\t1\n";
+        let error = windows(twice, &region("chr1:1-200")).unwrap_err();
+        assert_eq!(error.line, 4);
+        assert!(
+            error
+                .reason
+                .contains("the window 0-100 on chr1 is given a second time"),
+            "{error}"
+        );
+        let overlap = "chrom\tstart\tend\tS1\tS2\tS3\nchr1\t0\t100\t1\t2\t3\n\
+                       chr1\t50\t150\t4\t5\t6\n";
+        let error = windows(overlap, &region("chr1:1-200")).unwrap_err();
+        assert_eq!(
+            error.reason,
+            "two windows on chr1 overlap, 0-100 and 50-150: a heatmap has one cell for each \
+             sample in each window"
+        );
+        assert!(genome_windows(overlap).is_err());
+        // Isolates named by number, under a header that does not say so.
+        let numbered = "chrom\tstart\tend\tisolate\tdepth\nchr1\t0\t100\t101\t10\n\
+                        chr1\t0\t100\t102\t20\nchr1\t100\t200\t101\t30\n";
+        let error = windows(numbered, &region("chr1:1-200")).unwrap_err();
+        assert!(
+            error.reason.ends_with("its fourth column is headed sample"),
+            "{error}"
+        );
+        let headed = numbered.replace("isolate", "sample");
+        let (spans, rows) = windows(&headed, &region("chr1:1-200")).unwrap();
+        assert_eq!(spans, [(0, 100), (100, 200)]);
+        assert_eq!(rows[1].name, "102");
+        // Windows that only touch tile the sequence, and one on another
+        // sequence is no repeat.
+        let tiled = "chr1\t0\t100\t1\nchr1\t100\t200\t2\nchr2\t0\t100\t3\n";
+        assert_eq!(genome_windows(tiled).unwrap().sequences.len(), 2);
     }
 
     /// Every window of every sequence, wide or long, each sequence in the

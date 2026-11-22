@@ -836,7 +836,7 @@ NC_000962.3  100000  200000  70.4   98.7   0.0
 | Coordinates | 0-based, half-open, as BED; passed through |
 | With an index | read a window at a time, through the `.tbi` that `tabix -s1 -b2 -e3 -0 -S1 windows.tsv.gz` writes for a table with its header on the first line; a long table is read whole, since it names its samples on its rows |
 | Skipped | windows on another sequence or outside the region, and a window that ends where it starts |
-| Refused | a line after the header that is not a window; a window whose count of values differs from the count of samples |
+| Refused | a line after the header that is not a window; a window whose count of values differs from the count of samples; a window given twice, and two windows that overlap, since a heatmap has one cell for each sample in each window |
 
 deepTools' `multiBigwigSummary --outRawCounts` writes the same shape under a
 header of its own, `#'chr' 'start' 'end' 'S01.bam'`, which is read with its hash
@@ -860,7 +860,10 @@ It is told from the wide table by its fourth column, which names a sample:
 the header calls it `sample`, `name` or `id`, or the first window holds a word
 there. A sample with no row in a window is missing there. Two values for one
 sample in one window, and two windows that overlap without being the same
-window, are refused.
+window, are refused. A long table whose samples are numbers, as isolates often
+are, needs the header to call that column a sample: under another name it is
+read as a wide table of two samples, whose second row over a window is refused
+as that window given twice, and the refusal says so.
 
 ### Pairs of positions { #pairs-of-positions }
 
