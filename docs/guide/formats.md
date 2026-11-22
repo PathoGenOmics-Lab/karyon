@@ -982,12 +982,16 @@ alpha,beta,alpha=beta,LRT,p-value
 | | |
 |:--|:--|
 | Read by | `--selection`; `read::series::selection` |
-| Columns | found by name in any case: a `site` or `codon`, where the rows are not the sites in order from 1; the rates as `alpha` and `beta`, `dS` and `dN`, or their ratio as `omega`; the evidence as a `p-value` or a `posterior` |
+| Columns | found by name in any case: a `site` or `codon`, where the rows are not the sites in order from 1; the rates as `alpha` and `beta`, `dS` and `dN`, their ratio as `omega`, or MEME's `alpha` with its `beta-`, `beta+` and `p+`; the evidence as a `p-value` or a `posterior` |
 | Coordinates | sites counted from 1, as HyPhy counts them |
 | Refused | a header with no rates; a site that is not a whole number from 1 |
 
 MEME's two rate classes are drawn where the table names them `beta-`, `beta+`
-and `p+`. A table of posteriors and no p-values, as FUBAR or a Bayes empirical
+and `p+`, as a capsule over each site's mark, coloured by each class's rate
+over `alpha`. MEME's own table writes those and `alpha`, and no `beta`, and is
+read from them: a site there has no ratio of its own, so its mark is drawn in
+the ink of the text, keyed `no ω`, and the strip of ratios under the evidence
+is left out. A table of posteriors and no p-values, as FUBAR or a Bayes empirical
 Bayes writes, is drawn by its posteriors, and `--threshold` is then a posterior.
 Tabs, commas or spaces separate the columns, and an empty value or `NA` is left
 out rather than drawn at nought.

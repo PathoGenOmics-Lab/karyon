@@ -1852,6 +1852,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `--selection` reads HyPhy MEME's own table, as the help and the guide said
+  it did. MEME writes `alpha` and its two classes of nonsynonymous rate,
+  `beta-` and `beta+` weighted by `p-` and `p+`, and no `beta`, so it was
+  refused as a header naming no rates. Each site keeps `alpha` and its
+  classes, drawn as the capsule over its mark against `alpha`, and has no
+  ratio of its own, since the model gives none: a mean of the classes would
+  draw a site under episodic selection, a small share of strong `beta+`, as
+  purifying. `SelectionSite::synonymous_rate` holds a synonymous rate with
+  no nonsynonymous one. A site with no ratio is drawn in the ink of the
+  text, keyed `no ω`, where it took the accent, which is the hue of ω < 1 at
+  its deepest; its tooltip gives its `dS`; and the command leaves out the
+  strip of ratios where no site has one.
 - A table of windows in the wide form that gives a window twice, or two
   windows that overlap, is refused, as the long form already was: a heatmap
   has one cell for each sample in each window. Each was drawn, a window

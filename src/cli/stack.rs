@@ -9619,7 +9619,13 @@ fn built(
             } else {
                 SelectionEvidence::PValue
             };
-            let mut track = SelectionTrack::new(sites).evidence(evidence);
+            // MEME gives a site no ratio of its own, only its two classes of
+            // rate, which the capsules over the evidence draw, so the strip of
+            // ratios under it would be an empty frame and is left out.
+            let ratios = sites.iter().any(|site| site.omega().is_some());
+            let mut track = SelectionTrack::new(sites)
+                .evidence(evidence)
+                .show_effect(ratios);
             if let Some(line) = spec.threshold.map(Threshold::drawn) {
                 track = match evidence {
                     SelectionEvidence::PValue => track.p_threshold(line),
@@ -13048,6 +13054,26 @@ chr2\t300\t.\tA\tG\t.\t.\t.
         let held = [("b.csv", "site,omega,posterior\n1,0.3,0.1\n2,4.0,0.97\n")];
         let (svg, _) = drawn_noting("--selection b.csv --threshold 0.95", &held);
         assert!(svg.unwrap().contains("PP ≥ 0.95"));
+        // MEME's own table, which was refused as naming no rates, is drawn
+        // by its evidence and its classes, and with no strip of ratios,
+        // since it gives a site none.
+        let held = [(
+            "meme.csv",
+            "alpha,beta-,p-,beta+,p+,LRT,p-value\n1.2,0.3,0.9,5.0,0.1,4.5,0.04\n\
+             0.8,0.4,1.0,0.4,0.0,0.0,1.0\n",
+        )];
+        let (svg, _) = drawn_noting("--selection meme.csv", &held);
+        let svg = svg.unwrap();
+        assert!(svg.contains("positive class weight 0.1"), "{svg}");
+        assert!(!svg.contains(">ω 1</text>"), "{svg}");
+        let (fel, _) = drawn_noting(
+            "--selection fel.csv",
+            &[(
+                "fel.csv",
+                "site,alpha,beta,p-value\n1,1.0,0.2,0.8\n2,0.5,3.0,0.01\n",
+            )],
+        );
+        assert!(fel.unwrap().contains(">ω 1</text>"));
     }
 
     /// The basecaller's record of the read drawn puts each base it called
