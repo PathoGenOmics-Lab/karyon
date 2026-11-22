@@ -112,12 +112,14 @@ accept more than one and tell them apart by looking, as the
 
 Before a reader looks at a line, these are dropped: blank lines; lines starting
 with `#` (comments, GFF3 pragmas, the VCF header) or `@` (the SAM header); a
-UCSC `track` or `browser` line, but only one carrying a `key=value`, since a
-sequence may be called `track`; a byte order mark at the start of the file; and
-the carriage return of a Windows line ending. A carriage return on its own ends
-a line as a newline does, as classic Mac OS and Excel for Mac write them. A
-Newick file is the exception: it is read whole, as one tree, though its byte
-order mark is dropped all the same.
+UCSC `track` line, but only one carrying a `key=value`, since a sequence may be
+called `track`; a UCSC `browser` line, as `browser position chr19:1-5000` or
+`browser hide all`, written with spaces and a word second, where a row of a
+sequence called `browser` has a position; a byte order mark at the start of the
+file; and the carriage return of a Windows line ending. A carriage return on
+its own ends a line as a newline does, as classic Mac OS and Excel for Mac
+write them. A Newick file is the exception: it is read whole, as one tree,
+though its byte order mark is dropped all the same.
 
 Fields are split on tabs when a line holds a tab, and on runs of spaces when it
 does not, so tab-separated and space-separated files read the same. A field that

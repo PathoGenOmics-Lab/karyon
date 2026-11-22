@@ -207,6 +207,9 @@ impl std::error::Error for ReadError {}
 /// A UCSC header has to carry a `key=value` to be taken as one, because a
 /// sequence may be called `track`, and in a space separated file its rows are
 /// otherwise indistinguishable from the header and disappear without a word.
+/// A `browser` line carries none, `browser position chr19:49302001-49304701`
+/// or `browser hide all`, and is told from a row of a sequence called
+/// `browser` by [`browser_line`].
 ///
 /// A UTF-8 byte order mark at the very start of the text is dropped. It is a
 /// mark on the file rather than the first character of the first field, and
@@ -222,10 +225,30 @@ pub fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
         .map(|(index, line)| (index + 1, line))
         .filter(|(_, line)| {
             let line = line.trim();
-            let ucsc =
+            let keyed =
                 (line.starts_with("track ") || line.starts_with("browser ")) && line.contains('=');
+            let ucsc = keyed || browser_line(line);
             !line.is_empty() && !line.starts_with('#') && !line.starts_with('@') && !ucsc
         })
+}
+
+/// Whether `line` is one of the `browser` lines a UCSC custom track opens
+/// with, which say where the browser opens and how it draws its own tracks.
+///
+/// None of them carries a `key=value`, so every one was read as a row: UCSC's
+/// own example of a bedGraph, which opens with four, was refused as a file
+/// of three columns. Its second word is a word, `position`, `hide`, `pack`,
+/// where a row of a sequence called `browser` has a position, as in a BED, a
+/// bedGraph, a VCF or a SAM file; and it is written with spaces, so a GFF3 or
+/// GTF row of such a sequence, which puts a word second, keeps its tabs and
+/// stays a row.
+fn browser_line(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    words.next() == Some("browser")
+        && words
+            .next()
+            .is_some_and(|word| word.parse::<u64>().is_err())
+        && !line.contains('\t')
 }
 
 /// Every line of `text`, as written, with its ending taken off: a newline, a
@@ -353,6 +376,38 @@ chr1\t10\t20\t5
             .map(|(_, line)| line)
             .collect();
         assert_eq!(kept, vec!["track 99 100 x", "browser 5 6 y"]);
+    }
+
+    /// UCSC's own example of a bedGraph opens with four `browser` lines, none
+    /// of which carries a `key=value`, and every one was read as a row: the
+    /// file was refused as three columns where a bedGraph has four.
+    #[test]
+    fn a_ucsc_browser_line_is_a_header_and_not_a_row() {
+        let text = "\
+browser position chr19:49302001-49304701
+browser hide all
+browser pack refGene encodeRegions
+browser full altGraph
+#\tcomment line
+track type=bedGraph name=\"BedGraph Format\" visibility=full color=200,100,0
+chr19 49302000 49302300 -1.0
+chr19 49302300 49302600 -0.75
+";
+        let kept: Vec<(usize, &str)> = lines(text).collect();
+        assert_eq!(
+            kept,
+            [
+                (7, "chr19 49302000 49302300 -1.0"),
+                (8, "chr19 49302300 49302600 -0.75")
+            ]
+        );
+        let region = crate::Region::new("chr19", 49_302_000, 49_304_701).unwrap();
+        let spans = signal::spans(text, &region, None).unwrap();
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        // A GFF3 row of a sequence called `browser` puts a word second, as a
+        // browser line does, and keeps its tabs.
+        let row = "browser\tsrc\tgene\t101\t300\t.\t+\t.\tID=g1";
+        assert_eq!(lines(row).count(), 1);
     }
 
     #[test]

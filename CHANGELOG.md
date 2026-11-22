@@ -1852,6 +1852,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A UCSC custom track's `browser` lines, as `browser position
+  chr19:49302001-49304701`, `browser hide all` and `browser pack refGene`,
+  are passed over as its header, where only one carrying a `key=value` was,
+  and none does. UCSC's own example of a bedGraph, which opens with four, was
+  refused by `--coverage`, `line 3: the file began as samtools depth with 3
+  columns, and this line has 4 columns`, and by `--windows` on its first line;
+  it now draws what the same file without them draws. A browser line puts a
+  word second where a row of a sequence called `browser` has a position, and
+  is written with spaces, so a GFF3 row of such a sequence stays a row.
 - A carriage return on its own ends a line, as a newline does, in every file
   read as text: the line ending classic Mac OS wrote and Excel for Mac still
   writes when it saves a CSV or a text file. Such a file was one line, so a
