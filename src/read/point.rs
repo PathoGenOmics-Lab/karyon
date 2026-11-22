@@ -66,6 +66,13 @@ use super::{columns, lines, number, ReadError};
 /// which is `REF` against `ALT` and needs no annotation. Each call keeps its
 /// `REF` and its own `ALT`, which its tooltip writes as `C>T`.
 ///
+/// `bcftools csq` gives a consequence that takes several sites together, as
+/// two changes in one codon, at the first of them and writes `BCSQ=@113` at
+/// each other: such a call takes the consequence at 113 that names its own
+/// site among its changes, read from the row at 113 wherever it is in
+/// `text`. A call pointing to a site `text` does not hold keeps its shape;
+/// [`pointed_window`] says how far to read around a window for it.
+///
 /// The value is the allele fraction, from `AF` in `INFO` when present, and
 /// none when not: a call with no fraction is still a call, and stands full
 /// height, but it is not a fraction of 1, which is what the axis would say.
@@ -89,6 +96,10 @@ pub fn variants(text: &str, region: &Region) -> Result<Vec<Variant>, ReadError> 
         None => consequence(info, alt),
     };
     let mut calls = Vec::new();
+    // The calls `bcftools csq` gives no consequence of their own and points
+    // to the site that has it, `BCSQ=@113`: each call's place in `calls`,
+    // its own 1-based POS, and the sites it points to.
+    let mut pointing: Vec<(usize, u64, Vec<u64>)> = Vec::new();
     for (line, row) in lines(text) {
         let fields = columns(row);
         if fields.len() < 8 {
@@ -135,7 +146,14 @@ pub fn variants(text: &str, region: &Region) -> Result<Vec<Variant>, ReadError> 
             if placeholder(alt) {
                 continue;
             }
-            let category = consequence(info, alt).unwrap_or_else(|| shape(reference, alt));
+            let annotated = consequence(info, alt);
+            if annotated.is_none() {
+                let pointed = pointers(info);
+                if !pointed.is_empty() {
+                    pointing.push((calls.len(), pos + 1, pointed));
+                }
+            }
+            let category = annotated.unwrap_or_else(|| shape(reference, alt));
             let mut call = Variant::new(pos)
                 .category(category)
                 .alleles(reference, *alt);
@@ -145,7 +163,112 @@ pub fn variants(text: &str, region: &Region) -> Result<Vec<Variant>, ReadError> 
             calls.push(call);
         }
     }
+    if !pointing.is_empty() {
+        let pointed = pointed_rows(text, region.seq(), &pointing);
+        for (at, own, targets) in pointing {
+            let found = targets.iter().find_map(|target| {
+                let info = pointed.iter().find(|(pos, _)| pos == target)?.1;
+                compound(info, own)
+            });
+            if found.is_some() {
+                calls[at].category = found;
+            }
+        }
+    }
     Ok(calls)
+}
+
+/// The sites a `BCSQ` points to, 1-based, where it gives no consequence of
+/// its own: `bcftools csq` writes a consequence that takes several sites
+/// together, as two changes in one codon, at the first of them, and `@113`
+/// at each of the others.
+fn pointers(info: &str) -> Vec<u64> {
+    let Some(value) = info_field(info, "BCSQ") else {
+        return Vec::new();
+    };
+    value
+        .split(',')
+        .filter_map(|entry| entry.trim().strip_prefix('@')?.parse::<u64>().ok())
+        .collect()
+}
+
+/// The `INFO` of each row on `sequence` at a site one of `pointing` points
+/// to, with the site, 1-based, wherever the row is in `text`: inside the
+/// window or not, as a window can start between the two changes of a codon.
+fn pointed_rows<'t>(
+    text: &'t str,
+    sequence: &str,
+    pointing: &[(usize, u64, Vec<u64>)],
+) -> Vec<(u64, &'t str)> {
+    let wanted: std::collections::BTreeSet<u64> = pointing
+        .iter()
+        .flat_map(|(_, _, targets)| targets.iter().copied())
+        .collect();
+    let mut found = Vec::new();
+    for (_, row) in lines(text) {
+        let fields = columns(row);
+        if fields.len() < 8 || fields[0] != sequence {
+            continue;
+        }
+        if let Ok(pos) = fields[1].trim().parse::<u64>() {
+            if wanted.contains(&pos) {
+                found.push((pos, fields[7]));
+            }
+        }
+    }
+    found
+}
+
+/// The consequence a `BCSQ` gives the site at 1-based `own`, which points to
+/// it: the entry whose change names that site among the changes it takes
+/// together, `113T>A+114C>A` for `114`, or the first entry where none does.
+fn compound(info: &str, own: u64) -> Option<String> {
+    let value = info_field(info, "BCSQ")?;
+    let entries: Vec<&str> = value
+        .split(',')
+        .filter(|entry| !entry.trim().starts_with('@'))
+        .collect();
+    let own = own.to_string();
+    let names = |entry: &str| {
+        entry.rsplit('|').next().is_some_and(|change| {
+            change.split('+').any(|piece| {
+                piece
+                    .strip_prefix(own.as_str())
+                    .is_some_and(|rest| rest.starts_with(|c: char| !c.is_ascii_digit()))
+            })
+        })
+    };
+    let entry = entries
+        .iter()
+        .find(|entry| names(entry))
+        .or(entries.first())?;
+    let word = entry.split('|').next()?.trim().trim_start_matches('*');
+    (!word.is_empty()).then(|| word.to_string())
+}
+
+/// The window `region` is widened to so that the rows read over it hold
+/// every site a call in it points to with `BCSQ=@POS`, or `None` where they
+/// hold them already.
+///
+/// A window read through an index holds the rows over it and no others, so
+/// a window that starts between the two changes of a codon held the call
+/// pointing back and not the one it points to, whose consequence it takes.
+#[must_use]
+pub fn pointed_window(text: &str, region: &Region) -> Option<Region> {
+    let mut reach = (region.start(), region.end());
+    for (_, row) in lines(text) {
+        let fields = columns(row);
+        if fields.len() < 8 || fields[0] != region.seq() {
+            continue;
+        }
+        for target in pointers(fields[7]) {
+            let at = target.saturating_sub(1);
+            reach = (reach.0.min(at), reach.1.max(at.saturating_add(1)));
+        }
+    }
+    ((reach.0, reach.1) != (region.start(), region.end()))
+        .then(|| Region::new(region.seq(), reach.0, reach.1).ok())
+        .flatten()
 }
 
 /// Every category `calls` carry, in the order their colours are dealt:
@@ -198,7 +321,13 @@ pub fn ranked_file(text: &str) -> Vec<String> {
         }
         let (reference, info) = (fields[3], fields[7]);
         for alt in fields[4].split(',').filter(|alt| !placeholder(alt)) {
-            let category = consequence(info, alt).unwrap_or_else(|| shape(reference, alt));
+            let category = match consequence(info, alt) {
+                Some(category) => category,
+                // A call that points to the site its consequence is given
+                // at takes that one, which that site's row ranks.
+                None if !pointers(info).is_empty() => continue,
+                None => shape(reference, alt),
+            };
             if !found.contains(&category) {
                 found.push(category);
             }
@@ -1519,7 +1648,9 @@ fn consequence(info: &str, alt: &str) -> Option<String> {
 ///
 /// `BCSQ`, from `bcftools csq`, puts the consequence first instead, marks a
 /// consequence it is unsure of with a leading `*`, and writes pointer entries
-/// such as `@761154` that carry no fields of their own.
+/// such as `@761154` that carry no fields of their own: a call with nothing
+/// but those takes the consequence of the site they point to, which
+/// [`variants`] reads there.
 ///
 /// `CSQ`, which VEP writes unless told otherwise, is read as [`Vep::read`]
 /// reads it.
@@ -1973,6 +2104,45 @@ chrA\t60\t.\tC\tA\t.\t.\tANN=A|missense_variant|MODERATE|g
             assert!(!SEVERITY.contains(&term), "{term} is Ensembl's own");
             assert!(severity(term) < SEVERITY.len(), "{term}");
         }
+    }
+
+    /// Two changes in one codon, as `bcftools csq` annotates them: the
+    /// consequence the two make together at the first, and a pointer to it at
+    /// the second. The second was drawn as a plain substitution, in a colour
+    /// and a key entry of its own, as if nothing had annotated it.
+    #[test]
+    fn a_call_bcftools_csq_points_elsewhere_takes_the_consequence_there() {
+        let text = "\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1
+chr1\t113\t.\tT\tA\t50\tPASS\tBCSQ=missense|G1|T1|protein_coding|+|5S>5N|113T>A+114C>A\tGT:BCSQ\t1|1:3
+chr1\t114\t.\tC\tA\t50\tPASS\tBCSQ=@113\tGT:BCSQ\t1|1:3
+";
+        let calls = variants(text, &Region::parse("chr1:101-130").unwrap()).unwrap();
+        let named: Vec<Option<&str>> = calls.iter().map(|call| call.category.as_deref()).collect();
+        assert_eq!(named, [Some("missense"), Some("missense")]);
+        // A window that starts between the two still reads the site it
+        // points to, which is in the text though outside the window.
+        let window = Region::parse("chr1:114-130").unwrap();
+        let calls = variants(text, &window).unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].category.as_deref(), Some("missense"));
+        // And says how far a read through an index has to reach for it.
+        assert_eq!(
+            pointed_window(text, &window),
+            Some(Region::new("chr1", 112, 130).unwrap())
+        );
+        assert_eq!(
+            pointed_window(text, &Region::parse("chr1:101-130").unwrap()),
+            None
+        );
+        // The ranking deals no colour to a shape no call is drawn as.
+        assert_eq!(ranked_file(text), ["missense"]);
+        // Of several consequences at the site, the one naming this site.
+        let two = "chr1\t113\t.\tT\tA\t.\t.\tBCSQ=synonymous|G1|T2|protein_coding|+|4L|113T>A,\
+                   missense|G1|T1|protein_coding|+|5S>5N|113T>A+114C>A\n\
+                   chr1\t114\t.\tC\tA\t.\t.\tBCSQ=@113\n";
+        let calls = variants(two, &Region::parse("chr1:101-130").unwrap()).unwrap();
+        assert_eq!(calls[1].category.as_deref(), Some("missense"));
     }
 
     #[test]

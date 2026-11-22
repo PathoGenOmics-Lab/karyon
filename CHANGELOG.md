@@ -1852,6 +1852,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A call `bcftools csq` annotates with a pointer, `BCSQ=@113`, takes the
+  consequence it points to. bcftools writes a consequence two or more changes
+  make together, as two changes in one codon, at the first of them, and the
+  pointer at each other one, which was drawn as a plain `substitution`, in a
+  colour and a key entry of its own, as if nothing had annotated it. The call
+  takes the consequence at 113 whose changes name its own site,
+  `113T>A+114C>A` for 114, read from that row wherever it is in the file; a
+  window that starts between the two reads that row too, through a VCF's
+  index or a BCF's, and `read::point::pointed_window` says how far to read.
 - `--selection` reads HyPhy MEME's own table, as the help and the guide said
   it did. MEME writes `alpha` and its two classes of nonsynonymous rate,
   `beta-` and `beta+` weighted by `p-` and `p+`, and no `beta`, so it was

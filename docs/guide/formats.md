@@ -572,10 +572,13 @@ NC_045512.2  21990  .   TTTA  T    500   PASS    DP=40
 - **Category** is what an annotator wrote: the `ANN` entry naming this allele
   (from snpEff, or from VEP run with `--vcf_info_field ANN`), or else the
   first; or the first `BCSQ` consequence (from bcftools csq), without the `*`
-  of an uncertain one; or the `CSQ` VEP writes unless told otherwise, its
-  fields found by the names its header's `Format: Allele|Consequence|...`
-  gives them, or in VEP's own order, the allele first and the consequence
-  second, where no header line says. VEP writes an entry per transcript in no
+  of an uncertain one, and for a call whose `BCSQ` only points to the site its
+  consequence is written at, `@113` for the second change of a codon, the
+  consequence at 113 that names this call's site among its changes, read from
+  that row wherever the window starts; or the `CSQ` VEP writes unless told
+  otherwise, its fields found by the names its header's `Format:
+  Allele|Consequence|...` gives them, or in VEP's own order, the allele first
+  and the consequence second, where no header line says. VEP writes an entry per transcript in no
   order of damage, so of the entries naming this allele, as the row spells it
   or as VEP spells an indel's once the base its alleles share is off, `T` for
   `C>CT` and `-` for `CA>C`, the most damaging is read, as the first of

@@ -5720,11 +5720,15 @@ fn calls(
         cause: unreadable(error),
     };
     let header = read::bcf::header_of(&mut file).map_err(open)?;
-    let text = if spec.kind == Kind::Structural {
-        read::bcf::whole(&mut file, fields)
-    } else {
-        match trusted_csi(files, source, &path) {
-            Some(index) => match read::bcf::window(&mut file, Some(&index), region, fields) {
+    let index = (spec.kind != Kind::Structural)
+        .then(|| trusted_csi(files, source, &path))
+        .flatten();
+    let mut read_over = |region: &Region, files: &mut dyn Files| {
+        if spec.kind == Kind::Structural {
+            return read::bcf::whole(&mut file, fields);
+        }
+        match &index {
+            Some(index) => match read::bcf::window(&mut file, Some(index), region, fields) {
                 Ok(text) => Ok(text),
                 // A file that reads whole, read past an index that does not
                 // fit it, says so; a damaged file is refused either way.
@@ -5742,8 +5746,15 @@ fn calls(
             },
             None => read::bcf::window(&mut file, None, region, fields),
         }
+    };
+    let mut text = read_over(region, files).map_err(open)?;
+    // The sites the window's calls point to with `BCSQ=@113`, whose
+    // consequence each takes, are read with it, as a VCF's are.
+    if spec.kind == Kind::Variants {
+        if let Some(over) = read::point::pointed_window(&text, region) {
+            text = read_over(&over, files).map_err(open)?;
+        }
     }
-    .map_err(open)?;
     Ok(Slurped {
         text,
         path,
@@ -6403,6 +6414,14 @@ fn windowed(
         // A BED tells itself from a GFF3 by its first row, and the window's
         // first row has to say what the file's does.
         return Err(None);
+    }
+    // A call `bcftools csq` points to another site from, `BCSQ=@113`, takes
+    // that site's consequence, so the rows read hold the sites the window's
+    // calls point to, wherever the window starts.
+    if kind == Kind::Variants {
+        if let Some(over) = read::point::pointed_window(&text, region) {
+            text = rows_over(&mut found, &over, files, &path).ok_or(None)?;
+        }
     }
     Ok(Slurped {
         text,
