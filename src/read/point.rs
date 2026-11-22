@@ -1347,12 +1347,12 @@ impl Wide {
     ///
     /// PLINK writes a row for each covariate after each variant's own, as
     /// `TEST` `AGE` or `PC1`, unless `--glm`, `--linear` or `--logistic` was
-    /// told `hide-covar`; `genotypic` adds `DOMDEV` and `GENO_2DF`, and REGENIE an
-    /// interaction's tests. Every row was drawn, so each covariate's test,
-    /// at p = 1e-40 at every variant, made every variant a genome-wide hit.
-    /// `ADD` is the variant's additive test, the one a scan is of. A table
-    /// whose tests include none called that names what it holds, since which
-    /// of them a scan is of is the reader's question.
+    /// told `hide-covar`; `genotypic` adds `DOMDEV` and `GENO_2DF`, and
+    /// REGENIE writes an interaction's tests. Every row was drawn, so each
+    /// covariate's test, at p = 1e-40 at every variant, made every variant a
+    /// genome-wide hit. `ADD` is the variant's additive test, the one a scan
+    /// is of. A table whose tests include none called that names what it
+    /// holds, since which of them a scan is of is the reader's question.
     fn drawn_test(&self, tests: &[&str], header: usize) -> Result<Option<usize>, ReadError> {
         if tests.len() < 2 {
             return Ok(None);

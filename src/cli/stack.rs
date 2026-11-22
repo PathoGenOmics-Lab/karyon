@@ -2506,17 +2506,20 @@ fn thresholded(
 /// have no logarithm, and are drawn at the floor of a double rather than as
 /// high as they are, which a figure says nothing of.
 fn zero_p_values(path: &str, zeros: usize) -> String {
-    let tests = if zeros == 1 {
-        "1 test has".to_string()
+    let (tests, verb) = if zeros == 1 {
+        ("1 test has".to_string(), "is")
     } else {
-        format!(
-            "{} tests have",
-            crate::track::axis::group_thousands(zeros as u64)
+        (
+            format!(
+                "{} tests have",
+                crate::track::axis::group_thousands(zeros as u64)
+            ),
+            "are",
         )
     };
     format!(
-        "{path}: {tests} a p-value of 0, which has no logarithm, drawn at -log10 p 307.65, \
-         as high as a double reaches"
+        "{path}: {tests} a p-value of 0, which has no logarithm, and {verb} drawn at -log10 \
+         p 307.65, as high as a double reaches"
     )
 }
 
@@ -11565,8 +11568,8 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
             "the strongest hit is the highest: {heights:?}"
         );
         assert!(held.notes.is_empty(), "{:?}", held.notes);
-        let said = "zero.tsv: 2 tests have a p-value of 0, which has no logarithm, drawn at \
-                    -log10 p 307.65, as high as a double reaches";
+        let said = "zero.tsv: 2 tests have a p-value of 0, which has no logarithm, and are \
+                    drawn at -log10 p 307.65, as high as a double reaches";
         for line in ["1:1-500 --manhattan zero.tsv", "--manhattan zero.tsv"] {
             held.notes.clear();
             build_files(&invocation(line), &mut held, |_, _| None).unwrap();
