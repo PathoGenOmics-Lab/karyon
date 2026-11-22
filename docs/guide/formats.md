@@ -871,6 +871,14 @@ PLINK's `.ld` table, as `--r2` writes it, its columns found by their names:
      1  754400  rs101      1  756600  rs102   0.8412
 ```
 
+PLINK 2's `.vcor`, as `--r2-unphased` and `--r2-phased` write it, its header
+behind a `#`:
+
+```text
+#CHROM_A  POS_A   ID_A   CHROM_B  POS_B   ID_B   UNPHASED_R2
+1         754400  rs101  1        756600  rs102  0.8412
+```
+
 BEDPE, two stretches and a value, as `cooler dump --join` writes a contact
 map and loop callers write their loops:
 
@@ -888,15 +896,15 @@ pos1     pos2     score
 | | |
 |:--|:--|
 | Read by | `--pairs`, and `--ld` after `--manhattan`; `read::pairs::pairs` |
-| Columns | PLINK: `BP_A` and `BP_B`, the value as `R2`, `R` or `DP`, the sequences as `CHR_A` and `CHR_B`. BEDPE: `chrom1 start1 end1 chrom2 start2 end2`, and the first number after them as the value, 1 where there is none. A table: two positions (`pos1` and `pos2`, `site_a` and `site_b`, `bp_a` and `bp_b`), a value (`r2`, `score`, `count`, `weight`, `value`) and a sequence (`chrom`) where there is one; three columns with no header are two positions and a value |
-| Coordinates | PLINK and a table: 1-based. BEDPE: 0-based, half-open |
+| Columns | PLINK: `BP_A` and `BP_B`, the value as `R2`, `R` or `DP`, the sequences as `CHR_A` and `CHR_B`. PLINK 2: `POS_A` and `POS_B`, the value as `UNPHASED_R2`, `PHASED_R2` or their `R`, the sequences as `CHROM_A` and `CHROM_B`, under a header behind a `#`. BEDPE: `chrom1 start1 end1 chrom2 start2 end2`, and the first number after them as the value, 1 where there is none. A table: two positions (`pos1` and `pos2`, `site_a` and `site_b`, `bp_a` and `bp_b`), a value (`r2`, `score`, `count`, `weight`, `value`) and a sequence (`chrom`) where there is one; three columns with no header are two positions and a value |
+| Coordinates | PLINK, PLINK 2 and a table: 1-based. BEDPE: 0-based, half-open |
 | Skipped | a pair with either place on another sequence |
 | Refused | a header with no two columns of positions; a position of 0; a BEDPE row of fewer than six columns |
 
 Tabs, commas or runs of spaces separate the columns. An empty value, `.`, `NA`
 or `nan` is a pair with no answer, kept and not drawn. A value named as a
-correlation, `R2`, `r²`, `R` or `D'`, is keyed from 0 to 1 whatever the
-strongest pair in the window, and drawn as a triangle.
+correlation, `R2`, `r²`, `R`, `D'` or PLINK 2's `UNPHASED_R2`, is keyed from 0
+to 1 whatever the strongest pair in the window, and drawn as a triangle.
 
 A contact map in Juicer's `.hic` is read as it is, as [the next
 section](#hic) says. One in cooler's `.cool` or `.mcool` is not, and is

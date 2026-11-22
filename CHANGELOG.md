@@ -1852,6 +1852,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- PLINK 2's table of linkage, the `.vcor` that `--r2-unphased` and
+  `--r2-phased` write, is read by `--pairs` and by `--ld` after a scan, and a
+  `.vcor` named on its own is drawn as pairs. Its header is written behind a
+  `#`, which was passed over as a comment, so its first row was read as the
+  header and refused, `line 2: the value is not a number: "rs1"`. `POS_A` and
+  `POS_B` are its positions, `UNPHASED_R2` or `PHASED_R2` its value, keyed from
+  0 to 1 as an r² is, and `ID_A` and `ID_B` name a lead.
 - PLINK 2's own name for a binary trait's results, `.glm.logistic.hybrid`,
   is drawn as a scan when it is named on its own, as `.glm.logistic` and
   `.glm.firth` are. It is what `--glm` writes by default, and it was looked up

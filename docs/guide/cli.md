@@ -82,7 +82,7 @@ Four rules cover every command:
 | `.paf` | synteny (`--synteny`) |
 | `.assoc`, `.qassoc`, `.assoc.linear`, `.assoc.logistic`, `.glm.linear`, `.glm.logistic`, `.glm.logistic.hybrid`, `.glm.firth`, `.regenie` | an association scan (`--manhattan`) |
 | `.cns`, `.seg` | copy number (`--copy-number`), from CNVkit, or the table IGV and GISTIC2 read; a `.seg` of log ratios needs `--ploidy` |
-| `.ld`, `.bedpe` | pairs of positions (`--pairs`) |
+| `.ld`, `.vcor`, `.bedpe` | pairs of positions (`--pairs`) |
 | `.hic` | a contact map (`--pairs`), read through its index at one resolution |
 | `.slow5` | a read's signal (`--squiggle`) |
 | a name holding `genetic_map` | a recombination map (`--recombination`) |

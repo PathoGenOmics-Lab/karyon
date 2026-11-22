@@ -3,8 +3,9 @@
 //! Three shapes, told apart by their first line.
 //!
 //! PLINK's `--r2` table, `CHR_A BP_A SNP_A CHR_B BP_B SNP_B R2`, its columns
-//! found by those names, so `--r` and `D'` tables read too. The positions are
-//! 1-based, as PLINK writes them.
+//! found by those names, so `--r` and `D'` tables read too, and PLINK 2's
+//! `.vcor`, `#CHROM_A POS_A ID_A CHROM_B POS_B ID_B UNPHASED_R2`, its header
+//! behind a `#`. The positions are 1-based, as PLINK writes them.
 //!
 //! BEDPE, six columns of two stretches, `chrom1 start1 end1 chrom2 start2
 //! end2`, 0-based and half-open as BED is, as `cooler dump --join` writes a
@@ -58,7 +59,11 @@ const VALUE: &[&str] = &[
     "r2",
     "r^2",
     "r²",
+    "unphased_r2",
+    "phased_r2",
     "r",
+    "unphased_r",
+    "phased_r",
     "dp",
     "d'",
     "value",
@@ -74,6 +79,7 @@ const VALUE: &[&str] = &[
 /// The names a column of sequences goes by.
 const SEQUENCE: &[&str] = &[
     "chr_a",
+    "chrom_a",
     "chrom",
     "chr",
     "chromosome",
@@ -92,12 +98,46 @@ fn column(header: &[&str], names: &[&str]) -> Option<usize> {
 }
 
 /// Whether a column of values called `name` is a correlation, which runs
-/// from nought to one whatever the data: r², r, D'.
+/// from nought to one whatever the data: r², r, D', as PLINK names them, and
+/// `UNPHASED_R2`, `PHASED_R2` and their `R`, as PLINK 2 does.
 #[must_use]
 pub fn is_correlation(name: &str) -> bool {
-    ["r2", "r^2", "r²", "r", "dp", "d'"]
-        .iter()
-        .any(|known| name.trim().eq_ignore_ascii_case(known))
+    [
+        "r2",
+        "r^2",
+        "r²",
+        "unphased_r2",
+        "phased_r2",
+        "r",
+        "unphased_r",
+        "phased_r",
+        "dp",
+        "d'",
+    ]
+    .iter()
+    .any(|known| name.trim().eq_ignore_ascii_case(known))
+}
+
+/// The header of a table that writes it behind a `#`, as PLINK 2's `.vcor`
+/// does, `#CHROM_A POS_A ID_A CHROM_B POS_B ID_B UNPHASED_R2`, with the `#`
+/// taken off, and the line it is on.
+///
+/// [`lines`] passes over a line starting with `#` as a comment, so the first
+/// row of numbers was read as the header and refused as a position that is
+/// not a number. A line behind a `#` is the header only where it is the first
+/// line that is not a `##` and names two columns of positions; anywhere else
+/// it stays a comment.
+fn hashed_header(text: &str) -> Option<(usize, &str)> {
+    let (line, head) = text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .lines()
+        .enumerate()
+        .map(|(index, line)| (index + 1, line.trim_end_matches('\r')))
+        .find(|(_, line)| !line.trim().is_empty() && !line.starts_with("##"))?;
+    let head = head.trim_start().strip_prefix('#')?;
+    let names = fields(head.trim());
+    (column(&names, FIRST).is_some() && column(&names, SECOND).is_some()).then_some((line, head))
 }
 
 /// The names PLINK gives the places of its pairs, as `(position, name)` with
@@ -110,13 +150,21 @@ pub fn is_correlation(name: &str) -> bool {
 #[must_use]
 pub fn names(text: &str) -> Vec<(u64, String)> {
     let mut rows = lines(text);
-    let Some((_, first)) = rows.next() else {
+    // A header behind a `#` is not among the rows, and any other is the
+    // first of them.
+    let Some((_, first)) = hashed_header(text).or_else(|| rows.next()) else {
         return Vec::new();
     };
     let head = fields(first.trim());
     let sides = [
-        (column(&head, &["bp_a"]), column(&head, &["snp_a"])),
-        (column(&head, &["bp_b"]), column(&head, &["snp_b"])),
+        (
+            column(&head, &["bp_a", "pos_a"]),
+            column(&head, &["snp_a", "id_a"]),
+        ),
+        (
+            column(&head, &["bp_b", "pos_b"]),
+            column(&head, &["snp_b", "id_b"]),
+        ),
     ];
     let mut out: std::collections::BTreeMap<u64, String> = std::collections::BTreeMap::new();
     for (_, row) in rows {
@@ -156,7 +204,8 @@ pub fn names(text: &str) -> Vec<(u64, String)> {
 /// sequence whose start or end is not a number.
 pub fn pairs(text: &str, region: &Region) -> Result<(Vec<Pair>, Option<String>), ReadError> {
     let mut rows = lines(text).peekable();
-    let Some(&(first_line, first)) = rows.peek() else {
+    let hashed = hashed_header(text);
+    let Some((first_line, first)) = hashed.or_else(|| rows.peek().copied()) else {
         return Ok((Vec::new(), None));
     };
     let head = fields(first.trim());
@@ -171,7 +220,10 @@ pub fn pairs(text: &str, region: &Region) -> Result<(Vec<Pair>, Option<String>),
     }
     let has_header = !head.iter().take(2).all(|field| numeric(field));
     let (at_first, at_second, at_value, at_sequence) = if has_header {
-        rows.next();
+        // A header behind a `#` was passed over as a comment already.
+        if hashed.is_none() {
+            rows.next();
+        }
         let (Some(a), Some(b)) = (column(&head, FIRST), column(&head, SECOND)) else {
             return Err(ReadError::at(
                 first_line,
@@ -189,7 +241,7 @@ pub fn pairs(text: &str, region: &Region) -> Result<(Vec<Pair>, Option<String>),
     };
     // PLINK names the second place's sequence apart from the first's.
     let at_second_sequence = has_header
-        .then(|| column(&head, &["chr_b", "chrom2"]))
+        .then(|| column(&head, &["chr_b", "chrom_b", "chrom2"]))
         .flatten();
     let mut out = Vec::new();
     for (line, row) in rows {
@@ -297,6 +349,37 @@ mod tests {
         let (read, named) = pairs(ld, &region("1:1-5,000")).unwrap();
         assert_eq!(read, vec![Pair::new(1000, 1400, 0.923)]);
         assert!(is_correlation(&named.unwrap()));
+    }
+
+    /// PLINK 2 writes its table of linkage with its header behind a `#`,
+    /// which was passed over as a comment, so its first row was read as the
+    /// header and refused as `the value is not a number: "rs1"`.
+    #[test]
+    fn plink_2_writes_its_linkage_with_a_header_behind_a_hash() {
+        let vcor = "#CHROM_A\tPOS_A\tID_A\tCHROM_B\tPOS_B\tID_B\tUNPHASED_R2\n\
+                    1\t100\trs1\t1\t200\trs2\t0.8\n\
+                    1\t100\trs1\t1\t300\trs3\t0.3\n\
+                    2\t100\trs9\t2\t300\trs8\t0.9\n";
+        let (read, named) = pairs(vcor, &region("1:1-400")).unwrap();
+        assert_eq!(read, vec![Pair::new(99, 199, 0.8), Pair::new(99, 299, 0.3)]);
+        assert_eq!(named.as_deref(), Some("UNPHASED_R2"));
+        assert!(is_correlation("UNPHASED_R2") && is_correlation("PHASED_R"));
+        assert_eq!(
+            names(vcor),
+            [
+                (99, "rs1".to_string()),
+                (199, "rs2".to_string()),
+                (299, "rs3".to_string())
+            ]
+        );
+        // Above a table that names no positions, a line behind a `#` is a
+        // comment still.
+        let (read, _) = pairs(
+            "# linkage\npos1\tpos2\tr2\n100\t200\t0.5\n",
+            &region("1:1-400"),
+        )
+        .unwrap();
+        assert_eq!(read, vec![Pair::new(99, 199, 0.5)]);
     }
 
     #[test]

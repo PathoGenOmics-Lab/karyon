@@ -1341,7 +1341,7 @@ impl Kind {
             // A contact map in cooler's or Juicer's own format is not text,
             // and is named for the track so the answer says how to make it
             // text for that track.
-            "ld" | "bedpe" | "cool" | "mcool" | "hic" => Kind::Pairs,
+            "ld" | "vcor" | "bedpe" | "cool" | "mcool" | "hic" => Kind::Pairs,
             _ => return None,
         })
     }
@@ -6692,6 +6692,7 @@ mod tests {
             ("run/SJ.out.tab", Kind::Junctions),
             ("hg38.cytoBand.txt", Kind::Ideogram),
             ("calls.bedmethyl", Kind::Methylation),
+            ("plink2.vcor", Kind::Pairs),
         ] {
             assert_eq!(Kind::for_file(file), Some(kind), "{file}");
         }
