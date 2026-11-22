@@ -99,7 +99,9 @@ where no file of the figure names one so, the answer asks for its track as it
 does for a `.tsv`.
 
 An option and its value may be written as two words or joined by `=`, as
-`--label depth` or `--label=depth`.
+`--label depth` or `--label=depth`, and `-o fig.svg` as `-o=fig.svg`. A flag
+that takes no value, as `--no-axis` or `--circular`, is refused one after an
+`=`: `--no-axis takes no value, and was given "yes": write it alone`.
 
 ### Asking the program
 
@@ -688,8 +690,11 @@ samtools depth -a -r NC_000962.3:761000-763000 sample1.bam sample2.bam \
 | `-h`, `--help` | prints the help that fits on a screen, or after a track flag that track's; `karyon help all` prints all of it | |
 | `-V`, `--version` | prints the version | |
 
-`-h` and `-V` are answered before anything else on the line is looked at, so
-`karyon --version` prints the version whatever else you wrote.
+`-h` and `-V` are answered before anything else on the line is looked at,
+`help`, `man` and `completions` included, and whichever of the two is written
+first is the one answered, so `karyon --version` prints the version whatever
+you wrote after it. `--help=coverage` is the help on coverage, as `karyon help
+coverage` is, and `help` takes one topic: a second word after it is refused.
 
 The dark theme is a set of colours chosen for a dark background, not an
 inversion of the light one:

@@ -66,6 +66,13 @@ pub enum ArgError {
     UnknownFlag(String),
     /// A flag whose value is missing.
     MissingValue(&'static str),
+    /// A flag that takes no value, given one after an `=`, as `--no-axis=yes`.
+    TakesNoValue {
+        /// The flag.
+        flag: &'static str,
+        /// What came after its `=`, which may be nothing.
+        given: String,
+    },
     /// A flag that takes a file, given another flag where its file goes, or
     /// the end of the line after a file it could read: the file written
     /// before its flag, as `cohort.bcf --genotypes -o fig.svg`, which read
@@ -337,7 +344,8 @@ pub enum ArgError {
     /// reads.bam`, which is most often a gene or a sequence of the command's
     /// name written first, where the place goes.
     AfterCommand {
-        /// The command: `man`, or `completions` after its shell.
+        /// The command: `man`, `completions` after its shell, or `help`
+        /// after its topic.
         command: &'static str,
         /// The word that came after it.
         word: String,
@@ -382,6 +390,13 @@ impl fmt::Display for ArgError {
                 ),
             },
             ArgError::MissingValue(flag) => write!(f, "{flag} needs a value"),
+            ArgError::TakesNoValue { flag, given } if given.is_empty() => {
+                write!(f, "{flag} takes no value: write it alone, without the =")
+            }
+            ArgError::TakesNoValue { flag, given } => write!(
+                f,
+                "{flag} takes no value, and was given {given:?}: write it alone"
+            ),
             ArgError::FileAfter { flag, next, before } => {
                 write!(f, "{flag} takes its file after it")?;
                 let next = next.as_deref().unwrap_or("nothing");
@@ -705,10 +720,10 @@ impl fmt::Display for ArgError {
                 Shell::named()
             ),
             ArgError::AfterCommand { command, word } => {
-                let takes = if *command == "completions" {
-                    "a shell and nothing after it"
-                } else {
-                    "nothing after it"
+                let takes = match *command {
+                    "completions" => "a shell and nothing after it",
+                    "help" => "one topic and nothing after it",
+                    _ => "nothing after it",
                 };
                 write!(
                     f,
@@ -2792,10 +2807,18 @@ pub fn spelled_elsewhere(given: &str) -> Option<&'static str> {
 /// finds nothing rather than a guess.
 #[must_use]
 pub fn nearest_flag(given: &str) -> Option<&'static str> {
+    // The help's and the version's short spellings are flags too, and a
+    // capital where there is none, or none where there is one, is the
+    // likeliest slip of all: `-v` was one edit from `-o`, the only other
+    // short flag, and was answered with it.
+    let every = || FLAGS.iter().copied().chain(["-h", "-V"]);
+    if let Some(flag) = every().find(|flag| flag.eq_ignore_ascii_case(given)) {
+        return Some(flag);
+    }
     let allowed = if given.len() > 8 { 2 } else { 1 };
     let mut best: Option<(usize, &'static str)> = None;
     let mut tied = false;
-    for flag in FLAGS {
+    for flag in every() {
         let distance = edits(given, flag);
         if distance > allowed {
             continue;
@@ -2889,7 +2912,7 @@ pub fn takes(kind: Kind, flag: &str, value: Option<&str>) -> bool {
 /// genome-wide` gives the threshold to the genes, and the scan was the one
 /// that wanted it.
 fn misplaced(args: &[String], flag: &'static str, track: &'static str) -> Option<ArgError> {
-    let words = split_equals(args);
+    let words = split_equals(args).ok()?;
     for (at, word) in words.iter().enumerate() {
         if word != flag {
             continue;
@@ -2929,21 +2952,84 @@ fn misplaced(args: &[String], flag: &'static str, track: &'static str) -> Option
     None
 }
 
-/// `--flag=value` as `--flag value`, as most command lines take it. Only a
-/// word that starts with two dashes is split, and only at its first `=`, so
-/// a title or a colour holding one is left as it was.
-fn split_equals(args: &[String]) -> Vec<String> {
-    args.iter()
-        .flat_map(|word| {
-            match word
+/// `--flag=value` as `--flag value`, as most command lines take it, and
+/// `-o=fig.svg` as `-o fig.svg`. Only a word that starts with two dashes, or
+/// is `-o=`, is split, and only at its first `=`, so a title or a colour
+/// holding one is left as it was.
+///
+/// A flag that takes no value given one is refused: split, `--no-axis=yes`
+/// left `yes` standing alone, which was looked for as a gene, and
+/// `--circular=` left an empty word that was taken for a second place.
+fn split_equals(args: &[String]) -> Result<Vec<String>, ArgError> {
+    let mut words = Vec::with_capacity(args.len());
+    for word in args {
+        let split = match word.strip_prefix("-o=") {
+            Some(value) => Some(("-o".to_string(), value)),
+            None => word
                 .strip_prefix("--")
                 .and_then(|rest| rest.split_once('='))
-            {
-                Some((flag, value)) => vec![format!("--{flag}"), value.to_string()],
-                None => vec![word.clone()],
-            }
-        })
-        .collect()
+                .map(|(flag, value)| (format!("--{flag}"), value)),
+        };
+        let Some((flag, value)) = split else {
+            words.push(word.clone());
+            continue;
+        };
+        if let Some(alone) = ALONE.iter().find(|alone| **alone == flag) {
+            return Err(ArgError::TakesNoValue {
+                flag: alone,
+                given: value.to_string(),
+            });
+        }
+        words.push(flag);
+        words.push(value.to_string());
+    }
+    Ok(words)
+}
+
+/// The flags that take no value, each saying what it says by being written:
+/// the two rulers, which read no file, and the switches. A test holds this to
+/// the parser, which refuses the end of a line after any other flag for the
+/// value it has not got.
+const ALONE: &[&str] = &[
+    "--axis",
+    "--circular",
+    "--codons",
+    "--counts",
+    "--fade-by-mapq",
+    "--isoforms",
+    "--log",
+    "--no-axis",
+    "--no-counts",
+    "--no-legend",
+    "--no-names",
+    "--no-region-label",
+    "--no-scale-bar",
+    "--relative",
+    "--same-scale",
+];
+
+/// What a word asks for where it is `-h` or `-V`, in any of their spellings.
+enum Asked<'a> {
+    /// `-h` or `--help`, or `--help=TOPIC` with the topic after its sign.
+    Help(Option<&'a str>),
+    /// `-V` or `--version`, or `--version=` with whatever came after its sign,
+    /// which it does not take.
+    Version(Option<&'a str>),
+}
+
+/// What `word` asks for, where it is one of the help's or the version's
+/// spellings.
+fn asked(word: &str) -> Option<Asked<'_>> {
+    match word {
+        "-h" | "--help" => return Some(Asked::Help(None)),
+        "-V" | "--version" => return Some(Asked::Version(None)),
+        _ => {}
+    }
+    if let Some(topic) = word.strip_prefix("--help=") {
+        return Some(Asked::Help(Some(topic)));
+    }
+    word.strip_prefix("--version=")
+        .map(|given| Asked::Version(Some(given)))
 }
 
 fn parse_line(args: &[String]) -> Result<Request, ArgError> {
@@ -2955,8 +3041,50 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
     // A command is the first word and no other, which is where the place
     // goes, so a gene or a sequence of one of these names is drawn when it is
     // written after a file instead, as `karyon genes.gff3 man`.
+    // `-h` and `-V` are answered before anything else on the line is looked
+    // at, the commands included, and whichever is written first is the one
+    // answered: `--help` won wherever it stood, so `karyon --version --help`
+    // printed the help. Joined to a value by `=`, as any option may be, the
+    // help takes a topic, `--help=coverage`, and the version is refused,
+    // where both were unknown flags said to be meant as themselves.
+    if let Some((at, asking)) = args
+        .iter()
+        .enumerate()
+        .find_map(|(at, word)| asked(word).map(|asking| (at, asking)))
+    {
+        return match asking {
+            Asked::Version(None) => Ok(Request::Version),
+            Asked::Version(Some(given)) => Err(ArgError::TakesNoValue {
+                flag: "--version",
+                given: given.to_string(),
+            }),
+            Asked::Help(Some(topic)) if !topic.is_empty() => Ok(Request::HelpOn(topic.to_string())),
+            // `karyon help coverage --help` asks for the help on coverage.
+            Asked::Help(_) if args[0] == "help" && at > 1 => Ok(Request::HelpOn(args[1].clone())),
+            Asked::Help(_) => {
+                // After a track flag, the help asked for is that track's.
+                let track = args[..at]
+                    .iter()
+                    .rev()
+                    .find(|word| Kind::ALL.iter().any(|kind| kind.dashed() == word.as_str()));
+                Ok(match track {
+                    Some(flag) => Request::HelpOn(flag.clone()),
+                    None => Request::Help,
+                })
+            }
+        };
+    }
     match args[0].as_str() {
         "help" => {
+            // One topic, as the other commands take one shell or none: a
+            // second word was passed over, so `karyon help coverage windows`
+            // printed the help on coverage as if windows had not been asked.
+            if let Some(word) = args.get(2) {
+                return Err(ArgError::AfterCommand {
+                    command: "help",
+                    word: word.clone(),
+                });
+            }
             return Ok(match args.get(1) {
                 Some(topic) => Request::HelpOn(topic.clone()),
                 None => Request::Help,
@@ -2974,21 +3102,7 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
         }
         _ => {}
     }
-    if let Some(at) = args.iter().position(|a| a == "-h" || a == "--help") {
-        // After a track flag, the help asked for is that track's.
-        let track = args[..at]
-            .iter()
-            .rev()
-            .find(|word| Kind::ALL.iter().any(|kind| kind.dashed() == word.as_str()));
-        return Ok(match track {
-            Some(flag) => Request::HelpOn(flag.clone()),
-            None => Request::Help,
-        });
-    }
-    if args.iter().any(|a| a == "-V" || a == "--version") {
-        return Ok(Request::Version);
-    }
-    let split = split_equals(args);
+    let split = split_equals(args)?;
     let args = &split[..];
 
     let mut region: Option<Region> = None;
@@ -6412,6 +6526,116 @@ mod tests {
             parse(&args("nonsense --version")).unwrap(),
             Request::Version
         ));
+    }
+
+    /// `-h` and `-V` are answered before anything else on the line, the
+    /// commands included, and the one written first is the one answered:
+    /// `--help` won wherever it stood, so `--version --help` printed the help,
+    /// and `help --version` asked for help on a track called `--version`.
+    /// Joined by `=`, the help takes a topic and the version is refused, where
+    /// each was an unknown flag answered `did you mean --help?`. And a short
+    /// flag in the wrong case finds its own, where `-v` and `-H` were both
+    /// answered with `-o`.
+    #[test]
+    fn the_help_or_the_version_written_first_is_answered_first() {
+        let asked = |line: &str| parse(&args(line)).unwrap();
+        assert!(matches!(asked("--version --help"), Request::Version));
+        assert!(matches!(asked("-h --version"), Request::Help));
+        assert!(matches!(asked("help --version"), Request::Version));
+        assert!(matches!(asked("man -V"), Request::Version));
+        assert!(matches!(asked("completions bash --help"), Request::Help));
+        for line in [
+            "--help=coverage",
+            "help coverage --help",
+            "chr1:1-10 --features g.gff3 --help=coverage",
+        ] {
+            assert!(
+                matches!(asked(line), Request::HelpOn(topic) if topic == "coverage"),
+                "{line}"
+            );
+        }
+        assert!(matches!(
+            asked("chr1:1-10 --coverage d.bg --help="),
+            Request::HelpOn(topic) if topic == "--coverage"
+        ));
+        assert_eq!(
+            parse(&args("--version=1")).unwrap_err().to_string(),
+            "--version takes no value, and was given \"1\": write it alone"
+        );
+        for (typed, meant) in [
+            ("-v", "-V"),
+            ("-H", "-h"),
+            ("-O", "-o"),
+            ("--Title", "--title"),
+        ] {
+            assert_eq!(nearest_flag(typed), Some(meant), "{typed}");
+            assert_eq!(
+                parse(&args(&format!("chr1:1-10 --coverage d.bg {typed}")))
+                    .unwrap_err()
+                    .to_string(),
+                format!("unknown flag {typed}; did you mean {meant}?")
+            );
+        }
+    }
+
+    /// `help` takes one topic, as `man` takes nothing and `completions` one
+    /// shell: a second word was passed over, and `karyon help coverage
+    /// windows` printed the help on coverage at exit 0.
+    #[test]
+    fn help_takes_one_topic_and_refuses_a_second() {
+        let said = parse(&args("help coverage windows"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            said.starts_with(
+                "karyon help takes one topic and nothing after it, and windows came next"
+            ),
+            "{said}"
+        );
+    }
+
+    /// A flag that takes no value, joined to one by `=`, is refused saying
+    /// so. Split as any other, `--no-axis=yes` left `yes` to be looked for as
+    /// a gene, and `--circular=` an empty word taken for a second place,
+    /// which `--circular` refused as several. `-o=fig.svg` is split as
+    /// `--output=fig.svg` is, where it was an unknown flag.
+    #[test]
+    fn a_flag_that_takes_no_value_is_refused_one_after_an_equals_sign() {
+        for (line, said) in [
+            (
+                "--no-axis=yes",
+                "--no-axis takes no value, and was given \"yes\": write it alone",
+            ),
+            (
+                "--axis=top",
+                "--axis takes no value, and was given \"top\": write it alone",
+            ),
+            (
+                "--circular=",
+                "--circular takes no value: write it alone, without the =",
+            ),
+        ] {
+            let error = parse(&args(&format!("rpoB reads.bam genes.gff3 {line}"))).unwrap_err();
+            assert_eq!(error.to_string(), said, "{line}");
+        }
+        assert_eq!(
+            draw("chr1:1-10 --coverage d.bg -o=fig.svg").output,
+            Some(PathBuf::from("fig.svg"))
+        );
+        // The list is the parser's: every flag on it reads nothing after it,
+        // and every other flag is refused at the end of a line for the value
+        // it has not got.
+        for flag in FLAGS
+            .iter()
+            .filter(|flag| !matches!(**flag, "--help" | "--version"))
+        {
+            let line = args(&format!("chr1:1-10 --coverage x.bg {flag}"));
+            let wants = matches!(
+                parse_line(&line),
+                Err(ArgError::MissingValue(_) | ArgError::FileAfter { .. })
+            );
+            assert_eq!(!wants, ALONE.contains(flag), "{flag}");
+        }
     }
 
     #[test]

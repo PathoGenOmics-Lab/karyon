@@ -1864,6 +1864,23 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the bytes that are not as `\xE9`: `"caf\xE9" is not UTF-8, which karyon
   reads every word of its command line as`. Any such word was a panic from
   the standard library and exit 101, before a word of the line was read.
+- `-h` and `-V` are answered before anything else on the line, `help`, `man`
+  and `completions` included, and whichever is written first is answered, as
+  the guide says: `--help` won wherever it stood, so `karyon --version --help`
+  printed the help, and `karyon help --version` was told no track is called
+  `--version`. `--help=coverage` is the help on coverage and `--version=1` is
+  refused as taking no value, where both were unknown flags answered `did you
+  mean --help?` and `did you mean --version?`. A short flag in the wrong case
+  finds its own, `-v` the `-V` and `-H` the `-h`, where both were answered
+  with `-o`. `karyon help` takes one topic and refuses a second, as `man` and
+  `completions` refuse a word too many: `karyon help coverage windows`
+  printed the help on coverage at exit 0.
+- A flag that takes no value, joined to one by `=`, is refused saying so:
+  `--no-axis takes no value, and was given "yes": write it alone`. Split as
+  any other, `--no-axis=yes` left `yes` to be looked up as a gene, `no gene
+  and no sequence is called yes`, and `--circular=` an empty word that
+  `--circular` refused as a second place. `-o=fig.svg` is `-o fig.svg`, as
+  `--output=fig.svg` was, where it was an unknown flag.
 - A whole sequence no file gives the length of is drawn as far as its rows
   reach, each to its own end: a GFF3's fifth column, a structural call's
   `END` or `SVLEN`, the last base a VCF's `REF` spells, and the second place
