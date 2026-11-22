@@ -887,8 +887,10 @@ TRACK OPTIONS, each describing the track before it, once
                          the value a matrix, a heatmap or pairs draw at full
                          colour, as 1 for an r². What runs past it is struck
                          along the edge, or dotted, and the end reads 100+
-    --color <HEX>        as in '#d55e00'; after calls, every call in it, each
-                         consequence keeping its shape, of which there are four
+    --color <HEX>        as in '#d55e00', or a colour's name, as darkred, or
+                         rgb(213,94,0); what is no colour is refused. After
+                         calls, every call in it, each consequence keeping its
+                         shape, of which there are four
     --genetic-code <N>   the NCBI translation table a codon ruler reads, as 2
                          for vertebrate mitochondria; by default the one the
                          annotation's CDS names, or 1, whose residues 11 shares

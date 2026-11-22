@@ -1895,6 +1895,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `fig.pdf.gz` was neither compressed nor a PDF. An empty name, `-o ''`, is
   refused before anything is drawn, where it was found out once the figure
   was, as `karyon: : No such file or directory`.
+- `--color` refuses a value that is no colour, `--color does not take
+  "#d55e0", only a colour, as '#d55e00', a CSS name such as DarkRed, or
+  rgb(213,94,0)`, as `--background` and `--colors` refuse one. It took any
+  text that held no quote, angle bracket, ampersand or `=`, and wrote it
+  into the SVG as it stood: `#d55e0`, a digit short, drew the profile and
+  its key in black at exit 0, and only a PDF said it could not read the
+  colour. It reads a colour as the PDF does, in every spelling CSS has: the
+  four hexadecimal forms, `rgb()` and `hsl()` with or without an alpha, and
+  the names. A paint that names something else, as `url(#g)`, names nothing
+  the command line can make, and is refused with the rest.
 - A whole sequence no file gives the length of is drawn as far as its rows
   reach, each to its own end: a GFF3's fifth column, a structural call's
   `END` or `SVLEN`, the last base a VCF's `REF` spells, and the second place

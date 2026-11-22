@@ -4026,6 +4026,18 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
                                    values of a --traits column take theirs from --colors",
                     });
                 }
+                // And it is a colour, in a spelling a browser paints and the
+                // PDF reads: `#d55e0`, a digit short, was written into the
+                // fill as it stood, and the SVG drew the track black with
+                // nothing said, where the PDF said it could not read it.
+                if crate::pdf::color::parse(&text).is_none() {
+                    return Err(ArgError::BadValue {
+                        flag: "--color",
+                        given: text,
+                        expected: "a colour, as '#d55e00', a CSS name such as DarkRed, \
+                                   or rgb(213,94,0)",
+                    });
+                }
                 let track = once(&mut tracks, &mut given, "--color")?;
                 // Calls take one colour in place of a colour each consequence,
                 // and keep each consequence's shape: a figure whose calls had
@@ -6791,6 +6803,39 @@ mod tests {
         }
     }
 
+    /// A value that is no colour is refused, as `--background` and
+    /// `--colors` refuse one. `#d55e0`, a digit short, was written into the
+    /// SVG as it stood and drew the track and its key in black, at exit 0,
+    /// and so did a word such as `notacolour`; a paint that names something
+    /// else, as `url(#g)`, names nothing the command line can make.
+    #[test]
+    fn a_colour_that_is_no_colour_is_refused() {
+        for given in [
+            "#d55e0",
+            "notacolour",
+            "#ggg",
+            "rgb(1,2)",
+            "url(#g)",
+            "none",
+            "",
+        ] {
+            let line = vec![
+                "chr1:1-1000".to_string(),
+                "--coverage".to_string(),
+                "d.bg".to_string(),
+                "--color".to_string(),
+                given.to_string(),
+            ];
+            assert_eq!(
+                parse(&line).unwrap_err().to_string(),
+                format!(
+                    "--color does not take {given:?}, only a colour, as '#d55e00', a CSS \
+                     name such as DarkRed, or rgb(213,94,0)"
+                ),
+            );
+        }
+    }
+
     #[test]
     fn a_colour_carrying_an_xml_metacharacter_is_refused() {
         // The value is written into an SVG attribute as it stands, so this is
@@ -6821,7 +6866,17 @@ mod tests {
 
     #[test]
     fn every_spelling_of_a_colour_still_goes_through() {
-        for given in ["#d55e00", "blue", "rgb(0,0,255)", "url(#g)"] {
+        for given in [
+            "#d55e00",
+            "#D55E00",
+            "#d50",
+            "#d55e0080",
+            "blue",
+            "DarkRed",
+            "rgb(0,0,255)",
+            "rgba(0, 0, 255, 0.5)",
+            "hsl(24 100% 42%)",
+        ] {
             let args = vec![
                 "chr1:1-1000".to_string(),
                 "--coverage".to_string(),

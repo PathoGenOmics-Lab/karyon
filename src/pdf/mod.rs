@@ -59,7 +59,9 @@
 //! times it, since a circle is four curves where the SVG writes one element:
 //! the association scan the guide shows, 1,748 circles, is 3.9 times its SVG.
 
-mod color;
+// The command line reads `--color` with the same reader, so a colour it
+// takes is one the PDF can paint and one a browser can.
+pub(crate) mod color;
 mod font;
 #[cfg(test)]
 mod metrics;
