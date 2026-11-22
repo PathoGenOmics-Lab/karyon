@@ -1160,6 +1160,12 @@ impl Ring for AxisRing {
 /// is an arc with no point in the muted ink, since it is transcribed into
 /// nothing and its strand says nothing a reader looks for; see
 /// [`Feature::is_genic`].
+///
+/// A feature across the origin is one shape through twelve o'clock, written
+/// either way: with its end below its start, or as GFF3 writes it on a
+/// circular sequence, its end past the end of the sequence, so a gene from
+/// 5,901 to 6,700 on a circle of 6,200 bases runs from 5,901 round to 500.
+/// Its tooltip says it crosses the origin.
 #[derive(Debug, Clone)]
 #[must_use = "a ring draws nothing until it is pushed into a Rings plot"]
 pub struct FeatureRing {
@@ -1269,6 +1275,8 @@ impl Ring for FeatureRing {
         let mut centre_labels: Vec<(f64, f64)> = Vec::new();
 
         for feature in &self.features {
+            let crossing = across_origin(feature, ctx.polar.length());
+            let feature = crossing.as_ref().unwrap_or(feature);
             let genic = feature.is_genic();
             let (lane_inner, lane_outer) = match (self.split_strands, feature.strand) {
                 (true, Strand::Reverse) => (ctx.inner, middle - 0.5),
@@ -1386,6 +1394,30 @@ impl Ring for FeatureRing {
             }
         }
     }
+}
+
+/// `feature` as a ring draws it where it crosses the origin as GFF3 writes a
+/// feature that does on a circular sequence, its end past the end of the
+/// sequence, `length` bases long: the same feature with its end brought round
+/// the origin, below its start, which a ring draws as one shape through
+/// twelve o'clock. `None` for a feature that does not cross it so.
+///
+/// A gene from 5,901 to 6,700 on a plasmid of 6,200 bases was drawn to the
+/// origin and stopped there, its point at twelve o'clock as if it ended
+/// there, and the 500 bases past the origin were not drawn. A feature as long
+/// as the circle or longer goes all the way round it.
+fn across_origin(feature: &Feature, length: u64) -> Option<Feature> {
+    if feature.start >= length || feature.end <= length {
+        return None;
+    }
+    let mut crossing = feature.clone();
+    if feature.end - feature.start >= length {
+        crossing.start = 0;
+        crossing.end = length;
+    } else {
+        crossing.end = feature.end - length;
+    }
+    Some(crossing)
 }
 
 /// The widest an arc of a gene is drawn without a point at its 3' end, in
@@ -2128,6 +2160,45 @@ mod tests {
             .push(FeatureRing::new(vec![Feature::new(10_000, 11_000)]).min_degrees(1.0))
             .to_svg();
         assert!(visible.len() > hair.len());
+    }
+
+    /// GFF3 writes a feature across the origin of a circular sequence with
+    /// its end past the end of the sequence. The ring drew it to the origin
+    /// and stopped, its point at twelve o'clock and its last 500 bases
+    /// missing, under a tooltip of `5,900 to 6,700` on a circle of 6,200.
+    #[test]
+    fn a_gff3_gene_past_the_end_of_a_circle_runs_on_round_the_origin() {
+        let gff = "##gff-version 3\n##sequence-region pW 1 6200\n\
+                   pW\tsynth\tregion\t1\t6200\t.\t+\t.\tID=pW;Is_circular=true\n\
+                   pW\tsynth\tgene\t5900\t6700\t.\t+\t.\tID=oriSpan;Name=oriSpan\n";
+        let region = Region::new("pW", 0, 6_200).unwrap();
+        let features: Vec<Feature> = crate::read::interval::features(gff, &region, None)
+            .unwrap()
+            .into_iter()
+            .filter(|feature| feature.name.as_deref() == Some("oriSpan"))
+            .collect();
+        assert_eq!((features[0].start, features[0].end), (5_899, 6_700));
+        let svg = Rings::new(6_200)
+            .push(FeatureRing::new(features.clone()))
+            .to_svg();
+        let at = svg
+            .find("<title>oriSpan, 5,900 to 500 across the origin, forward</title>")
+            .unwrap_or_else(|| panic!("{svg}"));
+        let d = svg[at..].split(" d=\"").nth(1).unwrap();
+        let d = &d[..d.find('"').unwrap()];
+        assert_eq!(d.matches('M').count(), 1, "one shape: {d}");
+        // Drawn as the same feature written with its end below its start,
+        // which a ring draws through twelve o'clock with its point past it.
+        let mut wrapped = features[0].clone();
+        wrapped.end = 500;
+        let written = Rings::new(6_200)
+            .push(FeatureRing::new(vec![wrapped]))
+            .to_svg();
+        assert_eq!(written, svg);
+        // A feature that stops at the end of the circle does not cross it.
+        let mut at_end = features[0].clone();
+        at_end.end = 6_200;
+        assert!(across_origin(&at_end, 6_200).is_none());
     }
 
     #[test]

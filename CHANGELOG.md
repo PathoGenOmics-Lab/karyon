@@ -1852,6 +1852,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A feature that crosses the origin of a circular sequence as GFF3 writes
+  one, its end past the end of the sequence, is drawn round the origin by
+  `FeatureRing` and `--circular`: a gene from 6,001 to 6,400 on a plasmid of
+  6,200 bases runs from 6,001 through twelve o'clock to 200, one shape with
+  its point past the origin, as a feature written with its end below its
+  start already was. It was drawn to the origin and stopped there, its point
+  at twelve o'clock as if it ended there and its last 200 bases left out,
+  under a tooltip of `6,001 to 6,400` on a circle of 6,200; the tooltip says
+  `6,001 to 200 across the origin`, and a feature written with its end below
+  its start says so too, where it said `4,400,001 to 4,400,001`.
 - A call `bcftools csq` annotates with a pointer, `BCSQ=@113`, takes the
   consequence it points to. bcftools writes a consequence two or more changes
   make together, as two changes in one codon, at the first of them, and the

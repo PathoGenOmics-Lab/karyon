@@ -126,7 +126,18 @@ pub(crate) fn feature_title(feature: &Feature) -> String {
         title.push(')');
     }
     title.push_str(", ");
-    title.push_str(&span_label(feature.start, feature.end));
+    if feature.end < feature.start {
+        // Round the origin of a circular sequence, which a ring draws: the
+        // span pushed its end up to its start, and said `4,400,001 to
+        // 4,400,001` of a gene of twelve thousand bases.
+        title.push_str(&format!(
+            "{} to {} across the origin",
+            group_thousands(feature.start.saturating_add(1)),
+            group_thousands(feature.end.max(1))
+        ));
+    } else {
+        title.push_str(&span_label(feature.start, feature.end));
+    }
     let strand = strand_label(feature.strand);
     if !strand.is_empty() {
         title.push_str(", ");
