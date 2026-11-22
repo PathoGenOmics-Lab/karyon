@@ -333,9 +333,9 @@ takes.
 | `--with-recombination <FILE>` | a [genetic map](formats.md#a-recombination-map), or `-` | `--manhattan` | no rate laid over the scan |
 | `--with-moves <FILE>` | SAM or BAM as Dorado writes it with `--emit-moves`, or `-` | `--squiggle` | the current alone, with no bases over it |
 | `--identity <UNIT>` | `percent` or `fraction` | `--loci` | worked out from the values, and refused when they cannot say |
-| `--modification <CODE>` | `m`, `h`, `a` or another modkit code | `--methylation` | the one code in the file; refused when it holds several |
-| `--context <NAME>` | `CpG`, `CHG` or `CHH` | `--bisulfite` | the one context in the file; refused when it holds several |
-| `--analysis <NAME>` | `Pfam`, `PANTHER` or another member database | `--domains` | the one analysis in the file; refused when it holds several |
+| `--modification <CODE>` | `m`, `h`, `a` or another modkit code; one the file holds no row of is refused, naming the ones it does | `--methylation` | the one code in the file; refused when it holds several |
+| `--context <NAME>` | `CpG`, `CHG` or `CHH`; one the file holds no call in is refused, naming the ones it does | `--bisulfite` | the one context in the file; refused when it holds several |
+| `--analysis <NAME>` | `Pfam`, `PANTHER` or another member database; one the table holds no row of is refused, naming the ones it does | `--domains` | the one analysis in the file; refused when it holds several |
 | `--read <NAME>` | a read the SLOW5 file names | `--squiggle` | the first read, and the command says how many the file holds |
 | `--resolution <BASES>` | a size of bin the `.hic` holds, in bases, as `10000` | `--pairs`, after a `.hic` | the finest that cuts the window into 250 bins or fewer, and a note says so where the file holds finer |
 | `--ploidy <COPIES>` | a number of copies above 0, as in `2` | `--copy-number` | where the file's calls say, and the command says so: 2 for calls split between two alleles, else the copies most of the genome carries; refused for a file of log ratios alone |

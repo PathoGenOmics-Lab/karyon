@@ -1959,6 +1959,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   what it holds: `--format says what the columns of a text file are, and the
   file is BAM`. It was passed over, and the depth drawn the same, byte for
   byte, whichever format it named.
+- `--modification`, `--context` or `--analysis` naming something the file
+  holds none of is refused naming what it holds: `--methylation calls.bed has
+  no modification called a; it has h, m`, and the same of a Bismark file's
+  contexts and an InterProScan table's member databases. The name went where
+  a sequence goes, `no modified bases in chr1:900-1900, though the file holds
+  80 on a`, of a file holding m and h on chr1, and an analysis the table has
+  not got was told no domain names anything in the window. A name the file
+  does hold, over a sequence its rows are not on, is answered as any track's
+  empty window is, with the sequence and the stretch its rows are on, `though
+  the file holds 40 on chr1, from 1,000 to 1,781`, where it said they were
+  on `m`.
 - A whole sequence no file gives the length of is drawn as far as its rows
   reach, each to its own end: a GFF3's fifth column, a structural call's
   `END` or `SVLEN`, the last base a VCF's `REF` spells, and the second place

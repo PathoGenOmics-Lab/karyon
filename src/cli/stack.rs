@@ -6917,6 +6917,43 @@ fn chosen(
     }
 }
 
+/// The refusal of a modification or a context the track's file holds no row
+/// of, naming the ones it does, where the window found none: `--methylation
+/// calls.bed has no modification called a; it has h, m`.
+///
+/// Asked only once the window has come back empty, and only of a file read
+/// whole: read through its index, the text is the window's rows, and a code
+/// missing from them may be elsewhere in a file the figure does not read
+/// again. `None` otherwise, and where the file holds the one asked for, which
+/// leaves the window's emptiness to be said as a track's always is, with the
+/// sequences the file's rows are on: the code went where the sequence goes,
+/// and a file of `m` rows on chr1 was said to hold its rows `on a`, or on
+/// `m`, over chr2.
+fn unheld<E>(
+    spec: &TrackSpec,
+    origin: Origin,
+    text: &str,
+    asked: &str,
+    enumerate: fn(&str) -> Result<std::collections::BTreeMap<String, usize>, E>,
+) -> Option<BuildError> {
+    let what = match spec.kind {
+        Kind::Methylation => "modification",
+        Kind::Bisulfite => "context",
+        _ => return None,
+    };
+    if origin != Origin::Text {
+        return None;
+    }
+    let held = enumerate(text).ok()?;
+    (!held.is_empty() && !held.contains_key(asked)).then(|| BuildError::Unnamed {
+        track: spec.kind.flag(),
+        path: spec.source.as_ref().map(called).unwrap_or_default(),
+        what,
+        wanted: asked.to_string(),
+        held: held.into_keys().collect(),
+    })
+}
+
 /// The part of a path a figure has room to print.
 ///
 /// A tanglegram names its two trees after the files they came from, and the
@@ -9131,15 +9168,8 @@ fn built(
             // hides; refused, they were reported as though the file held its
             // calls somewhere else.
             if found.sites.is_empty() && found.no_coverage == 0 {
-                return Err(BuildError::Elsewhere {
-                    track: name,
-                    path: path.clone(),
-                    wanted: "modified bases",
-                    held: counted.unwrap_or(found.records),
-                    named: code.clone(),
-                    region: region.to_string(),
-                    rename: None,
-                });
+                return Err(unheld(spec, origin, &text, &code, read::methyl::codes)
+                    .unwrap_or_else(|| empty("modified bases")));
             }
 
             // The reader skips a position nobody could call rather than making
@@ -9235,15 +9265,10 @@ fn built(
                 read::bisulfite::molecules(&text, region, &context),
             )?;
             if found.molecules.is_empty() || found.sites.is_empty() {
-                return Err(BuildError::Elsewhere {
-                    track: name,
-                    path: path.clone(),
-                    wanted: "methylation calls",
-                    held: found.records,
-                    named: context.clone(),
-                    region: region.to_string(),
-                    rename: None,
-                });
+                return Err(
+                    unheld(spec, origin, &text, &context, read::bisulfite::contexts)
+                        .unwrap_or_else(|| empty("methylation calls")),
+                );
             }
 
             let mut track = BisulfiteTrack::new(found.sites, found.molecules);
@@ -9271,6 +9296,17 @@ fn built(
                 return Err(empty("domain annotations"));
             }
             let analysis = chosen(name, &path, "--analysis", &held, &spec.selects)?;
+            // An analysis the table holds no row of is a name given wrong,
+            // and was answered that no domain names anything in the window.
+            if !held.contains_key(&analysis) {
+                return Err(BuildError::Unnamed {
+                    track: name,
+                    path: path.clone(),
+                    what: "analysis",
+                    wanted: analysis,
+                    held: held.into_keys().collect(),
+                });
+            }
 
             let found = wrap(
                 name,
@@ -11604,11 +11640,15 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
         named.tracks[0].selects = Some("m".to_string());
         assert!(build(&named, open_from_disk).is_ok());
 
-        // Named and absent: the refusal comes from the pass that reads.
+        // Named and absent: the refusal comes once the window is empty, and
+        // names the codes the file does hold.
         let mut absent = over("chr1:1-100", "--methylation", &path);
         absent.tracks[0].selects = Some("a".to_string());
         let error = build(&absent, open_from_disk).unwrap_err().to_string();
-        assert!(error.contains("no modified bases"), "{error}");
+        assert!(
+            error.ends_with("has no modification called a; it has h, m"),
+            "{error}"
+        );
 
         // Not named: the file holds two, and the reader is asked which.
         let error = build(&over("chr1:1-100", "--methylation", &path), open_from_disk)
@@ -11624,6 +11664,70 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
         named_empty.tracks[0].selects = Some("m".to_string());
         let error = build(&named_empty, open_from_disk).unwrap_err().to_string();
         assert!(error.contains("no modified bases"), "{error}");
+    }
+
+    /// A modification, a context or an analysis the file holds none of is
+    /// refused naming the ones it does hold, and one it holds over a sequence
+    /// its rows are not on is said as any track's empty window is, with the
+    /// sequence the rows are on. The name went where the sequence goes:
+    /// `--modification a` was told the file held 80 rows `on a`, when it held
+    /// m and h on chr1, and the right code over chr2 that they were `on m`.
+    #[test]
+    fn a_selector_the_file_holds_none_of_is_answered_with_the_ones_it_holds() {
+        let calls = concat!(
+            "chr1\t1000\t1001\tm\t3\t+\t1000\t1001\t255,0,0\t3\t0.00\t0\t3\t0\t0\t0\t0\t0\n",
+            "chr1\t1000\t1001\th\t3\t+\t1000\t1001\t255,0,0\t3\t0.00\t0\t3\t0\t0\t0\t0\t0\n",
+            "chr1\t1020\t1021\tm\t30\t+\t1020\t1021\t255,0,0\t30\t13.33\t4\t26\t0\t0\t0\t0\t0\n",
+        );
+        let bismark = concat!(
+            "Bismark methylation extractor version v0.24.2\n",
+            "read_0001\t-\tchr1\t1010\tz\n",
+            "read_0001\t+\tchr1\t1030\tZ\n",
+            "read_0002\t+\tchr1\t1012\tX\n",
+        );
+        let domains = concat!(
+            "P00533\tmd5\t1210\tPfam\tPF07714\tProtein tyrosine kinase\t712\t979\t1e-70\tT\t01-01-2026\n",
+            "P00533\tmd5\t1210\tPANTHER\tPTHR24416\tTyrosine kinase\t700\t990\t1e-50\tT\t01-01-2026\n",
+        );
+        let held = [
+            ("calls.bed", calls),
+            ("bismark.txt", bismark),
+            ("ipr.tsv", domains),
+        ];
+        for (line, said) in [
+            (
+                "chr1:900-1900 --methylation calls.bed --modification a",
+                "--methylation calls.bed has no modification called a; it has h, m",
+            ),
+            (
+                "chr1:1000-1110 --bisulfite bismark.txt --context CHH",
+                "--bisulfite bismark.txt has no context called CHH; it has CHG, CpG",
+            ),
+            (
+                "P00533:1-1,210 --domains ipr.tsv --analysis Gene3D",
+                "--domains ipr.tsv has no analysis called Gene3D; it has PANTHER, Pfam",
+            ),
+            (
+                "chr2:1-100 --methylation calls.bed --modification m",
+                "--methylation calls.bed: no modified bases in chr2:1-100, though the file \
+                 holds 3 on chr1, from 1,000 to 1,021",
+            ),
+            (
+                "chr2:1000-1110 --bisulfite bismark.txt --context CpG",
+                "--bisulfite bismark.txt: no methylation calls in chr2:1000-1110, though the \
+                 file holds 3 on chr1, from 1,010 to 1,030",
+            ),
+        ] {
+            let (drawn, _) = drawn_noting(line, &held);
+            assert_eq!(drawn.unwrap_err().to_string(), said, "{line}");
+        }
+        for line in [
+            "chr1:900-1900 --methylation calls.bed --modification m",
+            "chr1:1000-1110 --bisulfite bismark.txt --context CpG",
+            "P00533:1-1,210 --domains ipr.tsv --analysis Pfam",
+        ] {
+            assert!(drawn_noting(line, &held).0.is_ok(), "{line}");
+        }
     }
 
     /// A window whose every position went unmeasured was refused as holding
