@@ -26,9 +26,9 @@ Four rules cover every command:
     - a gene is a name the figure's annotation gives, and the figure is that
       gene with a tenth of its length either side, titled with its name;
     - a sequence's name is the whole sequence, which `--circular` draws as a
-      circle; a name that ends as one position does, as GRCh38's HLA contigs,
-      `HLA-A*01:01:01:01`, is the sequence a file names so, and one position
-      no file names, `chr1:18,350`, is answered with a span around it.
+      circle; a name that ends as one position does, such as `ctg7:12`, is
+      the sequence a file names so, and one position no file names,
+      `chr1:18,350`, is answered with a span around it.
 
     A figure made only of `--tree`, `--tanglegram` and `--snps` tracks takes no
     place, since none of them is drawn in a window, and neither does a figure

@@ -2017,14 +2017,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   naming no column of the sheet is answered as the sheet's, `--traits
   samples.tsv has no column called linage`, and a pileup's reference as the
   `--sequence` or the `--with-sequence` it came from.
-- A sequence whose name ends as one position does, as GRCh38's HLA contigs
-  are named, `HLA-A*01:01:01:01`, is drawn whole when it is the place, as any
-  sequence named is. It was refused before a file was read, `HLA-A*01:01:01:01
-  is one position, and a figure is drawn over a span, such as
-  HLA-A*01:01:01:1-201 around it`, offering a sequence no file has. A place
-  written as one position is now answered so only where no file names it and
-  a file names the sequence before its colon, as `chr1:150` over a FASTA of
-  `chr1`; otherwise the refusal names the sequences the files do have.
+- A sequence whose name ends as one position does, such as `ctg7:12`, is
+  drawn whole when it is the place, as any sequence named is. It was refused
+  before a file was read, `ctg7:12 is one position, and a figure is drawn
+  over a span, such as ctg7:1-212 around it`, offering a sequence no file
+  has. A place written as one position is now answered so only where no file
+  names it and a file names the sequence before its colon, as `chr1:150` over
+  a FASTA of `chr1`; otherwise the refusal names the sequences the files do
+  have.
 - A recombination map drawn as a track of its own breaks its line where the
   map gives no rate, over an `NA`, before its first position and past its
   last, as the guide said and as the line `--with-recombination` lays over a
