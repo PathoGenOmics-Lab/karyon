@@ -1852,6 +1852,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A BOLT-LMM table is drawn from `P_BOLT_LMM`, the p-value BOLT recommends,
+  and from `P_BOLT_LMM_INF` only where it wrote no other. BOLT writes the
+  infinitesimal model's first, and the first column named as a p-value was
+  drawn, so a hit at 1e-20 under `P_BOLT_LMM` sat at -log10 0.3 and a 0.9 at
+  10, with nothing to say which column was read; with `--verboseStats` the
+  linear regression's `P_LINREG`, first of all, is passed over too.
 - A p-value too small for a double, as BOLT-LMM writes `3.9E-400` for a strong
   hit, is drawn at the -log10 its digits say, 399.41. It parsed to 0 and was
   floored with everything else there, at 307.65, so a `3.9e-400` and a

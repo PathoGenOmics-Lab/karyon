@@ -1111,10 +1111,12 @@ fn association_columns(text: &str) -> Option<(usize, usize, Option<usize>)> {
 /// header gives the columns.
 ///
 /// PLINK writes `CHR SNP BP A1 ... P`, PLINK 2 `#CHROM POS ID ... P`, REGENIE
-/// `CHROM GENPOS ... LOG10P`, BOLT `SNP CHR BP ... P_BOLT_LMM`, GEMMA
-/// `chr rs ps ... p_wald`, SAIGE `CHR POS ... p.value`, and the GWAS Catalog
-/// `chromosome base_pair_location ... p_value`: a position and a p-value, or
-/// its logarithm, are in every one of them, and are found by their names.
+/// `CHROM GENPOS ... LOG10P`, BOLT `SNP CHR BP ... P_BOLT_LMM_INF P_BOLT_LMM`,
+/// GEMMA `chr rs ps ... p_wald`, SAIGE `CHR POS ... p.value`, and the GWAS
+/// Catalog `chromosome base_pair_location ... p_value`: a position and a
+/// p-value, or its logarithm, are in every one of them, and are found by their
+/// names. Of BOLT's p-values, `P_BOLT_LMM` is read where it is there, as BOLT
+/// recommends, and `P_BOLT_LMM_INF` where it is not.
 struct Wide {
     sequence: Option<usize>,
     position: usize,
@@ -1150,10 +1152,16 @@ impl Wide {
             "contig",
         ]);
         // A p-value first, since a table holding both was written to be read
-        // by it, and the logarithm of one after.
-        let (value, p_values) = names
-            .iter()
-            .position(|name| names_p_values(name.trim()))
+        // by it, and the logarithm of one after. BOLT-LMM writes three: the
+        // linear regression's, P_LINREG, where asked for its verbose
+        // statistics, then the infinitesimal model's, P_BOLT_LMM_INF, and
+        // last the one it recommends wherever it computed it, P_BOLT_LMM.
+        // Taken as the first, the infinitesimal model's was drawn and the
+        // one the table is read by was passed over without a word.
+        let bolt = |name: &str| lower.iter().position(|named| named == name);
+        let (value, p_values) = bolt("p_bolt_lmm")
+            .or_else(|| bolt("p_bolt_lmm_inf"))
+            .or_else(|| names.iter().position(|name| names_p_values(name.trim())))
             .map(|at| (at, true))
             .or_else(|| {
                 lower
@@ -2202,6 +2210,37 @@ locus\t0.4
         // A wide header naming nothing to draw says what it did name.
         let error = association_table("A B C D\n1 2 3 4\n", &region).unwrap_err();
         assert!(error.to_string().contains("A B C D"), "{error}");
+    }
+
+    /// BOLT-LMM writes the infinitesimal model's p-value before the one it
+    /// recommends, and with `--verboseStats` the linear regression's before
+    /// both. The first was drawn: a hit at 1e-20 under P_BOLT_LMM sat at 0.3,
+    /// and a 0.9 at 10.
+    #[test]
+    fn bolt_lmm_is_drawn_from_the_p_value_it_recommends() {
+        let region = Region::parse("1:1-300").unwrap();
+        let strengths = |table: &str| -> Vec<f64> {
+            association_table(table, &region)
+                .unwrap()
+                .points
+                .iter()
+                .map(|point| (point.value * 1e6).round() / 1e6)
+                .collect()
+        };
+        let bolt = "SNP\tCHR\tBP\tGENPOS\tALLELE1\tALLELE0\tA1FREQ\tF_MISS\tBETA\tSE\t\
+                    P_BOLT_LMM_INF\tCHISQ_BOLT_LMM\tP_BOLT_LMM\n\
+                    rs1\t1\t100\t0\tA\tG\t0.1\t0\t0.1\t0.01\t0.5\t20\t1e-20\n\
+                    rs2\t1\t200\t0\tA\tG\t0.1\t0\t0.1\t0.01\t1e-10\t2000\t0.9\n";
+        assert_eq!(strengths(bolt), [20.0, 0.045757]);
+        let verbose = "SNP CHR BP CHISQ_LINREG P_LINREG BETA SE CHISQ_BOLT_LMM_INF \
+                       P_BOLT_LMM_INF CHISQ_BOLT_LMM P_BOLT_LMM\n\
+                       rs1 1 100 30 1e-7 0.1 0.01 20 1e-5 20 1e-20\n";
+        assert_eq!(strengths(verbose), [20.0]);
+        // With the infinitesimal model alone, its p-value and not the linear
+        // regression's.
+        let infinitesimal = "SNP CHR BP CHISQ_LINREG P_LINREG BETA SE CHISQ_BOLT_LMM_INF \
+                             P_BOLT_LMM_INF\nrs1 1 100 30 1e-7 0.1 0.01 20 1e-5\n";
+        assert_eq!(strengths(infinitesimal), [5.0]);
     }
 
     /// PLINK 2 writes its header behind a `#`, where every other reader here

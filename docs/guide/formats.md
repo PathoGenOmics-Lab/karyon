@@ -756,7 +756,9 @@ and read by its header. The position is the column named `BP`, `POS`, `GENPOS`,
 `PS` or `base_pair_location`; the sequence, when there is one, `CHR`, `CHROM`,
 `#CHROM`, `chromosome`, `seqname` or `contig`; and the value the p-value column,
 or failing one the column naming its logarithm, as `LOG10P` does. That is what
-PLINK, PLINK 2, REGENIE, BOLT-LMM, GEMMA, SAIGE and the GWAS Catalog write. A
+PLINK, PLINK 2, REGENIE, BOLT-LMM, GEMMA, SAIGE and the GWAS Catalog write. Of
+the p-values BOLT-LMM writes, `P_BOLT_LMM` is drawn, the one it recommends, and
+`P_BOLT_LMM_INF` where it wrote no other; its `P_LINREG` never is. A
 test the tool could not run is written `NA` and left out, and a header that
 names no position or no p-value is refused with the names it does give. The
 tools write a chromosome as a number, `1` where a FASTA may say `NC_000962.3`,
