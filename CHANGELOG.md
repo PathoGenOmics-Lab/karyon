@@ -1852,6 +1852,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A PLINK, PLINK 2 or REGENIE table that tests each variant several ways is
+  drawn from `ADD`, the variant's additive test, and the command names the
+  tests it left out: `covar.PHENO1.glm.linear: its ADD test is drawn, and its
+  rows testing AGE and PC1 are left out`. PLINK given covariates writes a row
+  for each after each variant's own unless told `hide-covar`, and every row
+  was drawn, so each variant's `AGE` at 1e-40 and `PC1` at 1e-20 made every
+  variant a genome-wide hit while its own test sat on the floor. A table of
+  one test is drawn whole, and one of several none of which is `ADD`, as a
+  REGENIE interaction writes, is refused naming them and how to keep one.
+  `Associations::test` and `left_out` say which.
 - A BOLT-LMM table is drawn from `P_BOLT_LMM`, the p-value BOLT recommends,
   and from `P_BOLT_LMM_INF` only where it wrote no other. BOLT writes the
   infinitesimal model's first, and the first column named as a p-value was

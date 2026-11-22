@@ -672,6 +672,15 @@ pub struct Associations {
     /// logarithm and is drawn at the floor [`Association::from_p_value`]
     /// gives it, -log10 307.65, rather than as high as it is.
     pub zeros: usize,
+    /// The test drawn, where the table names the test each row is, as PLINK,
+    /// PLINK 2 and REGENIE write `TEST`, and names more than one: `ADD`, a
+    /// variant's additive test, and not the rows of its covariates. `None`
+    /// where every row is drawn.
+    pub test: Option<String>,
+    /// The other tests the table names, whose rows are left out, in the order
+    /// it first names them: `AGE` and `PC1`, where PLINK was given
+    /// covariates and not told `hide-covar`.
+    pub left_out: Vec<String>,
 }
 
 impl Associations {
@@ -732,6 +741,8 @@ pub fn association_table(text: &str, region: &Region) -> Result<Associations, Re
         p_values: read.p_values,
         names: read.names,
         zeros: read.zeros,
+        test: read.test,
+        left_out: read.left_out,
     })
 }
 
@@ -748,6 +759,11 @@ pub struct GenomeAssociations {
     /// How many tests have a p-value written as 0, as
     /// [`Associations::zeros`] counts them in a window.
     pub zeros: usize,
+    /// The test drawn of the several the table names, as
+    /// [`Associations::test`].
+    pub test: Option<String>,
+    /// The tests whose rows are left out, as [`Associations::left_out`].
+    pub left_out: Vec<String>,
 }
 
 /// Reads every row of an association table, on every sequence, for a scan
@@ -792,6 +808,8 @@ pub fn genome_associations(text: &str) -> Result<GenomeAssociations, ReadError> 
         sequences,
         p_values: read.p_values,
         zeros: read.zeros,
+        test: read.test,
+        left_out: read.left_out,
     })
 }
 
@@ -828,6 +846,9 @@ struct Read<'t> {
     names: Vec<(u64, String)>,
     /// How many of the p-values read were written as 0.
     zeros: usize,
+    /// The test drawn of several, and the others, left out.
+    test: Option<String>,
+    left_out: Vec<String>,
 }
 
 /// Reads the rows `rows` asks for out of an association table.
@@ -960,6 +981,8 @@ fn association_rows<'t>(text: &'t str, rows: Rows<'_>) -> Result<Read<'t>, ReadE
         p_values,
         names: Vec::new(),
         zeros,
+        test: None,
+        left_out: Vec::new(),
     })
 }
 
@@ -1123,6 +1146,9 @@ struct Wide {
     value: usize,
     p_values: bool,
     id: Option<usize>,
+    /// The column naming the test each row is, `TEST` as PLINK, PLINK 2 and
+    /// REGENIE write it.
+    test: Option<usize>,
 }
 
 impl Wide {
@@ -1186,10 +1212,15 @@ impl Wide {
             value,
             p_values,
             id,
+            test: find(&["test"]),
         })
     }
 
     /// The rows after the header, which is on line `header`.
+    ///
+    /// Where the table names a test on each row, the rows of one test are
+    /// drawn, chosen by [`Wide::drawn_test`] from every row of the file, so
+    /// a window drawn of it draws the test the whole file does.
     fn read<'t>(
         &self,
         text: &'t str,
@@ -1199,10 +1230,11 @@ impl Wide {
         let widest = self
             .position
             .max(self.value)
-            .max(self.sequence.unwrap_or(0));
-        let mut points = Vec::new();
-        let mut names = Vec::new();
-        let mut zeros = 0;
+            .max(self.sequence.unwrap_or(0))
+            .max(self.test.unwrap_or(0));
+        let mut read: Vec<WideRow<'t>> = Vec::new();
+        // Every test the file names, in the order it first names them.
+        let mut tests: Vec<&'t str> = Vec::new();
         for (line, row) in lines(text).filter(|(line, _)| *line != header) {
             let fields = columns(row);
             if fields.len() <= widest {
@@ -1215,6 +1247,18 @@ impl Wide {
                     ),
                 ));
             }
+            // Before the row is known to be drawn: which test is drawn is
+            // settled by every row of the file, not by the window's.
+            let test = self.test.map(|at| {
+                let test = fields[at].trim();
+                tests
+                    .iter()
+                    .position(|known| *known == test)
+                    .unwrap_or_else(|| {
+                        tests.push(test);
+                        tests.len() - 1
+                    })
+            });
             let sequence = self.sequence.map(|at| fields[at].trim());
             if !rows.on(sequence) {
                 continue;
@@ -1230,28 +1274,110 @@ impl Wide {
                 continue;
             }
             let value: f64 = number(written, "value", line)?;
-            if let Some(name) = self.id.and_then(|at| fields.get(at)) {
-                names.push((pos, name.trim().to_string()));
-            }
-            if !self.p_values {
-                points.push((sequence, Association::new(pos, value)));
-                continue;
-            }
-            if !(0.0..=1.0).contains(&value) {
-                return Err(ReadError::at(
-                    line,
-                    format!("a p-value lies between 0 and 1, not {value}"),
-                ));
-            }
-            points.push((sequence, p_value_point(pos, value, written, &mut zeros)));
+            let name = self
+                .id
+                .and_then(|at| fields.get(at))
+                .map(|name| name.trim());
+            let mut zero = 0;
+            let point = if self.p_values {
+                if !(0.0..=1.0).contains(&value) {
+                    return Err(ReadError::at(
+                        line,
+                        format!("a p-value lies between 0 and 1, not {value}"),
+                    ));
+                }
+                p_value_point(pos, value, written, &mut zero)
+            } else {
+                Association::new(pos, value)
+            };
+            read.push(WideRow {
+                sequence,
+                point,
+                test,
+                name,
+                zero: zero > 0,
+            });
         }
+        let drawn = self.drawn_test(&tests, header)?;
+        let read: Vec<WideRow<'t>> = read
+            .into_iter()
+            .filter(|row| drawn.is_none() || row.test == drawn)
+            .collect();
         Ok(Read {
-            points,
+            names: read
+                .iter()
+                .filter_map(|row| Some((row.point.pos, row.name?.to_string())))
+                .collect(),
+            zeros: read.iter().filter(|row| row.zero).count(),
+            points: read.iter().map(|row| (row.sequence, row.point)).collect(),
             p_values: self.p_values,
-            names,
-            zeros,
+            test: drawn.map(|at| tests[at].to_string()),
+            left_out: match drawn {
+                Some(at) => tests
+                    .iter()
+                    .enumerate()
+                    .filter(|(other, _)| *other != at)
+                    .map(|(_, test)| test.to_string())
+                    .collect(),
+                None => Vec::new(),
+            },
         })
     }
+
+    /// Which of the tests a table's `TEST` column names is drawn, as an
+    /// index into `tests`: `None` where it names one or none, so every row
+    /// is drawn, and `ADD` where it names more.
+    ///
+    /// PLINK writes a row for each covariate after each variant's own, as
+    /// `TEST` `AGE` or `PC1`, unless `--glm`, `--linear` or `--logistic` was
+    /// told `hide-covar`; `genotypic` adds `DOMDEV` and `GENO_2DF`, and REGENIE an
+    /// interaction's tests. Every row was drawn, so each covariate's test,
+    /// at p = 1e-40 at every variant, made every variant a genome-wide hit.
+    /// `ADD` is the variant's additive test, the one a scan is of. A table
+    /// whose tests include none called that names what it holds, since which
+    /// of them a scan is of is the reader's question.
+    fn drawn_test(&self, tests: &[&str], header: usize) -> Result<Option<usize>, ReadError> {
+        if tests.len() < 2 {
+            return Ok(None);
+        }
+        if let Some(at) = tests
+            .iter()
+            .position(|test| test.eq_ignore_ascii_case("ADD"))
+        {
+            return Ok(Some(at));
+        }
+        let shown: Vec<&str> = tests.iter().take(6).copied().collect();
+        let named = match tests.len() - shown.len() {
+            0 => format!(
+                "{} and {}",
+                shown[..shown.len() - 1].join(", "),
+                shown[shown.len() - 1]
+            ),
+            more => format!("{} and {more} more", shown.join(", ")),
+        };
+        Err(ReadError::at(
+            header,
+            format!(
+                "the TEST column names {} tests, {named}, and a scan is drawn from one, the \
+                 additive test ADD, which is not among them; keep the rows of the test to \
+                 draw, as awk 'NR == 1 || ${} == \"{}\"' does",
+                tests.len(),
+                self.test.map_or(1, |at| at + 1),
+                tests[0]
+            ),
+        ))
+    }
+}
+
+/// A row of a wide table, read and not yet known to be drawn: the point it
+/// draws, the sequence it is on, the test it is as an index into the tests
+/// the file names, the variant's name, and whether its p-value was a 0.
+struct WideRow<'t> {
+    sequence: Option<&'t str>,
+    point: Association,
+    test: Option<usize>,
+    name: Option<&'t str>,
+    zero: bool,
 }
 
 /// Whether a column name says it holds p-values, or q-values, which a scan
@@ -2210,6 +2336,68 @@ locus\t0.4
         // A wide header naming nothing to draw says what it did name.
         let error = association_table("A B C D\n1 2 3 4\n", &region).unwrap_err();
         assert!(error.to_string().contains("A B C D"), "{error}");
+    }
+
+    /// PLINK given covariates writes a row for each of them after each
+    /// variant's own test, as PLINK 2 does here. Every row was drawn, so the
+    /// covariates' tests, at 1e-40 and 1e-20 at both variants, made both of
+    /// them genome-wide hits, and their own tests sat on the floor.
+    #[test]
+    fn a_table_of_several_tests_is_drawn_from_the_additive_one() {
+        let region = Region::parse("1:1-3000").unwrap();
+        let plink2 = "#CHROM\tPOS\tID\tREF\tALT\tA1\tTEST\tOBS_CT\tBETA\tSE\tT_STAT\tP\n\
+                      1\t1000\trs1\tA\tG\tG\tADD\t900\t0.01\t0.1\t0.1\t0.9\n\
+                      1\t1000\trs1\tA\tG\tG\tAGE\t900\t0.5\t0.01\t50\t1e-40\n\
+                      1\t1000\trs1\tA\tG\tG\tPC1\t900\t0.3\t0.01\t30\t1e-20\n\
+                      1\t2000\trs2\tA\tG\tG\tADD\t900\t0.02\t0.1\t0.2\t0.8\n\
+                      1\t2000\trs2\tA\tG\tG\tAGE\t900\t0.5\t0.01\t50\t1e-40\n\
+                      1\t2000\trs2\tA\tG\tG\tPC1\t900\t0.3\t0.01\t30\t1e-20\n";
+        let table = association_table(plink2, &region).unwrap();
+        let drawn: Vec<(u64, f64)> = table
+            .points
+            .iter()
+            .map(|point| (point.pos, (point.value * 1e6).round() / 1e6))
+            .collect();
+        assert_eq!(drawn, [(999, 0.045757), (1_999, 0.09691)]);
+        assert_eq!(table.test.as_deref(), Some("ADD"));
+        assert_eq!(table.left_out, ["AGE", "PC1"]);
+        assert_eq!(table.names, [(999, "rs1".into()), (1_999, "rs2".into())]);
+        // Across the genome, and in PLINK 1.9's own spacing, the same.
+        let read = genome_associations(plink2).unwrap();
+        assert_eq!(read.sequences[0].1.len(), 2);
+        assert_eq!(read.left_out, ["AGE", "PC1"]);
+        let plink = " CHR    SNP     BP   A1       TEST    NMISS         OR         STAT            P \n\
+                     \x20  1    rs1    100    A        ADD     1000      1.01       0.50       0.6171\n\
+                     \x20  1    rs1    100    A        AGE     1000      1.05      12.00      3.5e-33\n\
+                     \x20  1    rs1    100    A        SEX     1000      0.80      -8.00      1.2e-15\n";
+        let table = association_table(plink, &region).unwrap();
+        assert_eq!(table.points.len(), 1);
+        assert!(table.points[0].value < 1.0, "{:?}", table.points);
+
+        // One test throughout, whatever it is called, is every row, and
+        // nothing is said to be left out.
+        let dominant = plink
+            .replace("ADD", "DOM")
+            .replace("AGE", "DOM")
+            .replace("SEX", "DOM");
+        let table = association_table(&dominant, &region).unwrap();
+        assert_eq!(table.points.len(), 3);
+        assert_eq!(table.test, None);
+        assert!(table.left_out.is_empty());
+
+        // Several tests and none of them ADD: which one a scan is of is not
+        // the reader's to guess, and the refusal names them and how to keep
+        // one.
+        let error = association_table(&plink.replace("ADD", "DOM"), &region).unwrap_err();
+        assert_eq!(error.line, 1);
+        assert!(
+            error.to_string().contains(
+                "names 3 tests, DOM, AGE and SEX, and a scan is drawn from one, the additive \
+                 test ADD, which is not among them; keep the rows of the test to draw, as awk \
+                 'NR == 1 || $5 == \"DOM\"' does"
+            ),
+            "{error}"
+        );
     }
 
     /// BOLT-LMM writes the infinitesimal model's p-value before the one it

@@ -2508,6 +2508,17 @@ fn zero_p_values(path: &str, zeros: usize) -> String {
     )
 }
 
+/// What a scan says of a table that tests each variant several ways, as
+/// PLINK writes a row for each covariate, and is drawn from one of them: the
+/// rows of the others are not on the figure.
+fn tests_left_out(path: &str, test: &str, others: &[String]) -> String {
+    let others: Vec<(String, usize)> = others.iter().map(|test| (test.clone(), 0)).collect();
+    format!(
+        "{path}: its {test} test is drawn, and its rows testing {} are left out",
+        listed_as(&others, "tests")
+    )
+}
+
 /// The order a reader counts chromosomes in: the numbered ones by number,
 /// with or without `chr` in front, then X, Y and the mitochondrion, then any
 /// other sequence, contigs and unplaced scaffolds, as their names sort.
@@ -3054,6 +3065,9 @@ fn spread_of(
             }
             if read.zeros > 0 {
                 files.note(&zero_p_values(&path, read.zeros));
+            }
+            if let Some(test) = &read.test {
+                files.note(&tests_left_out(&path, test, &read.left_out));
             }
             Spreading::Scan {
                 sequences: gathered(invocation, read.sequences),
@@ -8504,6 +8518,9 @@ fn built(
             if table.zeros > 0 {
                 files.note(&zero_p_values(&path, table.zeros));
             }
+            if let Some(test) = &table.test {
+                files.note(&tests_left_out(&path, test, &table.left_out));
+            }
             let points = table.points.clone();
             let mut track = ManhattanTrack::new(points.clone());
             if let Some(source) = spec.second.as_ref() {
@@ -11523,6 +11540,41 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
             held.notes.clear();
             build_files(&invocation(line), &mut held, |_, _| None).unwrap();
             assert_eq!(held.notes, [said], "{line}");
+        }
+    }
+
+    /// PLINK 2 given covariates and named on its own: each variant's own
+    /// test is drawn, and what was left out is said, over a place and across
+    /// the genome. Every covariate's row was a genome-wide hit.
+    #[test]
+    fn a_scan_of_several_tests_says_which_it_draws_and_which_it_leaves_out() {
+        let mut held = Held::new();
+        held.insert(
+            "covar.PHENO1.glm.linear",
+            "#CHROM\tPOS\tID\tREF\tALT\tA1\tTEST\tOBS_CT\tBETA\tSE\tT_STAT\tP\n\
+             1\t1000\trs1\tA\tG\tG\tADD\t900\t0.01\t0.1\t0.1\t0.9\n\
+             1\t1000\trs1\tA\tG\tG\tAGE\t900\t0.5\t0.01\t50\t1e-40\n\
+             1\t1000\trs1\tA\tG\tG\tPC1\t900\t0.3\t0.01\t30\t1e-20\n\
+             1\t2000\trs2\tA\tG\tG\tADD\t900\t0.02\t0.1\t0.2\t0.8\n\
+             1\t2000\trs2\tA\tG\tG\tAGE\t900\t0.5\t0.01\t50\t1e-40\n\
+             1\t2000\trs2\tA\tG\tG\tPC1\t900\t0.3\t0.01\t30\t1e-20\n",
+        );
+        for line in [
+            "1:1-3000 covar.PHENO1.glm.linear --threshold genome-wide",
+            "covar.PHENO1.glm.linear --threshold genome-wide",
+        ] {
+            held.notes.clear();
+            let svg = build_files(&invocation(line), &mut held, |_, _| None).unwrap();
+            assert_eq!(svg.matches("<circle").count(), 2, "{line}: {svg}");
+            assert!(!svg.contains("<polygon"), "{line}: no hit: {svg}");
+            assert_eq!(
+                held.notes,
+                [
+                    "covar.PHENO1.glm.linear: its ADD test is drawn, and its rows testing AGE and \
+                  PC1 are left out"
+                ],
+                "{line}"
+            );
         }
     }
 

@@ -727,8 +727,8 @@ Pf3D7_07_v3   4150  0.40
 | Columns | two or three: an optional sequence name, then a position and a value; or an association tool's own table, read by its header |
 | Coordinates | 1-based: position 4100 is 0-based 4099 |
 | With an index | read a window at a time over a place: through the `.tbi` that `tabix -s1 -b2 -e2 scan.tsv.gz` writes for PLINK 2's `#CHROM` line or a table of three columns, and `-S1` with the table's own columns for a plain header, as `-S1 -s1 -b3 -e3` for PLINK 1 once its columns, padded with spaces, are turned into tabs, [as the guide shows](cli.md#tabix). A table with no header whose values over the window all lie between 0 and 1 is read whole, since every value it holds says whether they are p-values |
-| Skipped | a header on the first line; a two-column table names no sequence; in a tool's table, a test written `NA` |
-| Refused | in a table of two or three columns, a line of any other number; a tool's table whose header names no position or no p-value; a position of 0; a header-like word after the first line; in a column of p-values, a value outside 0 to 1; with no header, a file whose every value lies between 0 and 1 |
+| Skipped | a header on the first line; a two-column table names no sequence; in a tool's table, a test written `NA`, and where its `TEST` column names several tests, the rows of every test but `ADD`, which a note names |
+| Refused | in a table of two or three columns, a line of any other number; a tool's table whose header names no position or no p-value; a position of 0; a header-like word after the first line; in a column of p-values, a value outside 0 to 1; with no header, a file whose every value lies between 0 and 1; a `TEST` column naming several tests, none of them `ADD` |
 
 A scan is drawn higher meaning stronger, and the header says what the value
 column holds:
@@ -760,7 +760,17 @@ PLINK, PLINK 2, REGENIE, BOLT-LMM, GEMMA, SAIGE and the GWAS Catalog write. Of
 the p-values BOLT-LMM writes, `P_BOLT_LMM` is drawn, the one it recommends, and
 `P_BOLT_LMM_INF` where it wrote no other; its `P_LINREG` never is. A
 test the tool could not run is written `NA` and left out, and a header that
-names no position or no p-value is refused with the names it does give. The
+names no position or no p-value is refused with the names it does give.
+
+PLINK, PLINK 2 and REGENIE name the test each row is in a `TEST` column, and
+PLINK given covariates writes a row for each of them after each variant's own,
+`AGE` and `PC1` after `ADD`, unless `--glm`, `--linear` or `--logistic` is
+told `hide-covar`. A scan is drawn from `ADD`, the variant's additive test, and the
+command says which tests it left out; drawn whole, every variant was a
+genome-wide hit by its covariates' tests. A table of one test, as `--glm
+dominant` writes, is drawn whole, and one of several none of which is `ADD`, as
+an interaction writes in REGENIE, is refused naming them and how to keep the
+rows of one with `awk`. The
 tools write a chromosome as a number, `1` where a FASTA may say `NC_000962.3`,
 and `--rename 1=NC_000962.3` reads the table by the FASTA's name. A figure on a
 name the table does not use is refused saying what the table names, and where
