@@ -87,6 +87,15 @@ pub enum ArgError {
         /// could read it.
         before: Option<String>,
     },
+    /// A flag that takes a value, given one of karyon's own flags where its
+    /// value goes, as `--label --no-axis`: the value left out, and the flag
+    /// after it taken for it.
+    ValueAfter {
+        /// The flag.
+        flag: &'static str,
+        /// The flag written where its value goes.
+        next: String,
+    },
     /// A value that is not one of the words the flag takes.
     BadValue {
         /// The flag.
@@ -407,6 +416,14 @@ impl fmt::Display for ArgError {
                     ),
                     None => write!(f, "; {next} came next"),
                 }
+            }
+            ArgError::ValueAfter { flag, next } => {
+                let what = if matches!(*flag, "--label" | "--title") {
+                    "text"
+                } else {
+                    "value"
+                };
+                write!(f, "{flag} takes its {what} after it; {next} came next")
             }
             ArgError::BadValue {
                 flag,
@@ -3153,6 +3170,15 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
                     flag,
                     next: next.cloned(),
                     before: before.map(String::from),
+                });
+            }
+            // And a value left out leaves the option the flag after it, which
+            // a text took as its text: `--label --no-axis` named the track
+            // `--no-axis` and drew the ruler it was meant to leave out.
+            if let Some(next) = next {
+                return Err(ArgError::ValueAfter {
+                    flag,
+                    next: next.clone(),
                 });
             }
             word.ok_or(ArgError::MissingValue(flag))
@@ -6519,6 +6545,46 @@ mod tests {
         assert!(matches!(err, ArgError::MissingValue("--coverage")));
     }
 
+    /// An option whose value was left out is refused naming the flag after
+    /// it, as a track flag whose file was left out is. A text took the flag
+    /// as its text: `--label --no-axis` named the depth `--no-axis` and drew
+    /// the ruler it was meant to leave out, `--title --no-axis` titled the
+    /// figure so, both at exit 0, and `--label --height 50` was answered
+    /// that no gene is called 50.
+    #[test]
+    fn an_option_whose_value_was_left_out_names_the_flag_after_it() {
+        for (line, said) in [
+            (
+                "rpoB reads.bam --label --no-axis genes.gff3",
+                "--label takes its text after it; --no-axis came next",
+            ),
+            (
+                "rpoB reads.bam genes.gff3 --title --no-axis",
+                "--title takes its text after it; --no-axis came next",
+            ),
+            (
+                "rpoB reads.bam --label --height 50 genes.gff3",
+                "--label takes its text after it; --height came next",
+            ),
+            (
+                "rpoB reads.bam --height --log",
+                "--height takes its value after it; --log came next",
+            ),
+            (
+                "rpoB reads.bam genes.gff3 --rename -o fig.svg",
+                "--rename takes its value after it; -o came next",
+            ),
+        ] {
+            assert_eq!(parse(&args(line)).unwrap_err().to_string(), said, "{line}");
+        }
+        // A value that only starts with a dash is still a value.
+        assert_eq!(
+            draw("chr1:1-10 --heatmap h.tsv --center -1").tracks[0].center,
+            Some(-1.0)
+        );
+        assert_eq!(draw("chr1:1-10 --title -x").title.as_deref(), Some("-x"));
+    }
+
     #[test]
     fn help_and_version_win_over_everything_else() {
         assert!(matches!(parse(&args("--help")).unwrap(), Request::Help));
@@ -7684,7 +7750,7 @@ mod tests {
         // A flag where the place should be is the place left out.
         let said = parse(&args("chr1:1-10000 d.bg --shade --label x")).unwrap_err();
         assert!(
-            matches!(said, ArgError::MissingValue("--shade")),
+            matches!(&said, ArgError::ValueAfter { flag: "--shade", next } if next == "--label"),
             "{said:?}"
         );
     }

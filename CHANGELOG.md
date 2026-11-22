@@ -1881,6 +1881,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and no sequence is called yes`, and `--circular=` an empty word that
   `--circular` refused as a second place. `-o=fig.svg` is `-o fig.svg`, as
   `--output=fig.svg` was, where it was an unknown flag.
+- An option whose value was left out is refused naming the flag that came in
+  its place, `--label takes its text after it; --no-axis came next`, as a
+  track flag whose file was left out already was. A text took the flag as its
+  text: `--label --no-axis` named the depth `--no-axis` and drew the ruler it
+  was meant to leave out, and `--title --no-axis` titled the figure so, both
+  at exit 0; `--label --height 50` was answered that no gene is called 50. A
+  value that only starts with a dash, as `--center -1`, is still a value.
 - A whole sequence no file gives the length of is drawn as far as its rows
   reach, each to its own end: a GFF3's fifth column, a structural call's
   `END` or `SVLEN`, the last base a VCF's `REF` spells, and the second place

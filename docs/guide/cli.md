@@ -289,12 +289,16 @@ A few things about track flags are worth knowing before they surprise you:
   it, as `week:10-30` or `site:50-200`. A table whose times have fractions, as
   a skyline in decimal years has, is a continuous time: its ruler and its
   tooltips write the times as the file does, to a thousandth, from nought.
-- **A track flag takes the next word as its file, whatever it is.** A forgotten
-  path swallows the flag after it, and the error names the flag it took:
+- **A flag takes the next word as its file or its value, unless the word is
+  one of karyon's own flags.** A forgotten path or value is refused naming
+  the flag that came in its place, rather than read as a file called
+  `--label` or a label reading `--no-axis`:
 
     ```text
     $ karyon NC_000962.3:761,000-763,000 --coverage --label depth
-    karyon: --coverage --label: No such file or directory (os error 2)
+    karyon: --coverage takes its file after it; --label came next
+    $ karyon rpoB reads.bam --label --no-axis genes.gff3
+    karyon: --label takes its text after it; --no-axis came next
     ```
 
 ## Track options
