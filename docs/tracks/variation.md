@@ -57,7 +57,7 @@ Point events along the sequence, drawn as lollipops whose height is a value, or 
 | `.height(70.0)` | Band height in pixels (`--height`) | `55` |
 | `.style(VariantStyle::Tick)` | `Lollipop` or `Tick` (`--style lollipop` or `tick`) | `Lollipop` |
 | `.radius(3.0)` | Radius of a lollipop head | `4` |
-| `.max(1.0)` | Pins the value that reaches the top of the band | the largest value on screen |
+| `.max(1.0)` | Pins the value that reaches the top of the band; where a call in view stands past it, the top label reads `1+` and the call's head carries a bar in the alert colour | the largest value on screen |
 | `.axis(QuantitativeAxis::new())` | Replaces the value axis | automatic |
 | `.show_legend(false)` | Shows or hides the category legend | shown |
 | `.show_scale(false)` | Shows or hides the value axis | shown |
@@ -481,7 +481,7 @@ Association statistics: one point per test, height by significance, a line where
 | `.threshold_label("FDR 5%")` | Words on the line in place of its value or its p-value, set before the threshold or after it; `""` for none | the value |
 | `.bands(genome.boundaries())` | Alternates the point colour at each position, for sequences laid end to end | none |
 | `.radius(3.0)` | Radius of a point | `2.2` |
-| `.max(12.0)` | Pins the top of the axis (`--max`) | the tallest point or the threshold, rounded up |
+| `.max(12.0)` | Pins the top of the axis (`--max`); where a point in view runs past it, the top label reads `12+` and the top is struck over it in the alert colour, and a threshold above it, whose line is not drawn, is said in `Figure::notes` | the tallest point or the threshold, rounded up |
 | `.axis(QuantitativeAxis::new())` | Replaces the value axis | automatic |
 | `.color("#9ca3af")` | Colour of points below the line | theme muted grey |
 | `.significant_color("#d55e00")` | Colour of points at or above it | a palette colour |
@@ -552,7 +552,7 @@ Pairs of places and a value between them: linkage between variants, contacts bet
 | `.label("r²")` | Names the track in the left gutter (`--label`) | none |
 | `.style(PairStyle::Arcs)` | `Triangle` or `Arcs` (`--style triangle`, `--style arcs`) | `Triangle`; on the command line, `PairStyle::for_pairs` |
 | `.height(200.0)` | Band height in pixels (`--height`) | a triangle as deep as its widest pair, up to `240`; arcs `90` |
-| `.ceiling(1.0)` | The value the ramp saturates at (`--max`, which wins over the r² default) | the largest value drawn; `1` on the command line for an r², r or D' |
+| `.ceiling(1.0)` | The value the ramp saturates at (`--max`, which wins over the r² default); a pair in view past it carries a dot in the ink that reads on it, and the key's end reads `0.5+` (`≤-0.5` below nought) | the largest value drawn; `1` on the command line for an r², r or D' |
 | `.threshold(0.2)` | Draws only the pairs at or above this value (`--threshold`) | every pair |
 | `.log_scale(true)` | Colours on a log scale, `ln(1 + x)` so that nought is the pale end, as a contact map is read; the key says `log(1 + x)` and writes the value half way along (`--log`) | linear |
 | `.color("#d55e00")` | The hue at the top of the ramp (`--color`) | theme accent |

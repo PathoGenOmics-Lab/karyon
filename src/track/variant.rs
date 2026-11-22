@@ -65,7 +65,7 @@
 use std::collections::BTreeSet;
 
 use crate::scale::Scale;
-use crate::style::{legible_ticks, Emphasis, QuantitativeAxis, Symbol};
+use crate::style::{cut_ticks, legible_ticks, Emphasis, QuantitativeAxis, Symbol};
 use crate::svg::Anchor;
 use crate::theme::Theme;
 use crate::track::axis::group_thousands;
@@ -343,6 +343,21 @@ impl VariantTrack {
         }
     }
 
+    /// Whether a call `kept` keeps stands past `ceiling`, which its stem is
+    /// drawn up to and no further.
+    fn past(&self, ceiling: f64, kept: impl Fn(&Variant) -> bool) -> bool {
+        self.style == VariantStyle::Lollipop
+            && self
+                .variants
+                .iter()
+                .filter(|variant| kept(variant))
+                .any(|variant| {
+                    variant
+                        .value
+                        .is_some_and(|value| value.is_finite() && value > ceiling)
+                })
+    }
+
     fn value_ceiling(&self) -> Option<f64> {
         self.variants
             .iter()
@@ -418,12 +433,26 @@ impl Track for VariantTrack {
         self.has_scale().then_some(self.title.as_deref()).flatten()
     }
 
+    /// Room for the labels of the axis, the `+` of a pinned top a call runs
+    /// past among them wherever one does.
     fn y_axis_width(&self, theme: &Theme) -> f64 {
         if !self.has_scale() {
             return 0.0;
         }
         let (floor, ceiling) = self.value_range();
-        self.axis.label_room(floor, ceiling, theme.font_size - 1.0) + 8.0
+        let past = self.past(ceiling, |_| true);
+        let (_, labels) = cut_ticks(
+            &self.axis,
+            self.axis.values(floor, ceiling),
+            (floor, ceiling),
+            (false, past),
+        );
+        let size = theme.font_size - 1.0;
+        labels
+            .iter()
+            .map(|label| crate::svg::text_width(label, size))
+            .fold(0.0f64, f64::max)
+            + 8.0
     }
 
     fn draw(&self, ctx: &mut DrawContext<'_>) {
@@ -478,8 +507,18 @@ impl Track for VariantTrack {
             baseline - ((value - floor) / (ceiling - floor)).clamp(0.0, 1.0) * stem_room
         };
 
+        // A pinned top below a call in view draws it at the top, as a call
+        // of the top's value: a fraction of 2 under a pin of 1 was drawn as
+        // a 1. The top label says `1+`, and each call cut short carries a
+        // bar across its head at the top.
+        let cut = self.past(ceiling, |variant| ctx.region.contains(variant.pos));
         let size = ctx.theme.font_size - 1.0;
-        let ticks = self.axis.values(floor, ceiling);
+        let (ticks, labels) = cut_ticks(
+            &self.axis,
+            self.axis.values(floor, ceiling),
+            (floor, ceiling),
+            (false, cut),
+        );
         let shown = legible_ticks(&ticks, y_of, size);
         if self.has_scale() {
             // The height a variant at the ceiling reaches, which is where the
@@ -521,7 +560,7 @@ impl Track for VariantTrack {
             }
             if ctx.axis.w > 0.0 {
                 let right = ctx.axis.right() - 4.0;
-                for (value, label) in ticks.iter().zip(self.axis.labels(&ticks)) {
+                for (value, label) in ticks.iter().zip(labels) {
                     if !shown.contains(value) {
                         continue;
                     }
@@ -666,6 +705,27 @@ impl Track for VariantTrack {
                         ctx.theme.surface(),
                         ctx.theme.tokens.hairline,
                     );
+                    // Past the top, a bar across the head in the alert
+                    // colour, or in the ink where the head is in it already.
+                    if variant
+                        .value
+                        .is_some_and(|value| value.is_finite() && value > ceiling)
+                    {
+                        let alert = ctx.theme.color(1);
+                        let ink = if color.eq_ignore_ascii_case(alert) {
+                            ctx.theme.foreground.as_str()
+                        } else {
+                            alert
+                        };
+                        ctx.svg.line(
+                            head - radius * 1.8,
+                            top,
+                            head + radius * 1.8,
+                            top,
+                            ink,
+                            ctx.theme.tokens.stroke * 1.25,
+                        );
+                    }
                     let written = variant
                         .alleles
                         .as_ref()
@@ -1177,6 +1237,30 @@ mod tests {
         let theme = Theme::light();
         let track = VariantTrack::new(vec![Variant::new(1)]).max(1.0);
         assert!(track.y_axis_width(&theme) > 0.0);
+    }
+
+    /// A call past a pinned top was drawn as a call of the top's value, a
+    /// fraction of 2 under a pin of 1 exactly like a 1. The top label says
+    /// `1+`, and the call's head carries a bar.
+    #[test]
+    fn a_call_past_a_pinned_top_says_so() {
+        let calls = vec![Variant::new(100).value(0.5), Variant::new(500).value(2.0)];
+        let svg = Figure::new(Region::new("chr1", 0, 1_000).unwrap())
+            .push(VariantTrack::new(calls.clone()).max(1.0))
+            .to_svg();
+        assert!(svg.contains(">1+</text>"), "{svg}");
+        let alert = format!("stroke=\"{}\"", Theme::light().color(1));
+        assert_eq!(svg.matches(&alert).count(), 1, "{svg}");
+        // Out of view, or under a pin above it, nothing is said.
+        let short = Figure::new(Region::new("chr1", 0, 400).unwrap())
+            .push(VariantTrack::new(calls.clone()).max(1.0))
+            .to_svg();
+        assert!(!short.contains("+</text>"), "{short}");
+        let high = Figure::new(Region::new("chr1", 0, 1_000).unwrap())
+            .push(VariantTrack::new(calls).max(2.0))
+            .to_svg();
+        assert!(!high.contains("+</text>"), "{high}");
+        assert_eq!(high.matches(&alert).count(), 0);
     }
 
     #[test]

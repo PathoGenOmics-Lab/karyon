@@ -38,7 +38,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::region::Region;
 use crate::scale::Scale;
-use crate::style::{legible_ticks, Emphasis, LinePattern, QuantitativeAxis, Symbol};
+use crate::style::{cut_ticks, legible_ticks, Emphasis, LinePattern, QuantitativeAxis, Symbol};
 use crate::svg::Anchor;
 use crate::theme::{mix, Theme};
 use crate::track::{DrawContext, Extent, Track};
@@ -615,9 +615,13 @@ impl Track for ManhattanTrack {
         _px_per_bp: f64,
         _theme: &Theme,
     ) -> Vec<String> {
+        let mut notes = self
+            .threshold_out_of_reach()
+            .into_iter()
+            .collect::<Vec<_>>();
         let unknown = self.without_linkage(region);
         let Some(lead) = self.lead.filter(|_| unknown > 0) else {
-            return Vec::new();
+            return notes;
         };
         let drawn = self
             .points
@@ -630,12 +634,13 @@ impl Track for ManhattanTrack {
             LinkageColors::LocusZoom => "grey",
             LinkageColors::Ramp => "as open rings",
         };
-        vec![format!(
+        notes.push(format!(
             "{} of {} variants in view have no r² with {}, and are drawn {drawn_as}",
             group(unknown as u64),
             group(drawn as u64),
             self.lead_text(lead)
-        )]
+        ));
+        notes
     }
 
     /// The ramp of linkage with the lead, and the lead itself, where the
@@ -709,12 +714,30 @@ impl Track for ManhattanTrack {
         })
     }
 
+    /// Room for the labels of the axis, the `+` of a pinned top the scan
+    /// runs past among them wherever it does, so a zoom that leaves the
+    /// peak out keeps the same strip.
     fn y_axis_width(&self, theme: &Theme) -> f64 {
         if !self.show_scale || self.points.is_empty() {
             return 0.0;
         }
         let (floor, ceiling) = self.range();
-        self.axis.label_room(floor, ceiling, theme.font_size - 1.0) + 8.0
+        let past = self
+            .points
+            .iter()
+            .any(|point| point.value.is_finite() && point.value > ceiling);
+        let (_, labels) = cut_ticks(
+            &self.axis,
+            self.axis.values(floor, ceiling),
+            (floor, ceiling),
+            (false, past),
+        );
+        let size = theme.font_size - 1.0;
+        labels
+            .iter()
+            .map(|label| crate::svg::text_width(label, size))
+            .fold(0.0f64, f64::max)
+            + 8.0
     }
 
     fn y_axis_width_over(&self, theme: &Theme, _low: f64, high: f64) -> f64 {
@@ -777,7 +800,23 @@ impl Track for ManhattanTrack {
         let y_of =
             |value: f64| baseline - ((value - floor) / (ceiling - floor)).clamp(0.0, 1.0) * band.h;
         let size = ctx.theme.font_size - 1.0;
-        let ticks = self.axis.values(floor, ceiling);
+        // Where a pinned top below the scan cuts points short, in view: they
+        // are drawn on the top edge, which reads as a value measured there,
+        // so the top label says `5+` and the alert colour strikes the edge
+        // over each of them, as a coverage profile cut short is struck.
+        let cut: Vec<f64> = self
+            .points
+            .iter()
+            .filter(|point| ctx.region.contains(point.pos))
+            .filter(|point| point.value.is_finite() && point.value > ceiling)
+            .map(|point| ctx.scale.x_center(point.pos))
+            .collect();
+        let (ticks, labels) = cut_ticks(
+            &self.axis,
+            self.axis.values(floor, ceiling),
+            (floor, ceiling),
+            (false, !cut.is_empty()),
+        );
         let shown = legible_ticks(&ticks, y_of, size);
 
         for &value in shown.iter().filter(|&&value| value > floor) {
@@ -995,6 +1034,17 @@ impl Track for ManhattanTrack {
         for &(x, y, symbol) in &hits {
             ctx.svg.symbol(x, y, radius + ring, symbol, &significant);
         }
+        let rule = ctx.theme.tokens.stroke * 1.25;
+        for (from, to) in runs_of(cut, radius + ring * 2.0) {
+            ctx.svg.line(
+                from,
+                band.y + rule / 2.0,
+                to,
+                band.y + rule / 2.0,
+                ctx.theme.color(1),
+                rule,
+            );
+        }
 
         // The lead over everything, with its place above it, so the tower
         // says which variant the colours are read against.
@@ -1069,7 +1119,7 @@ impl Track for ManhattanTrack {
 
         if self.show_scale && ctx.axis.w > 0.0 {
             let right = ctx.axis.right() - 4.0;
-            for (value, label) in ticks.iter().zip(self.axis.labels(&ticks)) {
+            for (value, label) in ticks.iter().zip(labels) {
                 if !shown.contains(value) {
                     continue;
                 }
@@ -1129,6 +1179,27 @@ impl Track for ManhattanTrack {
 }
 
 impl ManhattanTrack {
+    /// What is said of a threshold above a pinned top of the scale, whose
+    /// line is not drawn: `--max 5` under `--threshold genome-wide` dropped
+    /// the line at 7.3 and its `p = 5e-8` without a word.
+    fn threshold_out_of_reach(&self) -> Option<String> {
+        let threshold = self.threshold?;
+        self.axis.max.or(self.max)?;
+        let (_, ceiling) = self.range();
+        if threshold <= ceiling {
+            return None;
+        }
+        let at = self
+            .threshold_p
+            .clone()
+            .unwrap_or_else(|| self.axis.format.format(threshold));
+        Some(format!(
+            "the threshold at {at} is above the top of the scale, {}, and its line is not \
+             drawn",
+            self.axis.format.format(ceiling)
+        ))
+    }
+
     /// The words on the threshold line: what was set, or the p-value it was
     /// put at, or the value as the axis writes its numbers, and none for an
     /// empty label.
@@ -1146,6 +1217,20 @@ impl ManhattanTrack {
 /// What a recombination rate is counted in, written after the highest number
 /// of its scale and in the key.
 const RATE_UNIT: &str = "cM/Mb";
+
+/// The stretches of x that marks at `xs`, each `half` either side of its
+/// centre, cover, those that touch joined into one.
+fn runs_of(mut xs: Vec<f64>, half: f64) -> Vec<(f64, f64)> {
+    xs.sort_by(f64::total_cmp);
+    let mut runs: Vec<(f64, f64)> = Vec::new();
+    for x in xs {
+        match runs.last_mut() {
+            Some((_, to)) if x - half <= *to => *to = (*to).max(x + half),
+            _ => runs.push((x - half, x + half)),
+        }
+    }
+    runs
+}
 
 /// A p-value as it is usually written: `0.05` and `0.001` as they are, and
 /// smaller ones in scientific notation, `5e-8`.
@@ -1580,6 +1665,65 @@ mod tests {
                 Some(body[..body.find("</text>")?].to_string())
             })
             .collect()
+    }
+
+    /// A pin below a hit drew it as half a diamond on the top edge, under a
+    /// top label of the pin, and dropped a threshold above the pin, line and
+    /// words, without a word. The top label says `5+`, the edge is struck
+    /// over the hit, and the threshold is said in the notes.
+    #[test]
+    fn a_scan_cut_short_by_its_pin_says_so() {
+        let scan = || {
+            ManhattanTrack::new(vec![
+                Association::from_p_value(1_000, 0.1),
+                Association::from_p_value(4_000, 1e-8),
+                Association::from_p_value(9_000, 1e-4),
+            ])
+        };
+        let svg = Figure::new(region())
+            .push(scan().max(5.0).genome_wide_threshold())
+            .to_svg();
+        let text = words(&svg);
+        assert!(text.contains(&"5+".to_string()), "{text:?}");
+        // Solid lines in the alert colour, which the dashed threshold is not.
+        let struck = |svg: &str| {
+            let alert = format!("stroke=\"{}\"", Theme::light().color(1));
+            svg.split("<line")
+                .skip(1)
+                .filter(|line| {
+                    let line = &line[..line.find("/>").unwrap_or(line.len())];
+                    line.contains(&alert) && !line.contains("dasharray")
+                })
+                .count()
+        };
+        assert_eq!(struck(&svg), 1, "{svg}");
+        assert!(!text.contains(&"p = 5e-8".to_string()), "{text:?}");
+        let notes = scan()
+            .max(5.0)
+            .genome_wide_threshold()
+            .notes(&region(), 1.0, &Theme::light());
+        assert_eq!(
+            notes,
+            [
+                "the threshold at p = 5e-8 is above the top of the scale, 5, and its line is not \
+              drawn"
+            ]
+        );
+        // A pin that is no round tick is a tick of its own, and over a window
+        // short of the hit, or under a pin above it, nothing is said.
+        let odd = words(&Figure::new(region()).push(scan().max(6.5)).to_svg());
+        assert!(odd.contains(&"6.5+".to_string()), "{odd:?}");
+        let short = Figure::new(Region::new("chr1", 5_000, 10_000).unwrap())
+            .push(scan().max(5.0))
+            .to_svg();
+        assert!(!words(&short).iter().any(|word| word.ends_with('+')));
+        assert_eq!(struck(&short), 0);
+        let high = scan().max(10.0).genome_wide_threshold();
+        assert!(high.notes(&region(), 1.0, &Theme::light()).is_empty());
+        let svg = Figure::new(region()).push(high).to_svg();
+        assert!(!words(&svg).iter().any(|word| word.ends_with('+')));
+        assert_eq!(struck(&svg), 0);
+        assert!(words(&svg).contains(&"p = 5e-8".to_string()));
     }
 
     /// A dashed line with nothing on it had to be explained to every reader,

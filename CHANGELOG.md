@@ -1852,6 +1852,19 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A pinned `--max` below the data says so on a scan, on windows and on pairs
+  too, and a pinned `max` on calls, as it did on coverage and matrices
+  alone. A scan's points past it are struck along the top in the alert colour
+  under a top label of `5+`, the pin a tick of its own where it is not a
+  round one; windows past either end are struck along that end, which reads
+  `2+` or `≤-2`; a call's head past it carries a bar under `1+`; and a pair
+  past it carries a dot in the ink that reads on it, under a key reading
+  `0.5+`. A scan's hit at 8 under `--max 5` was half a diamond on the top
+  edge under a top label of 5, and a window of 3 under `--max 2` a block
+  reaching 2. A `--threshold` above a scan's pin, whose line cannot be drawn,
+  is said on standard error, `the threshold at p = 5e-8 is above the top of
+  the scale, 5, and its line is not drawn`, where the line and its words were
+  dropped without one.
 - A pair whose value is below nought, as the signed r PLINK's `--r` writes, is
   drawn as strong as it is far from nought, in the palette's second hue, and
   `PairTrack`'s key runs either side of nought, from -1 to 1 for a

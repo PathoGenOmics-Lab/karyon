@@ -293,6 +293,36 @@ impl PairTrack {
         })
     }
 
+    /// Whether a value lies past a ceiling set below it, and is painted as
+    /// the ceiling: above it, or as far below nought on a scale either side
+    /// of it.
+    fn past(&self, value: f64) -> bool {
+        self.ceiling
+            .is_some_and(|ceiling| value.is_finite() && self.strength(value) > ceiling)
+    }
+
+    /// Whether a pair drawn lies past the ceiling below nought, when `low`,
+    /// or above it.
+    fn runs_past(&self, drawn: &[&Pair], low: bool) -> bool {
+        drawn
+            .iter()
+            .any(|pair| self.past(pair.value) && (pair.value < 0.0) == low)
+    }
+
+    /// A dot in the ink that reads on a pair's colour, where a value past a
+    /// ceiling set below it is painted as the ceiling: an r² of 0.9 under a
+    /// ceiling of 0.5 was the colour of 0.5, and nothing said it went past.
+    fn dot_past(&self, ctx: &mut DrawContext<'_>, (x, y): (f64, f64), room: f64, color: &str) {
+        if room >= ctx.px(5.0) {
+            ctx.svg.circle(
+                x,
+                y,
+                (room * 0.15).clamp(ctx.px(1.2), ctx.px(2.5)),
+                crate::theme::contrast_ink(color),
+            );
+        }
+    }
+
     /// The hue a value below nought is painted in: the palette's second
     /// colour, as the loss of a scale either side of a centre is in a matrix,
     /// or its first where the pairs above nought are painted in the second.
@@ -421,8 +451,22 @@ impl PairTrack {
             if titled {
                 ctx.svg.begin_titled(&pair_title(pair));
             }
-            ctx.svg
-                .polygon(&corners, &self.color_of(pair.value, top, ctx.theme));
+            let color = self.color_of(pair.value, top, ctx.theme);
+            ctx.svg.polygon(&corners, &color);
+            if self.past(pair.value) {
+                let (xs, ys): (Vec<f64>, Vec<f64>) = corners.iter().copied().unzip();
+                let span = |values: &[f64]| {
+                    values.iter().copied().fold(f64::MIN, f64::max)
+                        - values.iter().copied().fold(f64::MAX, f64::min)
+                };
+                let centre = (
+                    xs.iter().sum::<f64>() / xs.len() as f64,
+                    ys.iter().sum::<f64>() / ys.len() as f64,
+                );
+                // A diamond is half as wide inside at its centre's height as
+                // it is across, and a triangle's room is its height.
+                self.dot_past(ctx, centre, span(&xs).min(span(&ys)) / 2.0, &color);
+            }
             if titled {
                 ctx.svg.end_group();
             }
@@ -454,11 +498,17 @@ impl PairTrack {
             .clamp(0.0, 1.0);
             let width = ctx.px(0.8 + 2.4 * fraction);
             ctx.svg.begin_titled(&pair_title(pair));
-            ctx.svg.path_stroked(
-                &arc_path(x0, x1, baseline, apex),
-                &self.color_of(pair.value, top, ctx.theme),
-                width,
-            );
+            let color = self.color_of(pair.value, top, ctx.theme);
+            ctx.svg
+                .path_stroked(&arc_path(x0, x1, baseline, apex), &color, width);
+            if self.past(pair.value) {
+                ctx.svg.circle(
+                    (x0 + x1) / 2.0,
+                    apex,
+                    (width * 0.4).max(ctx.px(1.0)),
+                    crate::theme::contrast_ink(&color),
+                );
+            }
             ctx.svg.end_group();
         }
     }
@@ -523,7 +573,17 @@ impl Track for PairTrack {
         let hue = self.hue.clone().unwrap_or_else(|| theme.accent.clone());
         let named = self.label.clone().unwrap_or_else(|| "value".to_string());
         let low = mix(theme.surface(), &hue, ZERO_TINT);
-        let high = text_rounded(top, 2);
+        // A ceiling set below a pair in view is written `0.5+`, and `≤-0.5`
+        // below nought: the pairs past it are its colour, with a dot.
+        let high = format!(
+            "{}{}",
+            text_rounded(top, 2),
+            if self.runs_past(&drawn, false) {
+                "+"
+            } else {
+                ""
+            }
+        );
         let legend = crate::track::legend::Legend::new();
         // Either side of nought, from as far below it as the top is above,
         // as a signed r is read from -1 to 1.
@@ -533,7 +593,15 @@ impl Track for PairTrack {
                 self.below_hue(theme),
                 low,
                 hue,
-                text_rounded(-top, 2),
+                format!(
+                    "{}{}",
+                    if self.runs_past(&drawn, true) {
+                        "≤"
+                    } else {
+                        ""
+                    },
+                    text_rounded(-top, 2)
+                ),
                 "0",
                 high,
             ));
@@ -871,6 +939,44 @@ mod tests {
             panic!("one ramp: {:?}", key.items());
         };
         assert!(through.is_none());
+    }
+
+    /// A pair past a ceiling set below it was the ceiling's colour with
+    /// nothing to say so. It carries a dot, and the key's end says `0.5+`,
+    /// or `≤-0.5` below nought; a ceiling that holds every pair in view
+    /// says nothing.
+    #[test]
+    fn a_pair_past_its_ceiling_is_dotted_and_the_key_says_plus() {
+        let theme = Theme::light();
+        let pairs = vec![
+            Pair::new(100, 400, 0.9),
+            Pair::new(400, 900, 0.2),
+            Pair::new(100, 900, 0.5),
+        ];
+        let ends = |track: &PairTrack| -> (String, String) {
+            let key = track.key(&region(), 1.0, &theme).unwrap();
+            let [crate::track::legend::LegendItem::Ramp { low, high, .. }] = key.items() else {
+                panic!("one ramp: {:?}", key.items());
+            };
+            (low.clone(), high.clone())
+        };
+        let pinned = PairTrack::new(pairs.clone()).ceiling(0.5);
+        assert_eq!(ends(&pinned), ("0".to_string(), "0.5+".to_string()));
+        let svg = Figure::new(region()).push(pinned).to_svg();
+        assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+        let arcs = PairTrack::new(pairs.clone())
+            .ceiling(0.5)
+            .style(PairStyle::Arcs);
+        let svg = Figure::new(region()).push(arcs).to_svg();
+        assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+        let held = PairTrack::new(pairs).ceiling(1.0);
+        assert_eq!(ends(&held).1, "1");
+        let svg = Figure::new(region()).push(held).to_svg();
+        assert_eq!(svg.matches("<circle").count(), 0, "{svg}");
+        // Either side of nought, the end below says it too.
+        let signed =
+            PairTrack::new(vec![Pair::new(100, 400, -0.9), Pair::new(400, 900, 0.2)]).ceiling(0.5);
+        assert_eq!(ends(&signed), ("≤-0.5".to_string(), "0.5".to_string()));
     }
 
     #[test]

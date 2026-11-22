@@ -619,6 +619,42 @@ fn tidy(value: f64, places: i32) -> f64 {
     }
 }
 
+/// Ticks `values` on an axis from `low` to `high`, with each end the data runs
+/// past among them, `below` and `above`, and the labels they are written with,
+/// that end as `5+` at the top and `≤-2` at the bottom.
+///
+/// A pinned end below the data draws what runs past it at the end, which a
+/// reader takes for a value measured there: a scan's hit at 8 under a pin of
+/// 5 sat on the top edge under a top label of 5, and windows of 3 under a pin
+/// of 2 were blocks reaching 2. The end is a tick of its own where the round
+/// ticks stop short of it, since a `+` on the last round one says it of a
+/// value the data may not have reached.
+pub(crate) fn cut_ticks(
+    axis: &QuantitativeAxis,
+    mut values: Vec<f64>,
+    (low, high): (f64, f64),
+    (below, above): (bool, bool),
+) -> (Vec<f64>, Vec<String>) {
+    if above && values.last().map_or(true, |last| *last < high) {
+        values.push(high);
+    }
+    if below && values.first().map_or(true, |first| *first > low) {
+        values.insert(0, low);
+    }
+    let mut labels = axis.labels(&values);
+    if above && values.last() == Some(&high) {
+        if let Some(last) = labels.last_mut() {
+            last.push('+');
+        }
+    }
+    if below && values.first() == Some(&low) {
+        if let Some(first) = labels.first_mut() {
+            first.insert(0, '≤');
+        }
+    }
+    (values, labels)
+}
+
 /// The ticks from `values` that can be labelled without two labels touching.
 ///
 /// A value axis beside a band twenty pixels tall cannot print three labels,

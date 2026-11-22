@@ -333,13 +333,16 @@ fn said_for(kind: args::Kind, flag: &str) -> Option<&'static str> {
         }
         (Kind::Manhattan, "--max") => {
             "    --max <V>            the top of the scale, pinned, so figures drawn apart
-                         are read off one ceiling
+                         are read off one ceiling; a point past it is struck
+                         along the top and the top label reads 10+, and a
+                         --threshold above it is said on standard error
 "
         }
         (Kind::Windows, "--max") => {
             "    --max <V>            the top of the scale, and the bottom as far below the
                          line, as 2 for a scale from -2 to 2, so figures drawn
-                         apart are read off one scale
+                         apart are read off one scale; a window past an end is
+                         struck along it, and the end reads 2+ or ≤-2
 "
         }
         (Kind::Matrix | Kind::Heatmap, "--max") => {
@@ -358,7 +361,8 @@ fn said_for(kind: args::Kind, flag: &str) -> Option<&'static str> {
         }
         (Kind::Pairs, "--max") => {
             "    --max <V>            the value drawn at full colour, as 0.5 to read weak
-                         linkage; an r² is read against 1 until told
+                         linkage; an r² is read against 1 until told. A pair
+                         past it carries a dot, and the key reads 0.5+
 "
         }
         (_, "--max-rows") => {
@@ -880,7 +884,8 @@ TRACK OPTIONS, each describing the track before it, once
                          recombination rate or a scan, as 100 for a depth; of
                          windows, with the bottom as far below the line; and
                          the value a matrix, a heatmap or pairs draw at full
-                         colour, as 1 for an r²
+                         colour, as 1 for an r². What runs past it is struck
+                         along the edge, or dotted, and the end reads 100+
     --color <HEX>        as in '#d55e00'; after calls, every call in it, each
                          consequence keeping its shape, of which there are four
     --genetic-code <N>   the NCBI translation table a codon ruler reads, as 2

@@ -126,7 +126,7 @@ A statistic computed in windows, drawn either side of a baseline it can fall bel
 | `.baseline(1.0)` | Moves the line the statistic is read against | `0`, or the genome's own GC content for `gc_content` |
 | `.style(WindowStyle::Line)` | `Steps`, a block per window, or `Line` (`--style steps` or `line`) | `Steps` |
 | `.colors("#d55e00", "#0072b2")` | Colours of windows above and below the baseline | from the theme |
-| `.extent(3.0)` | Pins how far the axis reaches either side of the baseline; `--max 3` sets it, the top at 3 and the bottom at -3 | every window's range |
+| `.extent(3.0)` | Pins how far the axis reaches either side of the baseline; `--max 3` sets it, the top at 3 and the bottom at -3. Where a window in view runs past an end, that end reads `3+` or `≤-3` and the columns cut short are struck along it | every window's range |
 | `.symmetric(false)` | Whether the axis reaches equally far above and below | on |
 | `.unit(" log2")` | Suffix after each axis number | none, or `" log2"` for `ratios` |
 | `.show_scale(false)` | Shows or hides the value axis | shown |

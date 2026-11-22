@@ -39,7 +39,7 @@
 
 use crate::region::Region;
 use crate::scale::Scale;
-use crate::style::{legible_ticks, Emphasis, LinePattern, QuantitativeAxis};
+use crate::style::{cut_ticks, legible_ticks, Emphasis, LinePattern, QuantitativeAxis};
 use crate::svg::{Anchor, SvgWriter};
 use crate::theme::Theme;
 use crate::track::{unbroken, DrawContext, Extent, Track};
@@ -338,19 +338,45 @@ impl WindowTrack {
         }
     }
 
-    /// The room the value axis takes when it spans `lo..hi`.
+    /// The room the value axis takes when it spans `lo..hi`, with the `≤`
+    /// and the `+` of an end the windows run past anywhere, so a zoom that
+    /// leaves them out keeps the same strip.
     fn axis_room(&self, theme: &Theme, (lo, hi): (f64, f64)) -> f64 {
         if !self.show_scale || self.windows.is_empty() {
             return 0.0;
         }
         let size = theme.font_size - 1.0;
-        let ticks = self.tick_values(lo, hi);
-        self.axis
-            .labels(&ticks)
+        let values = self.windows.iter().map(|window| window.value);
+        let past = (
+            values.clone().any(|value| value < lo),
+            values.clone().any(|value| value > hi),
+        );
+        let (_, labels) = cut_ticks(&self.axis, self.tick_values(lo, hi), (lo, hi), past);
+        labels
             .iter()
             .map(|label| crate::svg::text_width(label, size))
             .fold(0.0f64, f64::max)
             + 8.0
+    }
+
+    /// Whether a column is drawn past the bottom of the scale, `low`, or past
+    /// its top: by the ends it holds for blocks, and by its mean for a line.
+    fn cut(&self, column: &Column, (lo, hi): (f64, f64), low: bool) -> bool {
+        if column.count == 0 {
+            return false;
+        }
+        let (least, most) = match self.style {
+            WindowStyle::Steps => (column.lo, column.hi),
+            WindowStyle::Line => {
+                let mean = column.mean().unwrap_or(self.baseline);
+                (mean, mean)
+            }
+        };
+        if low {
+            least < lo
+        } else {
+            most > hi
+        }
     }
 
     /// Where the value axis puts its ticks.
@@ -508,8 +534,21 @@ impl Track for WindowTrack {
             ctx.theme.tokens.stroke,
         );
 
+        // A pinned end the windows in view run past draws them at the end,
+        // which reads as a value measured there: windows of 3 under a pin of
+        // 2 were blocks reaching 2. The end's label says `2+` or `≤-2`, and
+        // the alert colour strikes that edge over every column cut short.
+        let columns = self.columns(ctx.scale, ctx.region, band.x, band.w);
+        let past = (
+            columns
+                .iter()
+                .any(|column| self.cut(column, (lo, hi), true)),
+            columns
+                .iter()
+                .any(|column| self.cut(column, (lo, hi), false)),
+        );
         let size = ctx.theme.font_size - 1.0;
-        let ticks = self.tick_values(lo, hi);
+        let (ticks, labels) = cut_ticks(&self.axis, self.tick_values(lo, hi), (lo, hi), past);
         let shown = legible_ticks(&ticks, y_of, size);
         for &value in &shown {
             let y = y_of(value);
@@ -548,7 +587,7 @@ impl Track for WindowTrack {
 
         if self.show_scale && ctx.axis.w > 0.0 {
             let right = ctx.axis.right() - 4.0;
-            for (value, label) in ticks.iter().zip(self.axis.labels(&ticks)) {
+            for (value, label) in ticks.iter().zip(labels) {
                 if !shown.contains(value) {
                     continue;
                 }
@@ -592,7 +631,6 @@ impl Track for WindowTrack {
             .below_color
             .clone()
             .unwrap_or_else(|| ctx.theme.color(1).to_string());
-        let columns = self.columns(ctx.scale, ctx.region, band.x, band.w);
 
         match self.style {
             WindowStyle::Steps => {
@@ -686,6 +724,38 @@ impl Track for WindowTrack {
                         stroke(ctx.svg, &run, side);
                     }
                 }
+            }
+        }
+
+        // Over the windows, the edges they were cut at, in the alert colour,
+        // or in the ink that reads on a block already in it, as the windows
+        // below the line are by default.
+        let rule = ctx.theme.tokens.stroke * 1.25;
+        let alert = ctx.theme.color(1).to_string();
+        let ink = |fill: &str| -> String {
+            if self.style == WindowStyle::Steps && fill.eq_ignore_ascii_case(&alert) {
+                crate::theme::contrast_ink(fill).to_string()
+            } else {
+                alert.clone()
+            }
+        };
+        for (low, y, ink) in [
+            (false, band.y + rule / 2.0, ink(&above)),
+            (true, band.bottom() - rule / 2.0, ink(&below)),
+        ] {
+            let mut runs: Vec<(f64, f64)> = Vec::new();
+            for (index, column) in columns.iter().enumerate() {
+                if !self.cut(column, (lo, hi), low) {
+                    continue;
+                }
+                let x = band.x + index as f64;
+                match runs.last_mut() {
+                    Some((_, to)) if (*to - x).abs() < 1e-9 => *to = x + 1.0,
+                    _ => runs.push((x, x + 1.0)),
+                }
+            }
+            for (from, to) in runs {
+                ctx.svg.line(from, y, to, y, &ink, rule);
             }
         }
     }
@@ -796,6 +866,54 @@ mod tests {
 
         let (lo, hi) = WindowTrack::new(lopsided).range();
         assert!(hi > 10.0 && (lo + hi).abs() < 1e-9, "symmetric pairs up");
+    }
+
+    /// A pinned extent below the windows drew them at its ends: a window of
+    /// 3 under `--max 2` was a block reaching 2, under labels reading -2, 0
+    /// and 2. The ends a window in view runs past say so, and are struck
+    /// over it, in an ink that reads on the block beneath.
+    #[test]
+    fn windows_cut_short_by_a_pinned_extent_say_so() {
+        let windows = vec![
+            Window::new(0, 10, -3.0),
+            Window::new(10, 20, 1.0),
+            Window::new(20, 30, 0.0),
+            Window::new(30, 40, 3.0),
+        ];
+        let text = |svg: &str| -> Vec<String> {
+            svg.split("<text")
+                .skip(1)
+                .filter_map(|piece| {
+                    let body = &piece[piece.find('>')? + 1..];
+                    Some(body[..body.find("</text>")?].to_string())
+                })
+                .collect()
+        };
+        let theme = Theme::light();
+        let draw = |track: WindowTrack, start: u64| {
+            Figure::new(Region::new("chr1", start, 40).unwrap())
+                .push(track)
+                .to_svg()
+        };
+        let svg = draw(WindowTrack::new(windows.clone()).extent(2.0), 0);
+        let labels = text(&svg);
+        assert!(labels.contains(&"2+".to_string()), "{labels:?}");
+        assert!(labels.contains(&"≤-2".to_string()), "{labels:?}");
+        // The top struck in the alert colour over the blocks above, and the
+        // bottom in the ink that reads on the alert colour of those below.
+        let alert = format!("stroke=\"{}\"", theme.color(1));
+        let ink = format!("stroke=\"{}\"", crate::theme::contrast_ink(theme.color(1)));
+        assert_eq!(svg.matches(&alert).count(), 1, "{svg}");
+        assert_eq!(svg.matches(&ink).count(), 1, "{svg}");
+        // Past one end only, in view, only that one is said.
+        let right = draw(WindowTrack::new(windows.clone()).extent(2.0), 20);
+        let labels = text(&right);
+        assert!(labels.contains(&"2+".to_string()), "{labels:?}");
+        assert!(labels.contains(&"-2".to_string()), "{labels:?}");
+        // A pin that holds them all says nothing.
+        let wide = draw(WindowTrack::new(windows).extent(3.0), 0);
+        assert!(!text(&wide).iter().any(|label| label.ends_with('+')));
+        assert_eq!(wide.matches(&alert).count(), 0);
     }
 
     #[test]
