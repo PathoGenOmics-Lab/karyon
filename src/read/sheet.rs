@@ -137,10 +137,11 @@ impl Sheet {
 
 /// Reads a sample sheet out of a tab or whitespace separated table.
 ///
-/// The first line is the header, behind a `#` or not, as
-/// [`header`](super::header) finds it. Its first field names the column the
-/// row names are in and is not itself an attribute; every other field is an
-/// attribute, kept in the order it was written.
+/// The first line is the header, behind a `#` or not: a line behind a `#` is
+/// the header where the `#` is against its first name and it has as many
+/// columns as the first row, and a comment otherwise. Its first field names
+/// the column the row names are in and is not itself an attribute; every
+/// other field is an attribute, kept in the order it was written.
 ///
 /// A field is a number when it parses as one, `true` or `false` when it spells
 /// one, and text otherwise. An empty field, a `.`, an `NA`, and anything that

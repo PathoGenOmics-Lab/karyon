@@ -209,15 +209,17 @@ impl std::error::Error for ReadError {}
 /// otherwise indistinguishable from the header and disappear without a word.
 /// A `browser` line carries none, `browser position chr19:49302001-49304701`
 /// or `browser hide all`, and is told from a row of a sequence called
-/// `browser` by [`browser_line`].
+/// `browser` by its second word, a word where such a row has a position, and
+/// by its spaces.
 ///
 /// A UTF-8 byte order mark at the very start of the text is dropped. It is a
 /// mark on the file rather than the first character of the first field, and
 /// tooling on Windows and spreadsheet exports write one, so leaving it in would
 /// glue it to the first field of the first row and lose that row silently.
 ///
-/// A line ends where [`split_lines`] ends one, at a carriage return on its own
-/// as well as at a newline.
+/// A line ends at a newline, at a carriage return and a newline, as Windows
+/// ends one, or at a carriage return on its own, as classic Mac OS did and
+/// Excel for Mac still does.
 pub fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
     // The mark carries no newline, so the numbering is unchanged by this.
     split_lines(text.strip_prefix('\u{feff}').unwrap_or(text))
