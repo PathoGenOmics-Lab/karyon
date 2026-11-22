@@ -395,7 +395,10 @@ The maps that come with IMPUTE2 and SHAPEIT are one chromosome to a file, with
 no chromosome column, `position COMBINED_rate(cM/Mb) Genetic_Map(cM)`, and read
 the same. The rows are put in order first, and the last position's rate covers
 that one base. The track is a line in cM/Mb, the highest rate in each pixel,
-so a hotspot narrower than a pixel is still drawn.
+so a hotspot narrower than a pixel is still drawn. The line breaks where the map
+gives no rate: over an `NA`, before its first position and past its last, as
+the line laid over a scan does, rather than running along nought, which would
+say the map measured no recombination where it measured nothing.
 
 ## Intervals
 

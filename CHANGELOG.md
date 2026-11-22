@@ -1852,6 +1852,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A recombination map drawn as a track of its own breaks its line where the
+  map gives no rate, over an `NA`, before its first position and past its
+  last, as the guide said and as the line `--with-recombination` lays over a
+  scan already did. Each was drawn at nought, so a map with `NA` from 3,000
+  to 4,000 drew the same figure, byte for byte, as one with a rate of 0
+  there, and a reader was told of no recombination where the map measured
+  nothing.
 - A feature that crosses the origin of a circular sequence as GFF3 writes
   one, its end past the end of the sequence, is drawn round the origin by
   `FeatureRing` and `--circular`: a gene from 6,001 to 6,400 on a plasmid of

@@ -9452,10 +9452,18 @@ fn built(
                 return Err(empty("rates"));
             }
             let flat = one_interval(&path, &rates, region);
+            // A stretch the map gives no rate, an `NA`, or before its first
+            // position or past its last, is a gap in the line, as the line a
+            // scan carries over it breaks there: drawn at nought, it said the
+            // map measured no recombination where it measured nothing.
+            let mut painted = CoverageTrack::blank(region);
+            for (start, end, rate) in rates {
+                painted.paint(start, end, rate);
+            }
             // A line, since a rate is read for where it rises rather than for
             // the area under it, and the highest rate in a pixel, so a hotspot
             // narrower than a pixel is still drawn.
-            let mut track = CoverageTrack::from_spans(region, rates)
+            let mut track = painted
                 .aggregate(Aggregate::Max)
                 .style(crate::CoverageStyle::Line)
                 .axis_title("cM/Mb");
@@ -13298,6 +13306,37 @@ chr2\t300\t.\tA\tG\t.\t.\t.
         assert!(svg.contains("<polyline") || svg.contains("<path"), "{svg}");
         let (flag, _) = drawn_noting("1:1-1000 --recombination genetic_map_chr1.txt", &held);
         assert_eq!(svg, flag.unwrap());
+    }
+
+    /// A rate of `NA` says the map measured nothing over its stretch, as the
+    /// guide says, and so does a stretch before its first position or past
+    /// its last. Each was drawn at nought, a figure the same as a map of a
+    /// rate of 0 there, where the line a scan carries over it breaks.
+    #[test]
+    fn a_rate_the_map_does_not_give_is_a_gap_in_the_line() {
+        let map = |rate: &str| {
+            format!(
+                "Chromosome\tPosition(bp)\tRate(cM/Mb)\tMap(cM)\n\
+                 chr1\t1000\t0.5\t0\nchr1\t2000\t2.0\t0.0005\n\
+                 chr1\t3000\t{rate}\t0.0025\nchr1\t4000\t1.0\t0.003\n"
+            )
+        };
+        let drawn = |rate: &str| {
+            let text = map(rate);
+            let held = [("genetic_map_chr1.txt", text.as_str())];
+            let (svg, _) = drawn_noting("chr1:1-5000 genetic_map_chr1.txt --label g", &held);
+            crate::track::polylines(&svg.unwrap())
+        };
+        let (missing, nought) = (drawn("NA"), drawn("0"));
+        // From 1,000 to 3,000, then the last position alone: broken at the
+        // stretch with no rate, where a rate of 0 runs on through it.
+        assert_eq!(missing.len(), 2, "{missing:?}");
+        assert_eq!(nought.len(), 1, "{nought:?}");
+        assert!(missing[0].last().unwrap().0 < nought[0].last().unwrap().0);
+        // Neither starts before the map's first position, at the left edge.
+        let first = |lines: &[Vec<(f64, f64)>]| lines[0][0].0;
+        assert_eq!(first(&missing), first(&nought));
+        assert!(first(&missing) > 200.0, "{missing:?}");
     }
 
     /// A table of windows is a heatmap of its samples, and read against each
