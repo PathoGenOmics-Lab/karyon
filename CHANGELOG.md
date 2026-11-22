@@ -1852,6 +1852,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A refusal of a file a track reads beside its own names the flag that
+  brought the file in, as one of `--against` already did: `--traits
+  samples.tsv: line 3: "A" is named twice`, `--ld lead.ld`,
+  `--with-recombination`, `--links`, `--with-tree`, `--with-sequence` and
+  `--with-moves`. Each was named by the track's flag, `--tree samples.tsv`
+  and `--manhattan lead.ld`, a flag that reads no such file; a `--columns`
+  naming no column of the sheet is answered as the sheet's, `--traits
+  samples.tsv has no column called linage`, and a pileup's reference as the
+  `--sequence` or the `--with-sequence` it came from.
 - A sequence whose name ends as one position does, as GRCh38's HLA contigs
   are named, `HLA-A*01:01:01:01`, is drawn whole when it is the place, as any
   sequence named is. It was refused before a file was read, `HLA-A*01:01:01:01

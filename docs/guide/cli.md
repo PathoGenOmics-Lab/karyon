@@ -427,7 +427,7 @@ failed:
 
 ```text
 $ karyon locus:1-2,500 --loci loci.bed --links hits.tsv
-karyon: --loci hits.tsv: no gene name in this file names anything in the loci, starting with lcl|NC_000962.3_cds_NP_218391.1_3874, lcl|NC_002755.2_cds_MT3978
+karyon: --links hits.tsv: no gene name in this file names anything in the loci, starting with lcl|NC_000962.3_cds_NP_218391.1_3874, lcl|NC_002755.2_cds_MT3978
 ```
 
 `--identity` says whether the third column of the links is a percentage, as
@@ -527,7 +527,7 @@ the columns it has:
 
 ```text
 $ karyon NC_000962.3:1-4,411,532 --matrix genotypes.tsv --traits samples.tsv --columns linage
-karyon: --matrix samples.tsv has no column called linage; it has lineage, host, depth, drug
+karyon: --traits samples.tsv has no column called linage; it has lineage, host, depth, drug
 ```
 
 Each column of words starts on a stretch of the palette's six colours of its
@@ -1274,8 +1274,10 @@ karyon: --color means nothing to a genotypes track
 
 Then the files, in the order the tracks are stacked. Every message names the
 flag and the file, and the line number when a line did not say what it should.
-The line number counts comment and blank lines, so it is the line number in
-your editor:
+The flag is the one that brought the file in, so a sheet after a tree is
+`--traits samples.tsv` and a table of linkage after a scan `--ld lead.ld`. The
+line number counts comment and blank lines, so it is the line number in your
+editor:
 
 ```text
 $ karyon NC_000962.3:761,000-763,000 --features nowhere.bed

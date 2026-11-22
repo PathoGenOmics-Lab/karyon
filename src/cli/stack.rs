@@ -5094,7 +5094,9 @@ fn sheet(
     let Some(source) = spec.traits.as_ref() else {
         return Ok(None);
     };
-    let name = spec.kind.flag();
+    // Named by the flag that brought the sheet in, as `--traits s.tsv`: the
+    // track's own flag named a file it does not read.
+    let name = "traits";
     let (text, path) = fetch(name, source, files)?;
     let held = wrap(name, &path, read::sheet::sheet(&text))?;
     Ok(Some((held, path)))
@@ -5119,7 +5121,8 @@ fn strip(
     let Some((held, path)) = sheet else {
         return Ok(None);
     };
-    let track = spec.kind.flag();
+    // What is refused here is the sheet's, so it is named by `--traits`.
+    let track = "traits";
 
     let wanted: Vec<String> = match &spec.columns {
         Some(named) => {
@@ -6548,7 +6551,7 @@ fn row_tree(
     let Some(source) = spec.second.as_ref() else {
         return Ok(None);
     };
-    let name = spec.kind.flag();
+    let name = "with-tree";
     let (newick, path) = fetch(name, source, files)?;
     let tree = read_tree("--with-tree", &path, &newick, parsed, files)?;
     let tips = tree.leaf_names();
@@ -8293,7 +8296,7 @@ fn built(
             let Some(source) = spec.second.as_ref() else {
                 return Err(BuildError::MissingSecond { track: name });
             };
-            let reference = second_sequence(name, source, region, files)?;
+            let reference = second_sequence("with-sequence", source, region, files)?;
 
             let found = wrap(name, &path, read::dynseq::scores(&text, region))?;
             // The file's rows, counted by the index where the text is the
@@ -8614,11 +8617,13 @@ fn built(
             let points = table.points.clone();
             let mut track = ManhattanTrack::new(points.clone());
             if let Some(source) = spec.second.as_ref() {
-                let (text, ld_path) = fetch(name, source, files)?;
-                let (pairs, _) = wrap(name, &ld_path, read::pairs::pairs(&text, region))?;
+                // Named by its own flag, as everything read from the file is.
+                let ld = "ld";
+                let (text, ld_path) = fetch(ld, source, files)?;
+                let (pairs, _) = wrap(ld, &ld_path, read::pairs::pairs(&text, region))?;
                 let Some((lead, linkage)) = lead_linkage(&pairs, &points) else {
                     return Err(BuildError::Empty {
-                        track: name,
+                        track: ld,
                         path: ld_path,
                         wanted: "pairs with a tested variant",
                     });
@@ -8644,11 +8649,12 @@ fn built(
                 }
             }
             if let Some(source) = spec.recombination.as_ref() {
-                let (text, map_path) = fetch(name, source, files)?;
-                let rates = wrap(name, &map_path, read::recombination::rates(&text, region))?;
+                let map = "with-recombination";
+                let (text, map_path) = fetch(map, source, files)?;
+                let rates = wrap(map, &map_path, read::recombination::rates(&text, region))?;
                 if rates.is_empty() {
                     return Err(BuildError::Empty {
-                        track: name,
+                        track: map,
                         path: map_path,
                         wanted: "recombination rates",
                     });
@@ -8935,7 +8941,7 @@ fn built(
             let Some(source) = spec.second.as_ref() else {
                 return Err(BuildError::MissingSecond { track: name });
             };
-            let (other, right_path) = fetch(name, source, files)?;
+            let (other, right_path) = fetch("against", source, files)?;
             let left = read_tree("--tanglegram", &path, &text, parsed, files)?;
             let right = read_tree("--against", &right_path, &other, parsed, files)?;
             // Named, because two phylogenies side by side with nothing over
@@ -9168,7 +9174,7 @@ fn built(
             let Some(source) = spec.second.as_ref() else {
                 return Err(BuildError::MissingSecond { track: name });
             };
-            let (newick, tree_path) = fetch(name, source, files)?;
+            let (newick, tree_path) = fetch("with-tree", source, files)?;
             let tree = read_tree("--with-tree", &tree_path, &newick, parsed, files)?;
 
             let found = wrap(name, &path, read::clade::blocks(&text, region))?;
@@ -9254,15 +9260,16 @@ fn built(
                 });
             }
 
-            let (text, link_path) = fetch(name, source, files)?;
+            let links = "links";
+            let (text, link_path) = fetch(links, source, files)?;
             let joined = wrap(
-                name,
+                links,
                 &link_path,
                 read::locus::links(&text, &found.loci, spec.identity),
             )?;
             if joined.records == 0 {
                 return Err(BuildError::Empty {
-                    track: name,
+                    track: links,
                     path: link_path,
                     wanted: "homologies",
                 });
@@ -9272,7 +9279,7 @@ fn built(
             // as having no counterpart, which reads as a discovery.
             if joined.links.is_empty() {
                 return Err(BuildError::Unjoined {
-                    track: name,
+                    track: links,
                     path: link_path,
                     what: "gene name",
                     against: "the loci",
@@ -9610,8 +9617,15 @@ fn built(
             // window's, which is the same arrangement the sequence and dynseq
             // tracks use, so a read hanging over the left edge is compared
             // against nothing rather than against the wrong base.
-            if let Some(source) = spec.second.as_ref().or(context.reference) {
-                let (from, bases) = second_sequence(name, source, region, files)?.clip(region)?;
+            // Named by the flag that brought the FASTA in: this track's own
+            // `--with-sequence`, or the figure's `--sequence`.
+            let reference = match (spec.second.as_ref(), context.reference) {
+                (Some(source), _) => Some(("with-sequence", source)),
+                (None, Some(source)) => Some(("sequence", source)),
+                (None, None) => None,
+            };
+            if let Some((flag, source)) = reference {
+                let (from, bases) = second_sequence(flag, source, region, files)?.clip(region)?;
                 track = track.reference(from, bases);
             }
             if let Some(cap) = spec.max_rows {
@@ -9722,18 +9736,19 @@ fn built(
             let moves = match spec.second.as_ref() {
                 Some(source) => {
                     let wanted = signal.named.then_some(signal.read.as_str());
+                    let flag = "with-moves";
                     let from_bam = files.named_read(source, &signal.read).map_err(|cause| {
                         BuildError::Open {
-                            track: name,
+                            track: flag,
                             path: called(source),
                             cause,
                         }
                     })?;
                     let (text, moves_path) = match from_bam {
                         Some(text) => (text, called(source)),
-                        None => fetch(name, source, files)?,
+                        None => fetch(flag, source, files)?,
                     };
-                    Some(wrap(name, &moves_path, read::series::moves(&text, wanted))?)
+                    Some(wrap(flag, &moves_path, read::series::moves(&text, wanted))?)
                 }
                 None => None,
             };
@@ -10497,7 +10512,7 @@ ctg2\t2000\t0\t900\t+\tchrA\t9000\t100\t1000\t880\t900\t60
             ("chrB:1-20 --orfs genome.fa", "--orfs"),
             (
                 "chrB:1-20 --dynseq s.bg --with-sequence genome.fa",
-                "--dynseq",
+                "--with-sequence",
             ),
         ] {
             let refused = build(&invocation(line), open).unwrap_err().to_string();
@@ -13377,6 +13392,60 @@ chr2\t300\t.\tA\tG\t.\t.\t.
         let first = |lines: &[Vec<(f64, f64)>]| lines[0][0].0;
         assert_eq!(first(&missing), first(&nought));
         assert!(first(&missing) > 200.0, "{missing:?}");
+    }
+
+    /// A file a track reads beside its own came in with a flag of its own,
+    /// and a refusal of it names that flag, as `--against` already did. Each
+    /// was named by the track's: `--tree s.tsv`, `--manhattan bad.ld`, a
+    /// flag that reads no such file.
+    #[test]
+    fn a_second_file_is_named_by_the_flag_that_brought_it() {
+        let refused =
+            |line: &str, held: &[(&str, &str)]| drawn_from(line, held).unwrap_err().to_string();
+        let tree = ("t.nwk", "((A:1,B:1):1,(C:1,D:1):1);");
+        let twice = ("s.tsv", "sample\tlineage\nA\tL1\nA\tL2\n");
+        assert_eq!(
+            refused("--tree t.nwk --traits s.tsv", &[tree, twice]),
+            "--traits s.tsv: line 3: \"A\" is named twice"
+        );
+        let other = ("o.tsv", "sample\tlineage\nA\tL1\n");
+        let error = refused("--tree t.nwk --traits o.tsv --columns host", &[tree, other]);
+        assert!(
+            error.starts_with("--traits o.tsv has no column called host"),
+            "{error}"
+        );
+        let scan = (
+            "gwas.assoc",
+            " CHR SNP BP P\n 1 rs1 700100 0.01\n 1 rs2 700200 1e-6\n",
+        );
+        let ld = ("bad.ld", "BP_A\tBP_B\tR2\n0\t5\t0.5\n");
+        let error = refused(
+            "1:700000-800000 --manhattan gwas.assoc --ld bad.ld",
+            &[scan, ld],
+        );
+        assert!(error.starts_with("--ld bad.ld: line 2:"), "{error}");
+        let map = (
+            "map.txt",
+            "Chromosome\tPosition(bp)\tRate(cM/Mb)\tMap(cM)\n1\t0\t0.5\t0\n",
+        );
+        let error = refused(
+            "1:700000-800000 --manhattan gwas.assoc --with-recombination map.txt",
+            &[scan, map],
+        );
+        assert!(
+            error.starts_with("--with-recombination map.txt: line 2:"),
+            "{error}"
+        );
+        let loci = (
+            "loci.bed",
+            "g1\t100\t900\tdnaA\t0\t+\ng2\t150\t950\tA1\t0\t+\n",
+        );
+        let links = ("links.tsv", "dnaA\n");
+        let error = refused(
+            "locus:1-2500 --loci loci.bed --links links.tsv",
+            &[loci, links],
+        );
+        assert!(error.starts_with("--links links.tsv: line 1:"), "{error}");
     }
 
     /// GRCh38's analysis set has hundreds of contigs whose names end as one
@@ -16631,18 +16700,19 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         held.insert("scan.tsv", scan);
         held.insert("loci.bed", "chr1\t100\t2000\tg1\nchr1\t40000\t42000\tg2\n");
         held.insert("matrix.tsv", "gene\ts1\ts2\nA\t1\t2\nB\t3\t4\n");
+        // Each named by the flag that brought it in.
         for (line, track) in [
             (
                 "chr1:1-100,000 --manhattan scan.tsv --ld contacts.hic",
-                "manhattan",
+                "ld",
             ),
             (
                 "chr1:1-100,000 --loci loci.bed --links contacts.hic",
-                "loci",
+                "links",
             ),
             (
                 "chr1:1-100,000 --matrix matrix.tsv --traits contacts.hic",
-                "matrix",
+                "traits",
             ),
         ] {
             let error = held_figure(&mut held, line).unwrap_err().to_string();
@@ -16677,9 +16747,9 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         .to_string();
         assert_eq!(
             error,
-            "--manhattan standard input: the file is a contact map in Juicer's .hic, which is \
-             read through the index it holds, and a pipe cannot be read that way; name the \
-             file instead"
+            "--ld standard input: the file is a contact map in Juicer's .hic, which is read \
+             through the index it holds, and a pipe cannot be read that way; name the file \
+             instead"
         );
     }
 
@@ -16806,8 +16876,8 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
             ),
             (
                 "chr1:1-100 --dynseq signal.bedgraph --with-sequence signal.bw",
-                "--dynseq signal.bw: the file is bigWig, a signal along the sequence, which \
-                 --coverage, --windows and --dynseq draw",
+                "--with-sequence signal.bw: the file is bigWig, a signal along the sequence, \
+                 which --coverage, --windows and --dynseq draw",
             ),
             (
                 "chr1:1-100 signal.bw --format bedgraph",
