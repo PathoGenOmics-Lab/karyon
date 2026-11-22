@@ -2199,6 +2199,22 @@ fn build_one(
     // one to lay its width out over, so it is given one that nothing prints:
     // a figure that shows no window draws no locus and no ruler.
     let unnamed = Region::new("phylogeny", 0, 1).expect("a one-base window is a window");
+    // A place written for such a figure changes nothing in it, and is let go,
+    // as it always was, with a line saying so rather than none: `chr1:1-100
+    // tree.nwk` drew the same bytes as `tree.nwk`.
+    if let Some(written) = invocation.region.as_ref().filter(|_| window.is_none()) {
+        if !invocation.tracks.is_empty()
+            && invocation
+                .tracks
+                .iter()
+                .all(|spec| spec.kind.takes_no_place())
+        {
+            files.note(&format!(
+                "{written} is left out, since nothing in this figure is drawn over a place: {}",
+                crate::cli::args::OVER_NOTHING
+            ));
+        }
+    }
     // A place named by a word is found in the figure's own files.
     let placed = match (&invocation.region, &invocation.named) {
         (None, Some(name)) => Some(place(name, invocation, files)?),
@@ -11472,16 +11488,25 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
     }
 
     #[test]
-    fn an_empty_stack_is_still_a_figure_with_a_ruler() {
-        let svg = build(&invocation("chr1:1-1000"), open_from_disk).unwrap();
+    fn a_ruler_alone_is_still_a_figure_and_a_name_alone_is_refused() {
+        let svg = build(&invocation("chr1:1-1000 --axis"), open_from_disk).unwrap();
         assert!(svg.starts_with("<svg"));
         assert!(svg.ends_with("</svg>"));
+        // A place is drawn over the files that follow it, and a word with
+        // none is no gene any of them names.
+        let error = build(&invocation("rpoB"), open_from_disk).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("no gene and no sequence is called rpoB"),
+            "{error}"
+        );
     }
 
     #[test]
     fn figure_flags_reach_the_figure() {
         let svg = build(
-            &invocation("chr1:1-1000 --title one --width 1200"),
+            &invocation("chr1:1-1000 --axis --title one --width 1200"),
             open_from_disk,
         )
         .unwrap();
@@ -13069,6 +13094,33 @@ chr2\t300\t.\tA\tG\t.\t.\t.
         }
         let drawn = build_files(&invocation, &mut files, |_, _| None);
         (drawn, files.notes)
+    }
+
+    /// A place written for a figure drawn over none is let go, as it always
+    /// was, and said: `chr1:1-100 tree.nwk` drew the bytes `tree.nwk` drew,
+    /// with nothing said of the place.
+    #[test]
+    fn a_place_over_a_figure_drawn_over_none_is_said_to_be_left_out() {
+        let held = [
+            ("t.nwk", "((A:0.1,B:0.2):0.3,(C:0.15,D:0.05):0.2);"),
+            ("aln.fa", ">A\nACGT\n>B\nACTT\n>C\nAGTT\n>D\nACGA\n"),
+        ];
+        for line in ["chr1:1-100 t.nwk", "chr1:1-100 --snps aln.fa --tree t.nwk"] {
+            let (placed, notes) = drawn_noting(line, &held);
+            let alone = line.trim_start_matches("chr1:1-100 ");
+            let (unplaced, none) = drawn_noting(alone, &held);
+            assert_eq!(placed.unwrap(), unplaced.unwrap(), "{line}");
+            assert!(none.is_empty(), "{alone}: {none:?}");
+            assert_eq!(
+                notes,
+                [
+                    "chr1:1-100 is left out, since nothing in this figure is drawn over a place: \
+                     a phylogeny's x is a branch length, and a panel of variable sites' a site \
+                     index"
+                ],
+                "{line}"
+            );
+        }
     }
 
     /// A width too narrow for the figure is raised to the narrowest it can

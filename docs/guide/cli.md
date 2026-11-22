@@ -267,7 +267,14 @@ A few things about track flags are worth knowing before they surprise you:
   out. A phylogeny is not laid on the coordinates (its x is branch length), nor
   is a panel of variable sites (its x is a site index) or an ideogram (its x is
   the whole chromosome), so a figure of nothing but `--tree`, `--tanglegram`,
-  `--snps` and `--ideogram` gets no ruler unless you write `--axis`.
+  `--snps` and `--ideogram` gets no ruler. An ideogram is drawn over a place,
+  the chromosome it is of, and takes one where you write `--axis`; a figure of
+  phylogenies and variable sites alone is drawn over no place at all, so
+  `--axis` in one is refused, since it would measure nothing there, and a tree
+  carries a scale bar of its own branch lengths. A place written before such a
+  figure is left out, with a line on standard error saying so, and several
+  places, which would draw the same tree once each, are refused. A place with
+  no file after it is refused too, where it drew a bare ruler.
 - **`--codons` counts one gene.** Placed on a gene by its name, as `karyon
   rpoB genes.gff3 ref.fa --codons`, it numbers that gene's CDS; over a place
   written, as `NC_000962.3:761,081-761,200`, the CDS of the one gene that codes
@@ -285,10 +292,12 @@ A few things about track flags are worth knowing before they surprise you:
 - **Some files are their own place.** An alignment, a table over time, a table
   of the sites of a gene and a read's signal need no place named: the figure is
   drawn over all of it, and its ruler counts columns, weeks, sites or samples
-  rather than bases, numbering them from 1 as the file does. A place narrows
-  it, as `week:10-30` or `site:50-200`. A table whose times have fractions, as
-  a skyline in decimal years has, is a continuous time: its ruler and its
-  tooltips write the times as the file does, to a thousandth, from nought.
+  rather than bases, numbering them from 1 as the file does; `--axis` puts
+  that ruler where the flag sits, with a place written or without. A place
+  narrows it, as `week:10-30` or `site:50-200`. A table whose times have
+  fractions, as a skyline in decimal years has, is a continuous time: its
+  ruler and its tooltips write the times as the file does, to a thousandth,
+  from nought.
 - **A flag takes the next word as its file or its value, unless the word is
   one of karyon's own flags.** A forgotten path or value is refused naming
   the flag that came in its place, rather than read as a file called

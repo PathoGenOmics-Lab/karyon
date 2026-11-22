@@ -1916,6 +1916,24 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   are cut to it, whole in the key's tooltip. The pill of a long locus was
   drawn from x = -43, off the left edge, the title was dropped for want of
   room beside it, and `lowest value in a pixel` ran past the right edge.
+- `--axis` beside a track that is its own place, an alignment, a table over
+  time or over the sites of a gene, or a read's signal, puts that track's
+  ruler, counting columns, weeks, sites or samples, where the flag sits, with
+  a place written or without: `karyon --msa aln.fasta --axis` was refused
+  with a message saying a figure of `--msa` tracks goes without a place,
+  which the line was. Beside nothing but phylogenies and variable sites it is
+  refused saying it would measure nothing there, `--axis measures the place a
+  figure is drawn over, and nothing in this one is drawn over a place`, with a
+  place written or without; with one, it drew a ruler of a place nothing in
+  the figure was over.
+- A place written for a figure drawn over none, of phylogenies and variable
+  sites, is left out with a line saying so, `chr1:1-100 is left out, since
+  nothing in this figure is drawn over a place`, where it changed nothing
+  and said nothing; several places, which drew the whole tree once each in
+  panels with no names, are refused. A locus with no file after it is
+  refused, `NC_000962.3:1-1000 is a place, and the line names nothing to
+  draw over it`, where it drew a bare ruler, or with `--no-axis` an empty
+  image, at exit 0; `--axis` alone still draws a ruler.
 - A whole sequence no file gives the length of is drawn as far as its rows
   reach, each to its own end: a GFF3's fifth column, a structural call's
   `END` or `SVLEN`, the last base a VCF's `REF` spells, and the second place

@@ -315,6 +315,19 @@ pub enum ArgError {
     ColumnsWithoutPlace,
     /// A circle with no place, where the sequence it is of is the place.
     CircleWithoutPlace,
+    /// A ruler in a figure drawn over no place, a figure of phylogenies and
+    /// panels of variable sites, where it measures nothing.
+    ///
+    /// Refused where it was answered with what the first argument is, saying
+    /// such a figure goes without one, and drawn as a ruler of a place
+    /// nothing in the figure is over where a place was written.
+    RulerOverNothing,
+    /// Several places for a figure drawn over none, each of which drew the
+    /// same phylogeny again in a panel with no name. How many there are.
+    PlacesOverNothing(usize),
+    /// A locus and no track to draw over it, which drew a bare ruler, or with
+    /// `--no-axis` an empty image. The locus, as the figure writes it.
+    NothingToDraw(String),
     /// A place given to `--highlight` where no tree is there to take it.
     ///
     /// `--highlight` is a phylogeny's, and marks its clades. A locus after it
@@ -584,6 +597,22 @@ impl fmt::Display for ArgError {
                 "a circle is a whole sequence, and the first argument names it: write it \
                  first, as karyon NC_000962.3 --circular genes.gff3"
             ),
+            ArgError::RulerOverNothing => write!(
+                f,
+                "--axis measures the place a figure is drawn over, and nothing in this one is \
+                 drawn over a place: {OVER_NOTHING}; leave --axis out, since a tree's own scale \
+                 bar measures its branch lengths"
+            ),
+            ArgError::PlacesOverNothing(count) => write!(
+                f,
+                "this line names {count} places, which draw a panel each, and nothing in this \
+                 figure is drawn over a place: {OVER_NOTHING}; leave the places out"
+            ),
+            ArgError::NothingToDraw(place) => write!(
+                f,
+                "{place} is a place, and the line names nothing to draw over it: write the \
+                 files after it, as karyon {place} reads.bam genes.gff3"
+            ),
             ArgError::NotGenomeWide { track, file, tied } => {
                 let named = match file {
                     Some(file) => format!("--{track} {file}"),
@@ -777,6 +806,12 @@ impl fmt::Display for ArgError {
 }
 
 impl std::error::Error for ArgError {}
+
+/// Why a figure of phylogenies and panels of variable sites is drawn over no
+/// place, as the refusals of a ruler or places for one, and the note on a
+/// place let go, say it.
+pub(crate) const OVER_NOTHING: &str =
+    "a phylogeny's x is a branch length, and a panel of variable sites' a site index";
 
 /// The tracks a circle draws as rings, as a message names them: worked out
 /// from [`Kind::ring`], so a ring added there is named here as it is.
@@ -1448,9 +1483,18 @@ impl Kind {
     /// alignment and its logo have a place of their own, their columns, and
     /// are drawn over all of them. A figure made of nothing else needs no
     /// region. Everything else does, the ruler included, since measuring a
-    /// window is all it does.
+    /// window is all it does; beside a track that is its own place, the
+    /// ruler measures that, and a command line needs no region for it.
     pub fn needs_region(self) -> bool {
         !matches!(self, Kind::Tree | Kind::Tanglegram | Kind::Snps) && !self.own_place()
+    }
+
+    /// Whether this track is drawn over no place at all: a phylogeny, whose x
+    /// is a branch length, a tanglegram, and a panel of variable sites, whose
+    /// x is a site index. A figure of nothing else takes no place and no
+    /// ruler.
+    pub fn takes_no_place(self) -> bool {
+        !self.needs_region() && !self.own_place()
     }
 
     /// Whether this track is drawn over the columns of an alignment, which a
@@ -4575,10 +4619,44 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
     // A scan, a signal, windows, a segment table or a heatmap's table of
     // windows read on their own are a place too: every sequence they name.
     let genome_wide = !tracks.is_empty() && tracks.iter().all(TrackSpec::genome_wide);
+    // A figure made of phylogenies and panels of variable sites is drawn over
+    // no place, so a ruler in it measures nothing, and several places would
+    // draw the same tree once each: `S01:1-10 S02:1-10 tree.nwk` drew the
+    // whole tree twice, in panels with no names. One place is let go, as it
+    // always was, and said once the figure is drawn.
+    let unplaced = tracks.iter().any(|track| track.kind.takes_no_place())
+        && tracks
+            .iter()
+            .all(|track| track.kind.takes_no_place() || track.kind == Kind::Axis);
+    if unplaced && tracks.iter().any(|track| track.kind == Kind::Axis) {
+        return Err(ArgError::RulerOverNothing);
+    }
+    if unplaced && !more.is_empty() {
+        return Err(ArgError::PlacesOverNothing(more.len() + 1));
+    }
+    // A locus and nothing to draw over it drew a bare ruler, and with
+    // --no-axis an empty image, at exit 0. A place named by a word is looked
+    // up in the files, and with none is refused there, as a gene no file
+    // names or as a file whose name says nothing, which is the likelier.
+    let worded = named.is_some() || more.iter().any(|place| matches!(place, Place::Named(_)));
+    if tracks.is_empty() && !worded {
+        if let Some(place) = &region {
+            return Err(ArgError::NothingToDraw(place.to_string()));
+        }
+    }
+    // The ruler counts the columns, the times, the sites or the samples of a
+    // track that is its own place, where --axis sits, as it does when the
+    // place is written: `--msa aln.fasta --axis` was refused for want of a
+    // place that `aln:1-300 --axis --msa aln.fasta` drew without asking for.
+    let own = tracks.iter().any(|track| track.kind.own_place());
     if region.is_none()
         && named.is_none()
         && !genome_wide
-        && (tracks.is_empty() || tracks.iter().any(|track| track.kind.needs_region()))
+        && (tracks.is_empty()
+            || tracks.iter().any(|track| match track.kind {
+                Kind::Axis => !own,
+                kind => kind.needs_region(),
+            }))
     {
         return Err(placeless(&tracks));
     }
@@ -5410,7 +5488,9 @@ mod tests {
         // A name that promises SVG, or nothing, is written as asked.
         for name in ["fig.svg", "FIG.SVG", "fig", "fig.v2", "-"] {
             assert!(
-                draw(&format!("chr1:1-10 --output {name}")).output.is_some(),
+                draw(&format!("chr1:1-10 d.bg --output {name}"))
+                    .output
+                    .is_some(),
                 "{name}"
             );
         }
@@ -5419,18 +5499,18 @@ mod tests {
     #[test]
     fn an_output_ending_in_pdf_is_written_as_pdf() {
         for name in ["fig.pdf", "FIG.PDF", "fig.Pdf", "out/fig.pdf"] {
-            let it = draw(&format!("chr1:1-10 -o {name}"));
+            let it = draw(&format!("chr1:1-10 d.bg -o {name}"));
             assert_eq!(it.output.as_deref(), Some(std::path::Path::new(name)));
             assert!(it.writes_pdf(), "{name}");
         }
         // Any other name is SVG, and so is standard output, which a PDF is
         // never written to.
         for line in [
-            "chr1:1-10 -o fig.svg",
-            "chr1:1-10 -o pdf",
-            "chr1:1-10 -o fig.pdf.svg",
-            "chr1:1-10 -o -",
-            "chr1:1-10",
+            "chr1:1-10 d.bg -o fig.svg",
+            "chr1:1-10 d.bg -o pdf",
+            "chr1:1-10 d.bg -o fig.pdf.svg",
+            "chr1:1-10 d.bg -o -",
+            "chr1:1-10 d.bg",
         ] {
             assert!(!draw(line).writes_pdf(), "{line}");
         }
@@ -6683,7 +6763,10 @@ mod tests {
             draw("chr1:1-10 --heatmap h.tsv --center -1").tracks[0].center,
             Some(-1.0)
         );
-        assert_eq!(draw("chr1:1-10 --title -x").title.as_deref(), Some("-x"));
+        assert_eq!(
+            draw("chr1:1-10 d.bg --title -x").title.as_deref(),
+            Some("-x")
+        );
     }
 
     #[test]
@@ -6915,7 +6998,10 @@ mod tests {
                 "{given:?} was taken: {err}"
             );
         }
-        assert_eq!(draw("chr1:1-200 --width 100000").width, Some(100_000.0));
+        assert_eq!(
+            draw("chr1:1-200 d.bg --width 100000").width,
+            Some(100_000.0)
+        );
     }
 
     #[test]
@@ -6932,7 +7018,10 @@ mod tests {
              and a figure is drawn over at most 268435455"
         );
         // A whole large sequence is an ordinary figure and stays one.
-        assert_eq!(draw("chr1:1-248956422").region.unwrap().len(), 248_956_422);
+        assert_eq!(
+            draw("chr1:1-248956422 d.bg").region.unwrap().len(),
+            248_956_422
+        );
     }
 
     #[test]
@@ -7194,7 +7283,7 @@ mod tests {
 
     #[test]
     fn a_rename_is_one_name_for_another_and_never_two() {
-        let it = draw("chr1:1-10 --rename 1=NC_1,2=NC_2 --rename 3=NC_3 --rename 1=NC_1");
+        let it = draw("chr1:1-10 d.bg --rename 1=NC_1,2=NC_2 --rename 3=NC_3 --rename 1=NC_1");
         assert_eq!(
             it.renames,
             [
@@ -7534,6 +7623,94 @@ mod tests {
         // And a region given to a tree is still taken, so no command line
         // that worked stops working.
         assert!(draw("tree:1-1 --tree t.nwk").region.is_some());
+    }
+
+    /// `--axis` beside a track that is its own place puts that track's ruler
+    /// where the flag sits, counting columns or weeks, as it does where the
+    /// place is written: `--msa aln.fasta --axis` was refused with a message
+    /// saying a figure of alignments goes without a place. Beside nothing
+    /// but phylogenies and variable sites it measures nothing, and is refused
+    /// saying so, with a place written or without.
+    #[test]
+    fn a_ruler_goes_where_axis_sits_over_a_track_that_is_its_own_place() {
+        for line in [
+            "--msa aln.fa --axis",
+            "--axis --frequencies counts.tsv",
+            "--logo aln.fa --axis",
+            "--selection fel.csv --axis",
+            "--squiggle r.slow5 --axis",
+            "--phylodynamics sky.tsv --axis --tree t.nwk",
+        ] {
+            let it = draw(line);
+            assert!(it.region.is_none(), "{line}");
+            assert!(!it.axis, "{line}: the automatic ruler is the flag's");
+        }
+        for line in [
+            "--tree t.nwk --axis",
+            "--axis --snps aln.fa",
+            "--tanglegram a.nwk --against b.nwk --axis",
+            "chr1:1-100 --tree t.nwk --axis",
+        ] {
+            let said = parse(&args(line)).unwrap_err().to_string();
+            assert!(
+                said.starts_with(
+                    "--axis measures the place a figure is drawn over, and nothing in this one \
+                     is drawn over a place: a phylogeny's x is a branch length"
+                ),
+                "{line}: {said}"
+            );
+        }
+        // A track drawn over a place still needs one written, ruler or not.
+        for line in [
+            "--msa aln.fa --features g.gff3 --axis",
+            "--msa aln.fa --ideogram c.txt --axis",
+        ] {
+            assert!(
+                matches!(parse(&args(line)).unwrap_err(), ArgError::NoRegion),
+                "{line}"
+            );
+        }
+    }
+
+    /// Several places for a figure drawn over none drew the same tree once
+    /// each, in panels with no names, and a place with nothing to draw over
+    /// it drew a bare ruler, or with `--no-axis` an empty image: both are
+    /// refused saying why.
+    #[test]
+    fn places_with_nothing_drawn_over_them_are_refused() {
+        let said = parse(&args("S01:1-10 S02:1-10 tree.nwk"))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            said,
+            "this line names 2 places, which draw a panel each, and nothing in this figure is \
+             drawn over a place: a phylogeny's x is a branch length, and a panel of variable \
+             sites' a site index; leave the places out"
+        );
+        for (line, place) in [
+            ("NC_000962.3:1-1000", "NC_000962.3:1-1000"),
+            (
+                "NC_000962.3:1-1,000 --no-axis --title x",
+                "NC_000962.3:1-1000",
+            ),
+            (
+                "NC_000962.3:1-1000 NC_000962.3:2001-3000",
+                "NC_000962.3:1-1000",
+            ),
+        ] {
+            assert_eq!(
+                parse(&args(line)).unwrap_err().to_string(),
+                format!(
+                    "{place} is a place, and the line names nothing to draw over it: write the \
+                     files after it, as karyon {place} reads.bam genes.gff3"
+                ),
+                "{line}"
+            );
+        }
+        // A ruler alone is something to draw, and is drawn; a gene's name
+        // alone is looked for in the files, and refused once they are read.
+        assert_eq!(draw("NC_000962.3:1-1000 --axis").tracks.len(), 1);
+        assert!(draw("rpoB").tracks.is_empty());
     }
     #[test]
     fn an_option_after_the_wrong_file_names_the_file_it_belongs_to() {

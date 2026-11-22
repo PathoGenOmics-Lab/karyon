@@ -592,10 +592,11 @@ under the last track laid on the coordinates unless --axis puts one elsewhere
 or --no-axis leaves it out, and unless nothing in the figure is laid on the
 coordinates: a phylogeny is not, so a stack of trees gets no ruler measuring a
 window it is not drawn in, and a figure made only of --tree, --tanglegram and
---snps tracks takes no region at all. An alignment, a table over time or over
-the sites of a gene, and a read's signal are their own place: named nowhere,
-the figure is laid over all of it, and its ruler counts columns, weeks, sites
-or samples rather than bases. With no place, --manhattan, --coverage,
+--snps tracks takes no region at all, nor --axis, which would measure nothing
+in it. An alignment, a table over time or over the sites of a gene, and a
+read's signal are their own place: named nowhere, the figure is laid over all
+of it, and its ruler counts columns, weeks, sites or samples rather than
+bases, and stands where --axis does. With no place, --manhattan, --coverage,
 --windows, --copy-number and --heatmap tracks are drawn across the whole
 genome: every sequence they name, end to end, in the order chromosomes are
 counted, each as long as the furthest any file reaches on it, or as long as a
