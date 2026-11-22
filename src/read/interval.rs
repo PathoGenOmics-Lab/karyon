@@ -1168,10 +1168,7 @@ pub(crate) fn flavour(text: &str, format: Option<Format>) -> Flavour {
         // of these two an interval file is and the guess still runs.
         _ => {}
     }
-    if text
-        .lines()
-        .any(|line| line.trim_start().starts_with("##gff-version"))
-    {
+    if super::split_lines(text).any(|line| line.trim_start().starts_with("##gff-version")) {
         return Flavour::Gff3;
     }
     let Some((_, first)) = lines(text).next() else {

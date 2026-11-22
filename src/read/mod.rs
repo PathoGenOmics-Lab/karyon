@@ -212,19 +212,75 @@ impl std::error::Error for ReadError {}
 /// mark on the file rather than the first character of the first field, and
 /// tooling on Windows and spreadsheet exports write one, so leaving it in would
 /// glue it to the first field of the first row and lose that row silently.
+///
+/// A line ends where [`split_lines`] ends one, at a carriage return on its own
+/// as well as at a newline.
 pub fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
     // The mark carries no newline, so the numbering is unchanged by this.
-    text.strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .lines()
+    split_lines(text.strip_prefix('\u{feff}').unwrap_or(text))
         .enumerate()
-        .map(|(index, line)| (index + 1, line.trim_end_matches(['\r'])))
+        .map(|(index, line)| (index + 1, line))
         .filter(|(_, line)| {
             let line = line.trim();
             let ucsc =
                 (line.starts_with("track ") || line.starts_with("browser ")) && line.contains('=');
             !line.is_empty() && !line.starts_with('#') && !line.starts_with('@') && !ucsc
         })
+}
+
+/// Every line of `text`, as written, with its ending taken off: a newline, a
+/// carriage return and a newline, as Windows ends one, or a carriage return
+/// on its own, as classic Mac OS did and Excel for Mac still does when it
+/// saves a CSV or text file.
+///
+/// A file whose lines end in a carriage return alone was one line to a split
+/// on newlines, so a BED of four genes drew the first of them and glued the
+/// other three into its columns, and a reader that ignores the columns past
+/// the ones it reads said nothing. A final line ending adds no line, as
+/// [`str::lines`] reads one.
+pub(crate) fn split_lines(text: &str) -> SplitLines<'_> {
+    // Whether a carriage return ends a line on its own anywhere is asked once
+    // of the whole text, so a file with none is split at its newlines alone,
+    // a search for one byte. Asked of each line, it made reading a depth file
+    // of five million lines a tenth slower.
+    let lone = text.contains('\r')
+        && text
+            .match_indices('\r')
+            .any(|(at, _)| !text[at + 1..].starts_with('\n'));
+    SplitLines {
+        rest: (!text.is_empty()).then_some(text),
+        lone,
+    }
+}
+
+/// The lines of a text, as [`split_lines`] splits them.
+pub(crate) struct SplitLines<'t> {
+    /// What is left to split, or `None` once nothing is.
+    rest: Option<&'t str>,
+    /// Whether a carriage return on its own ends a line somewhere in it.
+    lone: bool,
+}
+
+impl<'t> Iterator for SplitLines<'t> {
+    type Item = &'t str;
+
+    fn next(&mut self) -> Option<&'t str> {
+        let text = self.rest?;
+        let found = if self.lone {
+            text.find(['\n', '\r'])
+        } else {
+            text.find('\n')
+        };
+        let Some(at) = found else {
+            self.rest = None;
+            return Some(text);
+        };
+        let ending = if text[at..].starts_with("\r\n") { 2 } else { 1 };
+        let after = &text[at + ending..];
+        self.rest = (!after.is_empty()).then_some(after);
+        let line = &text[..at];
+        Some(line.strip_suffix('\r').unwrap_or(line))
+    }
 }
 
 /// Splits on tabs, falling back to whitespace when there is not one.
@@ -318,6 +374,33 @@ chr1\t10\t20\t5
         let text = "#one\n\nchr1\t10\t20\t5\n";
         let (number, _) = lines(text).next().unwrap();
         assert_eq!(number, 3);
+    }
+
+    /// A file saved by classic Mac OS, or as text by Excel for Mac, ends each
+    /// line in a carriage return alone. It was one line, so a BED of four
+    /// genes drew the first and glued the rest into its columns.
+    #[test]
+    fn a_carriage_return_on_its_own_ends_a_line() {
+        let text = "chr1\t100\t300\tgeneA\r#note\r\rchr1\t500\t800\tgeneB\r";
+        let kept: Vec<(usize, &str)> = lines(text).collect();
+        assert_eq!(
+            kept,
+            vec![(1, "chr1\t100\t300\tgeneA"), (4, "chr1\t500\t800\tgeneB")]
+        );
+        // Windows' ending is one ending, not a line and a blank one, and a
+        // last ending adds no line, as `str::lines` reads them.
+        let windows: Vec<&str> = split_lines("a\r\nb\r\n\r\nc").collect();
+        assert_eq!(windows, ["a", "b", "", "c"]);
+        let ended: Vec<&str> = split_lines("a\nb\n").collect();
+        assert_eq!(ended, ["a", "b"]);
+        assert_eq!(split_lines("").count(), 0);
+        let features = interval::features(
+            "chr1\t100\t300\tgeneA\t0\t+\rchr1\t500\t800\tgeneB\t0\t-\r",
+            &crate::Region::new("chr1", 0, 2_000).unwrap(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(features.len(), 2);
     }
 
     #[test]

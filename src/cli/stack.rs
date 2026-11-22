@@ -4910,9 +4910,8 @@ fn sequence_lengths(text: &str) -> Vec<(String, u64)> {
         }
         return found;
     }
-    for line in text
-        .lines()
-        .take_while(|line| line.starts_with('#') || line.starts_with('@'))
+    for line in
+        read::split_lines(text).take_while(|line| line.starts_with('#') || line.starts_with('@'))
     {
         if let Some(rest) = line.strip_prefix("##sequence-region") {
             let fields: Vec<&str> = rest.split_whitespace().collect();
@@ -4949,7 +4948,7 @@ fn sequence_lengths(text: &str) -> Vec<(String, u64)> {
 /// gives it, once each.
 fn paf_query_lengths(text: &str) -> Vec<(String, u64)> {
     let mut found: Vec<(String, u64)> = Vec::new();
-    for line in text.lines().filter(|line| !line.starts_with('#')) {
+    for line in read::split_lines(text).filter(|line| !line.starts_with('#')) {
         let mut fields = line.split('\t');
         let (Some(name), Some(length)) = (fields.next(), fields.next()) else {
             continue;
@@ -6287,7 +6286,7 @@ fn windowable(
         .then(|| refine(spec.kind, probe))
         .flatten()
         .unwrap_or(spec.kind);
-    let gff3 = header.lines().any(|line| {
+    let gff3 = read::split_lines(header).any(|line| {
         line.strip_prefix("##gff-version")
             .is_some_and(|version| version.trim_start().starts_with('3'))
     });

@@ -1852,6 +1852,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A carriage return on its own ends a line, as a newline does, in every file
+  read as text: the line ending classic Mac OS wrote and Excel for Mac still
+  writes when it saves a CSV or a text file. Such a file was one line, so a
+  BED of four genes drew the first and a cytoBand file the first band, at
+  exit 0, the rest of the file glued into the columns their readers pass
+  over, and every other reader refused it on its first line. It now draws
+  what the same file with Windows' or Unix line endings draws, and a line
+  number in a message counts its lines as an editor does.
 - A pinned `--max` below the data says so on a scan, on windows and on pairs
   too, and a pinned `max` on calls, as it did on coverage and matrices
   alone. A scan's points past it are struck along the top in the alert colour

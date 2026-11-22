@@ -128,12 +128,9 @@ pub fn is_correlation(name: &str) -> bool {
 /// line that is not a `##` and names two columns of positions; anywhere else
 /// it stays a comment.
 fn hashed_header(text: &str) -> Option<(usize, &str)> {
-    let (line, head) = text
-        .strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .lines()
+    let (line, head) = super::split_lines(text.strip_prefix('\u{feff}').unwrap_or(text))
         .enumerate()
-        .map(|(index, line)| (index + 1, line.trim_end_matches('\r')))
+        .map(|(index, line)| (index + 1, line))
         .find(|(_, line)| !line.trim().is_empty() && !line.starts_with("##"))?;
     let head = head.trim_start().strip_prefix('#')?;
     let names = fields(head.trim());

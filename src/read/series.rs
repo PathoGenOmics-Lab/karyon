@@ -594,8 +594,7 @@ pub fn squiggle(text: &str, read: Option<&str>) -> Result<Signal, ReadError> {
     // made `#slow5_version` a row, and the file "a raw sample is not a
     // number" on line 1.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let slow5 = text
-        .lines()
+    let slow5 = super::split_lines(text)
         .any(|line| line.starts_with("#read_id") || line.starts_with("#slow5_version"));
     if !slow5 {
         let mut signal = Vec::new();
@@ -618,8 +617,7 @@ pub fn squiggle(text: &str, read: Option<&str>) -> Result<Signal, ReadError> {
             named: false,
         });
     }
-    let header_line = text
-        .lines()
+    let header_line = super::split_lines(text)
         .find(|line| line.starts_with("#read_id"))
         .ok_or_else(|| ReadError::whole("a SLOW5 file with no #read_id header"))?;
     let header: Vec<&str> = header_line.trim_start_matches('#').split('\t').collect();
@@ -631,7 +629,7 @@ pub fn squiggle(text: &str, read: Option<&str>) -> Result<Signal, ReadError> {
     };
     let (digitisation, offset, range) = (at("digitisation"), at("offset"), at("range"));
     let rows = || {
-        text.lines().enumerate().filter(|(_, line)| {
+        super::split_lines(text).enumerate().filter(|(_, line)| {
             !line.starts_with('#') && !line.starts_with('@') && !line.trim().is_empty()
         })
     };
@@ -718,13 +716,12 @@ pub fn moves(sam: &str, read: Option<&str>) -> Result<Vec<Move>, ReadError> {
     }
     // Its own lines again, so the mark `lines` drops is dropped here.
     let sam = sam.strip_prefix('\u{feff}').unwrap_or(sam);
-    let records: Vec<Found<'_>> = sam
-        .lines()
+    let records: Vec<Found<'_>> = super::split_lines(sam)
         .enumerate()
         .filter(|(_, line)| !line.starts_with('@') && !line.trim().is_empty())
         .map(|(index, line)| Found {
             line: index + 1,
-            fields: line.trim_end_matches('\r').split('\t').collect(),
+            fields: line.split('\t').collect(),
         })
         .filter(|found| {
             // Secondary and supplementary records repeat part of a read.

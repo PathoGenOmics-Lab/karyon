@@ -121,8 +121,7 @@ pub fn matrix(text: &str, region: &Region) -> Result<(Vec<u64>, Vec<MatrixRow>),
 /// or the `#CHROM POS` line that names its columns.
 fn is_vcf(text: &str) -> bool {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    text.lines()
-        .map(|line| line.trim_end_matches('\r'))
+    super::split_lines(text)
         .take_while(|line| line.starts_with('#') || line.trim().is_empty())
         .any(|line| {
             line.starts_with("##fileformat=VCF")
@@ -287,9 +286,8 @@ fn wide(
     // names its samples by.
     let mut width = 0;
     let mut kept = false;
-    for (index, raw) in text.lines().enumerate() {
+    for (index, raw) in super::split_lines(text).enumerate() {
         let line = index + 1;
-        let raw = raw.trim_end_matches('\r');
         if raw.trim().is_empty() {
             continue;
         }
@@ -385,8 +383,7 @@ const SAMPLE: &[&str] = &[
 /// or their order, and the command line reads one whole where it reads a
 /// wide one through an index.
 pub(crate) fn is_long(text: &str) -> bool {
-    for raw in text.lines() {
-        let raw = raw.trim_end_matches('\r');
+    for raw in super::split_lines(text) {
         if raw.trim().is_empty() {
             continue;
         }

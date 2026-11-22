@@ -384,8 +384,7 @@ fn fields_of(row: &str) -> impl Iterator<Item = &str> {
 fn chrom_line(text: &str) -> Option<(usize, Vec<&str>)> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut found = None;
-    for (index, line) in text.lines().enumerate() {
-        let line = line.trim_end_matches('\r');
+    for (index, line) in super::split_lines(text).enumerate() {
         if line.trim().is_empty() {
             continue;
         }
@@ -1055,12 +1054,9 @@ fn minus_log10(written: &str) -> Option<f64> {
 /// what one is above a table of two or three columns. Here it is the header
 /// only when it names what a scan is drawn from, so a comment stays one.
 fn hashed_header(text: &str) -> Option<(usize, Wide)> {
-    let (line, head) = text
-        .strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .lines()
+    let (line, head) = super::split_lines(text.strip_prefix('\u{feff}').unwrap_or(text))
         .enumerate()
-        .map(|(index, line)| (index + 1, line.trim_end_matches('\r')))
+        .map(|(index, line)| (index + 1, line))
         .find(|(_, line)| !line.trim().is_empty() && !line.starts_with("##"))?;
     let names = columns(head);
     if !head.starts_with('#') || names.len() <= 3 {
@@ -1586,8 +1582,7 @@ impl Vep {
     /// declares none: no `CSQ` line, or one that does not say its `Format`.
     fn declared(text: &str) -> Option<Vep> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let line = text
-            .lines()
+        let line = super::split_lines(text)
             .take_while(|line| line.starts_with('#'))
             .find(|line| line.starts_with("##INFO=<ID=CSQ,"))?;
         let (_, format) = line.split_once("Format:")?;
