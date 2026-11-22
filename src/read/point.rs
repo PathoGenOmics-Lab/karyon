@@ -668,6 +668,10 @@ pub struct Associations {
     /// the table has a column of them: `SNP` as PLINK and BOLT write it, `ID`
     /// as PLINK 2 and REGENIE do. Empty for a table with none.
     pub names: Vec<(u64, String)>,
+    /// How many tests in the window have a p-value written as 0, which has no
+    /// logarithm and is drawn at the floor [`Association::from_p_value`]
+    /// gives it, -log10 307.65, rather than as high as it is.
+    pub zeros: usize,
 }
 
 impl Associations {
@@ -707,7 +711,10 @@ pub fn associations(text: &str, region: &Region) -> Result<Vec<Association>, Rea
 /// `P-value`, or a q-value or FDR column, is converted to `-log10` with
 /// [`Association::from_p_value`], and anything else is drawn as written, a
 /// `-log10(p)` or `LOG10P` column included. Every tool that writes a p-value
-/// column names it one of these ways.
+/// column names it one of these ways. A p-value too small for a double, as
+/// BOLT-LMM writes `3.9E-400`, is read off its digits and drawn at -log10
+/// 399.41, where it parsed to 0; one written as 0 is drawn at the floor and
+/// counted in [`Associations::zeros`].
 ///
 /// # Errors
 ///
@@ -724,6 +731,7 @@ pub fn association_table(text: &str, region: &Region) -> Result<Associations, Re
         points: read.points.into_iter().map(|(_, point)| point).collect(),
         p_values: read.p_values,
         names: read.names,
+        zeros: read.zeros,
     })
 }
 
@@ -737,6 +745,9 @@ pub struct GenomeAssociations {
     pub sequences: Vec<(String, Vec<Association>)>,
     /// Whether the value column held p-values, converted on the way in.
     pub p_values: bool,
+    /// How many tests have a p-value written as 0, as
+    /// [`Associations::zeros`] counts them in a window.
+    pub zeros: usize,
 }
 
 /// Reads every row of an association table, on every sequence, for a scan
@@ -780,6 +791,7 @@ pub fn genome_associations(text: &str) -> Result<GenomeAssociations, ReadError> 
     Ok(GenomeAssociations {
         sequences,
         p_values: read.p_values,
+        zeros: read.zeros,
     })
 }
 
@@ -814,6 +826,8 @@ struct Read<'t> {
     points: Vec<(Option<&'t str>, Association)>,
     p_values: bool,
     names: Vec<(u64, String)>,
+    /// How many of the p-values read were written as 0.
+    zeros: usize,
 }
 
 /// Reads the rows `rows` asks for out of an association table.
@@ -845,7 +859,7 @@ fn association_rows<'t>(text: &'t str, rows: Rows<'_>) -> Result<Read<'t>, ReadE
             };
         }
     }
-    let mut points: Vec<(Option<&str>, u64, f64, usize)> = Vec::new();
+    let mut points: Vec<(Option<&str>, u64, f64, usize, &str)> = Vec::new();
     let mut first = true;
     let mut named: Option<&str> = None;
     // Whether every value in the file, read or not, lies between nought and
@@ -899,7 +913,14 @@ fn association_rows<'t>(text: &'t str, rows: Rows<'_>) -> Result<Read<'t>, ReadE
         if !rows.at(pos) {
             continue;
         }
-        points.push((sequence, pos, number::<f64>(value, "value", line)?, line));
+        let written = value.trim();
+        points.push((
+            sequence,
+            pos,
+            number::<f64>(value, "value", line)?,
+            line,
+            written,
+        ));
     }
 
     let p_values = match named {
@@ -916,7 +937,8 @@ fn association_rows<'t>(text: &'t str, rows: Rows<'_>) -> Result<Read<'t>, ReadE
     };
 
     let mut converted = Vec::with_capacity(points.len());
-    for (sequence, pos, value, line) in points {
+    let mut zeros = 0;
+    for (sequence, pos, value, line, written) in points {
         if !p_values {
             converted.push((sequence, Association::new(pos, value)));
             continue;
@@ -931,13 +953,63 @@ fn association_rows<'t>(text: &'t str, rows: Rows<'_>) -> Result<Read<'t>, ReadE
                 ),
             ));
         }
-        converted.push((sequence, Association::from_p_value(pos, value)));
+        converted.push((sequence, p_value_point(pos, value, written, &mut zeros)));
     }
     Ok(Read {
         points: converted,
         p_values,
         names: Vec::new(),
+        zeros,
     })
+}
+
+/// The point a p-value is drawn at, `-log10` of it, where `written` is the
+/// p-value as its file writes it and `value` what it parsed to.
+///
+/// A p-value below what a double holds parses to 0, or to a fraction of the
+/// smallest normal double, and is read off its text instead: BOLT-LMM writes
+/// `3.9E-400` for a strong hit, which was drawn at the floor of a double, at
+/// -log10 307.65 beside a `1e-300` and on top of a `2.1E-1234`. A p-value of
+/// 0 has no logarithm and is floored as [`Association::from_p_value`] floors
+/// it, counted in `zeros` for the reader to be told.
+fn p_value_point(pos: u64, value: f64, written: &str, zeros: &mut usize) -> Association {
+    if value < f64::MIN_POSITIVE {
+        match minus_log10(written) {
+            Some(strength) => return Association::new(pos, strength),
+            None => *zeros += 1,
+        }
+    }
+    Association::from_p_value(pos, value)
+}
+
+/// `-log10` of a number written in decimal, as `3.9E-400` or `0.0004`, read
+/// off its digits and its exponent rather than off the double it parses to,
+/// so a number too small for a double keeps its size. `None` for a number
+/// that is nought, which has no logarithm, and for text that is not a
+/// decimal number of nought or more.
+fn minus_log10(written: &str) -> Option<f64> {
+    let written = written.trim();
+    let (digits, exponent) = match written.split_once(['e', 'E']) {
+        Some((digits, exponent)) => (digits, exponent.parse::<i64>().ok()?),
+        None => (written, 0),
+    };
+    let digits = digits.strip_prefix('+').unwrap_or(digits);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let decimal = |part: &str| part.chars().all(|c| c.is_ascii_digit());
+    if !decimal(whole) || !decimal(fraction) || whole.len() + fraction.len() == 0 {
+        return None;
+    }
+    // The number is 0.d1d2d3... times ten to the power of where its first
+    // digit that is not a 0 stands, so its logarithm is that power and the
+    // logarithm of a number between a tenth and one, which a double holds.
+    let all = format!("{whole}{fraction}");
+    let first = all.find(|c| c != '0')?;
+    let significant = &all[first..];
+    let leading: f64 = format!("0.{}", &significant[..significant.len().min(17)])
+        .parse()
+        .ok()?;
+    let power = whole.len() as i64 - first as i64 + exponent;
+    Some(-(leading.log10() + power as f64))
 }
 
 /// A header written behind a `#`, as PLINK 2 writes `#CHROM POS ID ... P`,
@@ -1122,6 +1194,7 @@ impl Wide {
             .max(self.sequence.unwrap_or(0));
         let mut points = Vec::new();
         let mut names = Vec::new();
+        let mut zeros = 0;
         for (line, row) in lines(text).filter(|(line, _)| *line != header) {
             let fields = columns(row);
             if fields.len() <= widest {
@@ -1144,11 +1217,11 @@ impl Wide {
             }
             // A test the tool could not run is written as NA, and has nothing
             // to draw.
-            let value = fields[self.value].trim();
-            if matches!(value, "" | "." | "-" | "NA" | "na" | "nan" | "NaN") {
+            let written = fields[self.value].trim();
+            if matches!(written, "" | "." | "-" | "NA" | "na" | "nan" | "NaN") {
                 continue;
             }
-            let value: f64 = number(value, "value", line)?;
+            let value: f64 = number(written, "value", line)?;
             if let Some(name) = self.id.and_then(|at| fields.get(at)) {
                 names.push((pos, name.trim().to_string()));
             }
@@ -1162,12 +1235,13 @@ impl Wide {
                     format!("a p-value lies between 0 and 1, not {value}"),
                 ));
             }
-            points.push((sequence, Association::from_p_value(pos, value)));
+            points.push((sequence, p_value_point(pos, value, written, &mut zeros)));
         }
         Ok(Read {
             points,
             p_values: self.p_values,
             names,
+            zeros,
         })
     }
 }
@@ -2029,6 +2103,45 @@ locus\t0.4
             let values: Vec<f64> = table.points.iter().map(|point| point.value).collect();
             assert_eq!(values, [0.9, 0.2], "{name}");
         }
+    }
+
+    /// A p-value below what a double holds parses to 0. Floored there, a
+    /// `3.9e-400` and a `2.1e-1234` were both drawn at -log10 307.65, under
+    /// the axis's top of 400 and less than two pixels above a `1e-300`, so
+    /// the strongest hit looked like the weakest of the three.
+    #[test]
+    fn a_p_value_too_small_for_a_double_is_read_off_its_digits() {
+        let region = Region::parse("1:1-500").unwrap();
+        let text = "CHR\tBP\tP\n1\t100\t1e-300\n1\t200\t3.9e-400\n1\t300\t2.1e-1234\n1\t400\t0.5\n";
+        let table = association_table(text, &region).unwrap();
+        let values: Vec<f64> = table.points.iter().map(|point| point.value).collect();
+        let wanted = [
+            300.0,
+            400.0 - 3.9f64.log10(),
+            1234.0 - 2.1f64.log10(),
+            0.5f64.log10().abs(),
+        ];
+        for (value, wanted) in values.iter().zip(wanted) {
+            assert!((value - wanted).abs() < 1e-9, "{values:?}");
+        }
+        assert_eq!(table.zeros, 0);
+
+        // A tool's own table, as BOLT-LMM writes a strong hit, reads the same.
+        let bolt = "SNP\tCHR\tBP\tP_BOLT_LMM\nrs1\t1\t100\t3.9E-400\nrs2\t1\t200\t1E-310\n";
+        let table = association_table(bolt, &region).unwrap();
+        assert!((table.points[0].value - 399.408_935_392_973_9).abs() < 1e-9);
+        assert!(
+            (table.points[1].value - 310.0).abs() < 1e-9,
+            "{:?}",
+            table.points
+        );
+
+        // A 0 has no logarithm: drawn at the floor, and counted.
+        let zero = "CHR\tBP\tP\n1\t100\t0\n1\t200\t0.0e0\n1\t300\t1e-5\n";
+        let table = association_table(zero, &region).unwrap();
+        assert_eq!(table.zeros, 2);
+        assert!((table.points[0].value - 307.652_655_568_588_8).abs() < 1e-9);
+        assert_eq!(genome_associations(zero).unwrap().zeros, 2);
     }
 
     #[test]

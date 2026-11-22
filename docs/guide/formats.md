@@ -737,7 +737,10 @@ column holds:
   starting with `p_` as `p_wald` and `P_BOLT_LMM` do, and a q-value, `FDR` or
   `padj` column, is drawn as -log10 of itself, and the axis says `-log10 p`.
   `--threshold` is then a p-value too: `--threshold 5e-8` draws the line where
-  `genome-wide` does.
+  `genome-wide` does. A p-value too small for a double, as BOLT-LMM writes
+  `3.9E-400` for a strong hit, is read off its digits and drawn at 399.41; one
+  written as 0 has no logarithm, and is drawn at 307.65, as high as a double
+  reaches, with a note saying how many tests are there.
 - **Anything else** is drawn as written, in the units `--threshold` is given
   in. A name that mentions a logarithm, as `LOG10P`, `-log10(p)` and
   `mlog10p` do, is always read as one already taken.

@@ -1852,6 +1852,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A p-value too small for a double, as BOLT-LMM writes `3.9E-400` for a strong
+  hit, is drawn at the -log10 its digits say, 399.41. It parsed to 0 and was
+  floored with everything else there, at 307.65, so a `3.9e-400` and a
+  `2.1e-1234` were drawn 1.7 pixels above a `1e-300`, under an axis that ran to
+  400, and the strongest hit looked like the weakest of the three. A p-value
+  written as 0, which has no logarithm, is still drawn at 307.65, and the
+  command says how many tests it drew there; `Associations::zeros` and
+  `GenomeAssociations::zeros` count them.
 - `Association::from_p_value` gives a number that is no p-value, one outside
   0 to 1 or not a number at all, no value, and `ManhattanTrack` leaves it out.
   A negative one was floored as a 0 is and drawn as the strongest hit a scan

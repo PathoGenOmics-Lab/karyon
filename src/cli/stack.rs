@@ -2490,6 +2490,24 @@ fn thresholded(
     })
 }
 
+/// What a scan says of the tests whose p-value its file writes as 0: they
+/// have no logarithm, and are drawn at the floor of a double rather than as
+/// high as they are, which a figure says nothing of.
+fn zero_p_values(path: &str, zeros: usize) -> String {
+    let tests = if zeros == 1 {
+        "1 test has".to_string()
+    } else {
+        format!(
+            "{} tests have",
+            crate::track::axis::group_thousands(zeros as u64)
+        )
+    };
+    format!(
+        "{path}: {tests} a p-value of 0, which has no logarithm, drawn at -log10 p 307.65, \
+         as high as a double reaches"
+    )
+}
+
 /// The order a reader counts chromosomes in: the numbered ones by number,
 /// with or without `chr` in front, then X, Y and the mitochondrion, then any
 /// other sequence, contigs and unplaced scaffolds, as their names sort.
@@ -3033,6 +3051,9 @@ fn spread_of(
                     path,
                     wanted: "association statistics",
                 });
+            }
+            if read.zeros > 0 {
+                files.note(&zero_p_values(&path, read.zeros));
             }
             Spreading::Scan {
                 sequences: gathered(invocation, read.sequences),
@@ -8480,6 +8501,9 @@ fn built(
             if table.points.is_empty() {
                 return Err(empty("association statistics"));
             }
+            if table.zeros > 0 {
+                files.note(&zero_p_values(&path, table.zeros));
+            }
             let points = table.points.clone();
             let mut track = ManhattanTrack::new(points.clone());
             if let Some(source) = spec.second.as_ref() {
@@ -11460,6 +11484,46 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
                 .contains("holds p-values, so --threshold is a p-value too"),
             "{error}"
         );
+    }
+
+    /// A p-value BOLT-LMM writes past what a double holds is drawn as high as
+    /// it is, and one of 0, which has no logarithm, is said to be drawn at the
+    /// floor, over a place and across the genome.
+    #[test]
+    fn a_p_value_of_nought_is_said_and_one_past_a_double_is_drawn_as_written() {
+        let mut held = Held::new();
+        held.insert(
+            "tiny.tsv",
+            "CHR\tBP\tP\n1\t100\t1e-300\n1\t200\t3.9e-400\n1\t300\t2.1e-1234\n1\t400\t0.5\n",
+        );
+        held.insert(
+            "zero.tsv",
+            "CHR\tBP\tP\n1\t100\t0\n1\t200\t0\n1\t300\t1e-5\n",
+        );
+        let svg = build_files(
+            &invocation("1:1-500 --manhattan tiny.tsv"),
+            &mut held,
+            |_, _| None,
+        )
+        .unwrap();
+        let heights: Vec<f64> = svg
+            .split("<circle cx=\"")
+            .skip(1)
+            .filter_map(|piece| piece.split_once("cy=\"")?.1.split_once('"')?.0.parse().ok())
+            .collect();
+        assert_eq!(heights.len(), 4, "{svg}");
+        assert!(
+            heights[2] < heights[1] && heights[1] < heights[0],
+            "the strongest hit is the highest: {heights:?}"
+        );
+        assert!(held.notes.is_empty(), "{:?}", held.notes);
+        let said = "zero.tsv: 2 tests have a p-value of 0, which has no logarithm, drawn at \
+                    -log10 p 307.65, as high as a double reaches";
+        for line in ["1:1-500 --manhattan zero.tsv", "--manhattan zero.tsv"] {
+            held.notes.clear();
+            build_files(&invocation(line), &mut held, |_, _| None).unwrap();
+            assert_eq!(held.notes, [said], "{line}");
+        }
     }
 
     #[test]
