@@ -478,7 +478,7 @@ Association statistics: one point per test, height by significance, a line where
 | `.threshold(6.0)` | Draws a line at this value, labelled with it, and colours what reaches it (`--threshold`, for a file of scores) | none |
 | `.p_value_threshold(1e-6)` | The line at `-log10` of a p-value, labelled `p = 1e-6` (`--threshold`, for a file of p-values) | none |
 | `.genome_wide_threshold()` | The line at `-log10(5e-8)`, about 7.3, labelled `p = 5e-8` (`--threshold genome-wide`) | none |
-| `.threshold_label("FDR 5%")` | Words on the line in place of its value; `""` for none | the value |
+| `.threshold_label("FDR 5%")` | Words on the line in place of its value or its p-value, set before the threshold or after it; `""` for none | the value |
 | `.bands(genome.boundaries())` | Alternates the point colour at each position, for sequences laid end to end | none |
 | `.radius(3.0)` | Radius of a point | `2.2` |
 | `.max(12.0)` | Pins the top of the axis (`--max`) | the tallest point or the threshold, rounded up |

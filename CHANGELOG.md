@@ -1852,6 +1852,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `ManhattanTrack::threshold_label` counts the same written before the
+  threshold or after it. `threshold` cleared it, so
+  `.threshold_label("suggestive").threshold(5.0)` drew a line that said `5`;
+  a label also wins over the `p = 1e-5` `p_value_threshold` writes, in either
+  order, and a line moved off that p-value no longer says it.
 - A scan's axis is titled by what its table's header calls the values:
   `-log10 p` for p-values and for a column of their logarithm, as REGENIE's
   `LOG10P` and a `-log10(p)` are, and otherwise the column's own name, `FST`

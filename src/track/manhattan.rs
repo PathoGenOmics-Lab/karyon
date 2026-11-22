@@ -166,6 +166,9 @@ pub struct ManhattanTrack {
     max: Option<f64>,
     threshold: Option<f64>,
     threshold_label: Option<String>,
+    /// The p-value [`ManhattanTrack::p_value_threshold`] put the line at, as
+    /// the line says it where no label was asked for.
+    threshold_p: Option<String>,
     color: Option<String>,
     significant_color: Option<String>,
     unit: String,
@@ -193,6 +196,7 @@ impl ManhattanTrack {
             max: None,
             threshold: None,
             threshold_label: None,
+            threshold_p: None,
             color: None,
             significant_color: None,
             unit: String::new(),
@@ -424,21 +428,23 @@ impl ManhattanTrack {
     /// Draws a horizontal line at `value` and colours what rises above it.
     ///
     /// The line is labelled with its value, as the axis writes its numbers;
-    /// [`ManhattanTrack::threshold_label`] says something else.
+    /// [`ManhattanTrack::threshold_label`] says something else, whether it is
+    /// written before this or after.
     pub fn threshold(mut self, value: f64) -> Self {
         self.threshold = Some(value);
-        self.threshold_label = None;
+        self.threshold_p = None;
         self
     }
 
     /// Draws the line at the p-value `p`, on a track whose points are
-    /// `-log10 p`, and labels it with the p-value, as `p = 1e-5`.
+    /// `-log10 p`, and labels it with the p-value, as `p = 1e-5`, unless
+    /// [`ManhattanTrack::threshold_label`] says something else.
     ///
     /// A `p` outside nought to one is no p-value, and draws no line.
     pub fn p_value_threshold(mut self, p: f64) -> Self {
         if p > 0.0 && p <= 1.0 {
             self = self.threshold(-p.log10());
-            self.threshold_label = Some(format!("p = {}", p_text(p)));
+            self.threshold_p = Some(format!("p = {}", p_text(p)));
         }
         self
     }
@@ -455,8 +461,12 @@ impl ManhattanTrack {
         self.p_value_threshold(5e-8)
     }
 
-    /// Sets the words written on the threshold line, in place of its value;
-    /// an empty string writes none.
+    /// Sets the words written on the threshold line, in place of its value
+    /// or its p-value; an empty string writes none.
+    ///
+    /// It counts the same written before the threshold or after it. Setting
+    /// the threshold cleared it, so the label written first was dropped and
+    /// the line said its value.
     pub fn threshold_label(mut self, label: impl Into<String>) -> Self {
         self.threshold_label = Some(label.into());
         self
@@ -1119,14 +1129,16 @@ impl Track for ManhattanTrack {
 }
 
 impl ManhattanTrack {
-    /// The words on the threshold line: what was set, or the value as the
-    /// axis writes its numbers, and none for an empty label.
+    /// The words on the threshold line: what was set, or the p-value it was
+    /// put at, or the value as the axis writes its numbers, and none for an
+    /// empty label.
     fn threshold_text(&self) -> Option<String> {
         let value = self.threshold?;
-        match &self.threshold_label {
-            Some(label) if label.is_empty() => None,
-            Some(label) => Some(label.clone()),
-            None => Some(self.axis.format.format(value)),
+        match (&self.threshold_label, &self.threshold_p) {
+            (Some(label), _) if label.is_empty() => None,
+            (Some(label), _) => Some(label.clone()),
+            (None, Some(p)) => Some(p.clone()),
+            (None, None) => Some(self.axis.format.format(value)),
         }
     }
 }
@@ -1609,6 +1621,31 @@ mod tests {
                 .threshold_label("FDR 5%"),
         );
         assert!(named.contains(&"FDR 5%".to_string()), "{named:?}");
+        // Written before the threshold, the label was dropped and the line
+        // said its value; it counts the same either way round, and a
+        // p-value's line says it too.
+        let first = drawn(
+            ManhattanTrack::new(points.clone())
+                .threshold_label("suggestive")
+                .threshold(5.5),
+        );
+        assert!(first.contains(&"suggestive".to_string()), "{first:?}");
+        assert!(!first.contains(&"5.5".to_string()), "{first:?}");
+        let before_p = drawn(
+            ManhattanTrack::new(points.clone())
+                .threshold_label("FDR 5%")
+                .p_value_threshold(1e-5),
+        );
+        assert!(before_p.contains(&"FDR 5%".to_string()), "{before_p:?}");
+        assert!(!before_p.contains(&"p = 1e-5".to_string()), "{before_p:?}");
+        // A line moved off the p-value no longer says it.
+        let moved = drawn(
+            ManhattanTrack::new(points.clone())
+                .p_value_threshold(1e-5)
+                .threshold(6.5),
+        );
+        assert!(!moved.contains(&"p = 1e-5".to_string()), "{moved:?}");
+        assert!(moved.contains(&"6.5".to_string()), "{moved:?}");
         let quiet = drawn(
             ManhattanTrack::new(points.clone())
                 .genome_wide_threshold()
