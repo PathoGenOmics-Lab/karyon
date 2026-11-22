@@ -267,7 +267,10 @@ The three flags read it differently:
 | A value that is not a number | refused, but `nan` and `inf` are read as missing and leave a gap | refused, but `nan` and `inf` leave their window empty | leaves its bases unscored |
 
 `--coverage` also refuses overlapping rows, the sign of
-[two-sample depth](#a-coverage-file), unless `--format bedgraph` is given.
+[two-sample depth](#a-coverage-file), unless `--format bedgraph` is given. A row
+that lies wholly before the one above it overlaps nothing; the rows are out of
+order, and the refusal says so and offers the same way out, or `sort -k1,1
+-k2,2n` to put them in order.
 
 Named with no place, after `--coverage` or `--windows` or on its own, a
 bedGraph is read whole and drawn across the whole genome: every sequence it

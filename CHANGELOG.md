@@ -1852,6 +1852,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A bedGraph whose rows are out of order is refused saying so, `line 3: this
+  row, 10 to 20, comes before the one above it, 20 to 30, so the rows are out
+  of order`, with `sort -k1,1 -k2,2n` and `--format bedgraph`, which reads
+  them in any order. It was refused as rows that overlap, which none did, and
+  told about samtools depth over two files. A row that goes back over the one
+  above it is still an overlap; samtools depth, whose positions only climb,
+  never writes a row that comes wholly before the last.
 - A refusal of a file a track reads beside its own names the flag that
   brought the file in, as one of `--against` already did: `--traits
   samples.tsv: line 3: "A" is named twice`, `--ld lead.ld`,
