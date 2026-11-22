@@ -27,6 +27,7 @@
 
 use karyon::cli::{args, stack};
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -1008,15 +1009,34 @@ EXAMPLE
 ";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let stdout = io::stdout();
-    match run(&args, &mut stdout.lock()) {
+    match words(std::env::args_os().skip(1)).and_then(|args| run(&args, &mut stdout.lock())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("karyon: {message}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// The words of the command line as text, or the first that is not UTF-8,
+/// named.
+///
+/// The parser reads text, and `std::env::args` panics on a word that is not
+/// one, so a label typed in Latin-1 or a file named in a legacy encoding was a
+/// panic and exit 101 rather than a line saying which word it was. The word is
+/// written as Rust writes it, with the bytes that are not UTF-8 as `\xE9`.
+fn words(args: impl IntoIterator<Item = OsString>) -> Result<Vec<String>, String> {
+    args.into_iter()
+        .map(|word| {
+            word.into_string().map_err(|word| {
+                format!(
+                    "{word:?} is not UTF-8, which karyon reads every word of its command line \
+                     as; a file named so can be renamed, or linked to under a name that is"
+                )
+            })
+        })
+        .collect()
 }
 
 /// Everything `main` does, with the errors still values, and what it prints
@@ -1172,6 +1192,25 @@ mod tests {
         let svg = draw("fig.svg");
         assert!(svg.starts_with(b"<svg "));
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// A word that is not UTF-8, as a label typed in Latin-1 or a file named
+    /// in a legacy encoding, is named in the refusal; `std::env::args`
+    /// panicked on one, and the program died with exit 101.
+    #[cfg(unix)]
+    #[test]
+    fn a_word_that_is_not_utf8_is_named_and_not_a_panic() {
+        use std::os::unix::ffi::OsStringExt;
+        let line = ["rpoB", "reads.bam", "--label"]
+            .map(OsString::from)
+            .into_iter()
+            .chain([OsString::from_vec(b"caf\xe9".to_vec())]);
+        let error = words(line).unwrap_err();
+        assert!(error.starts_with(r#""caf\xE9" is not UTF-8"#), "{error}");
+        assert_eq!(
+            words(["rpoB", "caf\u{e9}"].map(OsString::from)).unwrap(),
+            ["rpoB", "caf\u{e9}"]
+        );
     }
 
     #[test]

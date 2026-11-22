@@ -1859,6 +1859,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   exit 1, as the manual page's EXIT STATUS says of a command that fails.
   They printed with Rust's `print!`, which panics there, and died with a
   line from the standard library and exit 101.
+- A word of the command line that is not UTF-8, as a `--label` typed in
+  Latin-1 or a file named in a legacy encoding, is refused naming it, with
+  the bytes that are not as `\xE9`: `"caf\xE9" is not UTF-8, which karyon
+  reads every word of its command line as`. Any such word was a panic from
+  the standard library and exit 101, before a word of the line was read.
 - A whole sequence no file gives the length of is drawn as far as its rows
   reach, each to its own end: a GFF3's fifth column, a structural call's
   `END` or `SVLEN`, the last base a VCF's `REF` spells, and the second place
