@@ -675,7 +675,7 @@ impl fmt::Display for ArgError {
                 let pdf = named.with_extension("pdf");
                 let svg = named.with_extension("svg");
                 let (pdf, svg) = (pdf.display(), svg.display());
-                let article = if matches!(*format, "EPS" | "EMF" | "AVIF") {
+                let article = if matches!(*format, "EPS" | "EMF" | "AVIF" | "xz") {
                     "an"
                 } else {
                     "a"
@@ -705,6 +705,29 @@ impl fmt::Display for ArgError {
                     "EMF" | "WMF" => write!(f, "write {svg} and convert it with Inkscape"),
                     "compressed SVG" => {
                         write!(f, "write {svg} and compress it, as gzip -c {svg} > {path}")
+                    }
+                    // The name with the compressor's ending taken off is the
+                    // file to write, where it is an SVG's or a PDF's, and the
+                    // SVG of that name where it is not.
+                    "gzip" | "bzip2" | "xz" | "zstd" => {
+                        let inside = named.with_extension("");
+                        let kept = inside
+                            .extension()
+                            .and_then(|ending| ending.to_str())
+                            .is_some_and(|ending| {
+                                ending.eq_ignore_ascii_case("svg")
+                                    || ending.eq_ignore_ascii_case("pdf")
+                            });
+                        let inside = if kept {
+                            inside
+                        } else {
+                            inside.with_extension("svg")
+                        };
+                        let inside = inside.display();
+                        write!(
+                            f,
+                            "write {inside} and compress it, as {format} -c {inside} > {path}"
+                        )
                     }
                     _ => write!(
                         f,
@@ -4382,6 +4405,16 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
                 // Named as it was written, for a refusal to say back.
                 let flag = if flag == "-o" { "-o" } else { "--output" };
                 let path = PathBuf::from(value(flag)?);
+                // An empty name, as `-o ''` or `-o=` writes, was found out once
+                // the figure was drawn, by the system: `karyon: : No such file
+                // or directory`.
+                if path.as_os_str().is_empty() {
+                    return Err(ArgError::BadValue {
+                        flag,
+                        given: String::new(),
+                        expected: "the name of a file to write, as fig.svg or fig.pdf",
+                    });
+                }
                 if let Some(format) = named_format(&path) {
                     return Err(ArgError::NotSvg {
                         path: path.display().to_string(),
@@ -4904,9 +4937,15 @@ fn stdin_taken(tracks: &[TrackSpec]) -> bool {
 ///
 /// Only names that promise something: a path ending in `.svg` or `.pdf`, with
 /// no extension, or with one that names no image format is written as asked.
-/// A compressed SVG is on the list, since a reader of `.svgz` expects gzip.
+/// A compressed SVG is on the list, since a reader of `.svgz` expects gzip,
+/// and so is a name ending as a compressor ends one, `fig.svg.gz` or
+/// `fig.pdf.gz`, which was written as plain SVG under it.
 fn named_format(path: &std::path::Path) -> Option<&'static str> {
     const OTHERS: &[(&str, &str)] = &[
+        ("gz", "gzip"),
+        ("bz2", "bzip2"),
+        ("xz", "xz"),
+        ("zst", "zstd"),
         ("png", "PNG"),
         ("jpg", "JPEG"),
         ("jpeg", "JPEG"),
@@ -5306,6 +5345,54 @@ mod tests {
                 assert!(!advice.contains(never), "{name}: {never:?} in {said}");
             }
         }
+        // A name a compressor writes promises what it writes, and is refused
+        // with the file to write and the line that compresses it: under
+        // `fig.svg.gz` and `fig.pdf.gz` the figure was written as plain SVG.
+        for (name, said) in [
+            (
+                "fig.svg.gz",
+                "fig.svg.gz names a gzip file, and karyon writes SVG and PDF: write fig.svg and \
+                 compress it, as gzip -c fig.svg > fig.svg.gz",
+            ),
+            (
+                "out/fig.pdf.gz",
+                "out/fig.pdf.gz names a gzip file, and karyon writes SVG and PDF: write \
+                 out/fig.pdf and compress it, as gzip -c out/fig.pdf > out/fig.pdf.gz",
+            ),
+            (
+                "fig.gz",
+                "fig.gz names a gzip file, and karyon writes SVG and PDF: write fig.svg and \
+                 compress it, as gzip -c fig.svg > fig.gz",
+            ),
+            (
+                "fig.svg.xz",
+                "fig.svg.xz names an xz file, and karyon writes SVG and PDF: write fig.svg and \
+                 compress it, as xz -c fig.svg > fig.svg.xz",
+            ),
+            (
+                "fig.svg.bz2",
+                "fig.svg.bz2 names a bzip2 file, and karyon writes SVG and PDF: write fig.svg \
+                 and compress it, as bzip2 -c fig.svg > fig.svg.bz2",
+            ),
+        ] {
+            let error = parse(&args(&format!("chr1:1-10 -o {name}"))).unwrap_err();
+            assert_eq!(error.to_string(), said, "{name}");
+        }
+        // An empty name is refused before anything is drawn, where it was
+        // found out by the system once the figure was.
+        for line in ["chr1:1-10 -o", "chr1:1-10 --output"] {
+            let mut words = args(line);
+            words.push(String::new());
+            assert_eq!(
+                parse(&words).unwrap_err().to_string(),
+                format!(
+                    "{} does not take \"\", only the name of a file to write, as fig.svg or \
+                     fig.pdf",
+                    words[1]
+                )
+            );
+        }
+        assert!(parse(&args("chr1:1-10 -o=")).is_err());
         // A name that promises SVG, or nothing, is written as asked.
         for name in ["fig.svg", "FIG.SVG", "fig", "fig.v2", "-"] {
             assert!(

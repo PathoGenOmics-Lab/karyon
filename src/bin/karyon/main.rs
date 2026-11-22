@@ -941,9 +941,9 @@ FIGURE OPTIONS
                          column. Every sheet of the figure takes them
     -o, --output <FILE>  the file the figure is written to, standard output by
                          default. A name ending in .pdf is written as PDF and
-                         any other as SVG; one ending in .png, .eps or another
-                         format is refused, and the message names a tool that
-                         makes it from one of them. A PDF embeds the
+                         any other as SVG; one ending in .png, .eps, .gz or
+                         another format is refused, and the message names a
+                         tool that makes it from one of them. A PDF embeds the
                          Liberation faces its text is set in
     -h, --help
     -V, --version

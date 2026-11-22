@@ -1888,6 +1888,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   was meant to leave out, and `--title --no-axis` titled the figure so, both
   at exit 0; `--label --height 50` was answered that no gene is called 50. A
   value that only starts with a dash, as `--center -1`, is still a value.
+- `-o` refuses a name a compressor writes, `fig.svg.gz`, `fig.pdf.gz`, `.bz2`,
+  `.xz` or `.zst`, as it refuses `.svgz`, with the file to write and the line
+  that compresses it: `write fig.svg and compress it, as gzip -c fig.svg >
+  fig.svg.gz`. The figure was written as plain SVG under it, so a
+  `fig.pdf.gz` was neither compressed nor a PDF. An empty name, `-o ''`, is
+  refused before anything is drawn, where it was found out once the figure
+  was, as `karyon: : No such file or directory`.
 - A whole sequence no file gives the length of is drawn as far as its rows
   reach, each to its own end: a GFF3's fifth column, a structural call's
   `END` or `SVLEN`, the last base a VCF's `REF` spells, and the second place

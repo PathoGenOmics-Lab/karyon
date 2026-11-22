@@ -892,7 +892,11 @@ refused rather than written as SVG under it, and the message names a tool that
 writes that format. For a PNG, write `fig.pdf` and convert it with
 `pdftoppm -png -singlefile -r 300 fig.pdf fig`, or `fig.svg` and convert it
 with `rsvg-convert`, Inkscape or a browser; an EPS comes from `pdftops -eps`,
-an EMF from Inkscape, and a `.svgz` from `gzip -c fig.svg > fig.svgz`.
+an EMF from Inkscape, and a `.svgz` from `gzip -c fig.svg > fig.svgz`. A name
+a compressor writes, `fig.svg.gz` or `fig.pdf.gz`, `.bz2`, `.xz` or `.zst`,
+promises what it writes, and is refused with the line that compresses the
+figure: `gzip -c fig.svg > fig.svg.gz`. An empty name, `-o ''`, is refused
+before anything is drawn.
 
 The whole figure is built before any of it is written. A command that fails
 writes nothing, so a figure left from an earlier run under the same name is not
