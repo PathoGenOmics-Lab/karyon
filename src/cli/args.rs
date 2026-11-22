@@ -4281,15 +4281,12 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
                     // A word with coordinates in it is a locus written wrong,
                     // and says so. Any other word names a place: a gene, or a
                     // sequence drawn whole, found once the files are read.
+                    // One position, `chr1:18,350`, is a place too until then:
+                    // a sequence may be called so, as GRCh38's HLA contigs
+                    // are, `HLA-A*01:01:01:01`, and it is answered as one
+                    // position only where no file names it.
                     Err(error) => {
-                        if let Some((sequence, position)) = one_position(word) {
-                            return Err(ArgError::OnePosition {
-                                given: word.to_string(),
-                                sequence: sequence.to_string(),
-                                position,
-                            });
-                        }
-                        if written_as_a_locus(word) {
+                        if written_as_a_locus(word) && one_position(word).is_none() {
                             return Err(ArgError::BadRegion(error));
                         }
                         if first {
@@ -4730,7 +4727,7 @@ const AROUND: u64 = 200;
 
 /// The sequence and position of a locus written as one position,
 /// `chr1:18,350`, which is where a reader looking at one variant starts.
-fn one_position(word: &str) -> Option<(&str, u64)> {
+pub(crate) fn one_position(word: &str) -> Option<(&str, u64)> {
     let (sequence, at) = word.rsplit_once(':')?;
     let digits: String = at.chars().filter(|c| !matches!(c, ',' | '_')).collect();
     if sequence.is_empty() || digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
@@ -5581,8 +5578,10 @@ mod tests {
         assert_eq!(three.tracks.len(), 2);
         let error = parse(&args("rpoB chr1:0-100 reads.bam")).unwrap_err();
         assert!(matches!(error, ArgError::BadRegion(_)), "{error:?}");
-        let error = parse(&args("rpoB chr1:5000 reads.bam")).unwrap_err();
-        assert!(matches!(error, ArgError::OnePosition { .. }), "{error:?}");
+        // One position is a place until the files say whether one is called
+        // so.
+        let two = draw("rpoB chr1:5000 reads.bam");
+        assert_eq!(two.more, [Place::Named("chr1:5000".to_string())]);
     }
 
     /// A bigWig with no place is drawn across the whole genome after
@@ -6524,7 +6523,9 @@ mod tests {
     }
 
     /// One position is where someone looking at one variant starts, and it
-    /// was refused as a locus written wrong.
+    /// was refused as a locus written wrong. It is answered with a span
+    /// around it once the files are read, where none names it: a sequence
+    /// may be called so, as GRCh38's HLA contigs are.
     #[test]
     fn one_position_is_answered_with_a_span_around_it() {
         for (given, span) in [
@@ -6532,7 +6533,16 @@ mod tests {
             ("NC_1:18,350", "NC_1:18,150-18,550"),
             ("chr1:150", "chr1:1-350"),
         ] {
-            let error = parse(&args(&format!("{given} x.bam"))).unwrap_err();
+            assert_eq!(
+                draw(&format!("{given} x.bam")).named.as_deref(),
+                Some(given)
+            );
+            let (sequence, position) = one_position(given).unwrap();
+            let error = ArgError::OnePosition {
+                given: given.to_string(),
+                sequence: sequence.to_string(),
+                position,
+            };
             assert_eq!(
                 error.to_string(),
                 format!(

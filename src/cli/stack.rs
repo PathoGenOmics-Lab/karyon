@@ -400,6 +400,9 @@ pub enum BuildError {
     /// mosdepth's depth in windows, a bedGraph by another name, would have
     /// been drawn across the genome. Said as the parser says it of a track
     /// whose name tells it, so `karyon genes.bed` is answered as it always was.
+    /// And a place written as one position, `chr1:18,350`, that no file
+    /// names, which is answered once the files are read with the span around
+    /// it, since a sequence may be called so.
     Placeless(crate::cli::args::ArgError),
     /// A `--codons` with no one unbroken coding sequence to count.
     ///
@@ -1608,7 +1611,8 @@ fn whole_sequence(invocation: &Invocation, files: &mut dyn Files) -> Result<Regi
         (None, Some(name)) => {
             let surveyed = survey(name, invocation, files, Asked::Place)?;
             agreed(name, &surveyed)?;
-            let placed = located(name, invocation, files, surveyed)?;
+            let placed = located(name, invocation, files, surveyed)
+                .map_err(|error| one_position_instead(name, invocation, files, error))?;
             if let Some(gene) = placed.gene {
                 return Err(BuildError::Uncircled(CircleRefusal::Gene {
                     name: gene,
@@ -3833,6 +3837,42 @@ fn called_by<'a>(invocation: &'a Invocation, name: &'a str) -> Vec<&'a str> {
 fn place(name: &str, invocation: &Invocation, files: &mut dyn Files) -> Result<Placed, BuildError> {
     let surveyed = survey(name, invocation, files, Asked::Place)?;
     located(name, invocation, files, surveyed)
+        .map_err(|error| one_position_instead(name, invocation, files, error))
+}
+
+/// A word written as one position, `chr1:18,350`, that no file names, as the
+/// parser answered it before any file was read: a figure is drawn over a
+/// span, and here is one around the position, on a sequence a file names.
+///
+/// A word some file names is the place it names, so a sequence called so is
+/// drawn whole, as GRCh38's HLA contigs are called `HLA-A*01:01:01:01`:
+/// refused at once as one position, it was offered `HLA-A*01:01:01:1-201`, a
+/// sequence no file has. Where no file names the sequence before the colon
+/// either, the span would be no place to draw, and the refusal is `error` as
+/// it came, which names the sequences the files do have; so is any other
+/// refusal, and one of a word that is no position.
+fn one_position_instead(
+    name: &str,
+    invocation: &Invocation,
+    files: &mut dyn Files,
+    error: BuildError,
+) -> BuildError {
+    let (BuildError::Nowhere { .. }, Some((sequence, position))) =
+        (&error, crate::cli::args::one_position(name))
+    else {
+        return error;
+    };
+    let named = survey(sequence, invocation, files, Asked::Place)
+        .and_then(|surveyed| located(sequence, invocation, files, surveyed))
+        .is_ok_and(|placed| placed.gene.is_none());
+    if !named {
+        return error;
+    }
+    BuildError::Placeless(crate::cli::args::ArgError::OnePosition {
+        given: name.to_string(),
+        sequence: sequence.to_string(),
+        position,
+    })
 }
 
 /// What [`survey`] reads a figure's files for.
@@ -13337,6 +13377,40 @@ chr2\t300\t.\tA\tG\t.\t.\t.
         let first = |lines: &[Vec<(f64, f64)>]| lines[0][0].0;
         assert_eq!(first(&missing), first(&nought));
         assert!(first(&missing) > 200.0, "{missing:?}");
+    }
+
+    /// GRCh38's analysis set has hundreds of contigs whose names end as one
+    /// position does, `HLA-A*01:01:01:01`. Such a name was refused before any
+    /// file was read, as one position of a sequence called `HLA-A*01:01:01`,
+    /// which no file has. A word a file names is that place; one no file
+    /// names is still answered with a span around the position it writes.
+    #[test]
+    fn a_sequence_named_like_one_position_is_drawn_whole() {
+        let fasta = format!(">HLA-A*01:01:01:01\n{}\n", "ACGT".repeat(15));
+        let held = [("hla.fa", fasta.as_str())];
+        let svg = drawn_from("HLA-A*01:01:01:01 hla.fa", &held).unwrap();
+        assert!(
+            svg.contains("<title id=\"karyon-title\">HLA-A*01:01:01:01:1-60</title>"),
+            "{svg}"
+        );
+        let circle = drawn_from("HLA-A*01:01:01:01 --circular hla.fa", &held);
+        assert!(circle.is_ok(), "{circle:?}");
+        // A name no file has is answered with the names the files do have,
+        // and not with a span on a sequence no file has either.
+        let other = drawn_from("HLA-A*01:01:01:02 hla.fa", &held).unwrap_err();
+        assert!(matches!(other, BuildError::Nowhere { .. }), "{other:?}");
+        assert!(other.to_string().contains("HLA-A*01:01:01:01"), "{other}");
+        assert!(!other.to_string().contains("HLA-A*01:01:01:1-"), "{other}");
+        let held = [("r.fa", ">chr1\nACGTACGTAC\n")];
+        let error = drawn_from("chr1:150 r.fa", &held).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                BuildError::Placeless(crate::cli::args::ArgError::OnePosition { .. })
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("such as chr1:1-350 around it"));
     }
 
     /// A table of windows is a heatmap of its samples, and read against each
