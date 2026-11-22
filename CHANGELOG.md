@@ -1852,6 +1852,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A sample sheet and a matrix table read a header written behind a `#`, as
+  QIIME writes its mapping file's `#SampleID`, PLINK 2 its `.psam`'s `#IID`,
+  and R or pandas a header commented out. It was passed over as a comment
+  and the first row read as the header: `--traits` drew strips titled `L1`
+  and `Spain`, from the first sample's row, and said that sample had no row,
+  and `--matrix` refused `line 2: the site position in column 3 is 0`, a
+  position the file never wrote. A line behind a `#` is the header where the
+  `#` is against its first name and it has the table's columns; a comment
+  above a header, `# exported 2026-11-01`, is still a comment.
 - A UCSC custom track's `browser` lines, as `browser position
   chr19:49302001-49304701`, `browser hide all` and `browser pack refGene`,
   are passed over as its header, where only one carrying a `key=value` was,

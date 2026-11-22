@@ -36,8 +36,9 @@ use super::{columns, lines, number, ReadError};
 /// the samples.
 ///
 /// The header is the positions, 1-based, with the first field either empty or
-/// a word such as `sample`. Every row after it is a name followed by one value
-/// per site. A value that is empty, `.` or `NA` is missing rather than zero.
+/// a word such as `sample`, and may be written behind a `#`. Every row after it
+/// is a name followed by one value per site. A value that is empty, `.` or `NA`
+/// is missing rather than zero.
 ///
 /// Returns the site positions, 0-based, and one row per sample.
 ///
@@ -57,12 +58,13 @@ pub fn matrix(text: &str, region: &Region) -> Result<(Vec<u64>, Vec<MatrixRow>),
              --genotypes draws a VCF's samples, a row each",
         ));
     }
-    let mut rest = lines(text);
-    let Some((header_line, header)) = rest.next() else {
+    // The header may be written behind a `#`, as `#sample 14150 14180`.
+    let Some((header_line, header)) = super::header(text) else {
         // A file with no header has no sites and no samples. The caller is the
         // one that decides an empty track is worth an error message.
         return Ok((Vec::new(), Vec::new()));
     };
+    let rest = lines(text).filter(|(line, _)| *line > header_line);
 
     let head = columns(header);
     let first = corner(&head);
@@ -705,6 +707,19 @@ mod tests {
     /// A VCF's header is comments here, so its first record was read as the
     /// header and refused for an `ID` where a position goes, which said
     /// nothing of what the file is. It names the track that reads one.
+    /// A header written behind a `#` was passed over as a comment, and the
+    /// first sample's row read as the sites: `line 2: the site position in
+    /// column 3 is 0`, a position no line of the file holds.
+    #[test]
+    fn a_header_behind_a_hash_names_the_sites() {
+        let text = "#sample\t10\t20\t30\nS1\t1\t0\t1\nS2\t1\t1\t0\n";
+        let (sites, rows) = matrix(text, &region("chr1:1-40")).unwrap();
+        assert_eq!(sites, [9, 19, 29]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "S1");
+        assert_eq!(rows[1].value(2), Some(0.0));
+    }
+
     #[test]
     fn a_vcf_is_refused_and_the_track_for_it_named() {
         let region = region("chr1:1-1000");

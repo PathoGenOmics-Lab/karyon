@@ -813,9 +813,10 @@ YJM789   0      0      1
 | Refused | a header position of 0; a row whose count of values differs from the header's count of sites |
 
 The first header field is the table's corner: a word such as `sample`, or
-empty in a tab-separated file. An empty cell, `.` and `NA` are missing, drawn as
-a hole rather than as the bottom of the colour ramp; a typed `0` is a value, and
-any other word is refused.
+empty in a tab-separated file. A header behind a `#`, `#sample 14150 14180`, is
+read with its `#` taken off, as a sample sheet's is. An empty cell, `.` and
+`NA` are missing, drawn as a hole rather than as the bottom of the colour ramp;
+a typed `0` is a value, and any other word is refused.
 
 ### The table of windows { #the-table-of-windows }
 
@@ -1564,7 +1565,10 @@ more than six levels, unless `--colors` gives its levels colours of your own
 empty field (tab-separated files only), `.`, `NA` and `NaN` are missing and
 drawn as an empty outline, so a column whose levels really include `NA`, a
 continent code for instance, loses them to missing. The first line is always
-the header, and the join to the track's rows is by exact name.
+the header, and the join to the track's rows is by exact name. A header behind
+a `#`, as QIIME writes `#SampleID` and PLINK 2 `#IID`, is read with its `#`
+taken off; a line behind a `#` above the header is a comment where a space
+follows the `#` or its columns are not the sheet's.
 
 ## Where next
 

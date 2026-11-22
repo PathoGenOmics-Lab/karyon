@@ -232,6 +232,38 @@ pub fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
         })
 }
 
+/// The header of a table that names its columns on its first line, and the
+/// number of the line it is on, or `None` for a text with no line worth
+/// looking at.
+///
+/// It is the first line [`lines`] keeps, or a line above that one behind a
+/// `#`, with the `#` taken off, as QIIME writes `#SampleID`, PLINK 2 `#IID`
+/// and R or pandas a header commented out. [`lines`] passes over every line
+/// behind a `#` as a comment, so such a header was dropped and the first row
+/// of the table read as its column names. A line behind a `#` is the header
+/// only where the `#` is against its first name and it has as many columns as
+/// the first line kept, split the same way, so a comment above a header,
+/// `# exported 2026-11-01`, is still a comment. The rows are the lines
+/// [`lines`] keeps after it.
+pub(crate) fn header(text: &str) -> Option<(usize, &str)> {
+    let (at, first) = lines(text).next()?;
+    let width = columns(first).len();
+    let tabbed = first.contains('\t');
+    let hashed = split_lines(text.strip_prefix('\u{feff}').unwrap_or(text))
+        .enumerate()
+        .take(at - 1)
+        .find_map(|(index, line)| {
+            let head = line.strip_prefix('#')?;
+            let against = head
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_whitespace() && c != '#');
+            (against && head.contains('\t') == tabbed && columns(head).len() == width)
+                .then_some((index + 1, head))
+        });
+    Some(hashed.unwrap_or((at, first)))
+}
+
 /// Whether `line` is one of the `browser` lines a UCSC custom track opens
 /// with, which say where the browser opens and how it draws its own tracks.
 ///
