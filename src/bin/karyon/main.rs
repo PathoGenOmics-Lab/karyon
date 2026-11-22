@@ -1009,7 +1009,8 @@ EXAMPLE
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
+    let stdout = io::stdout();
+    match run(&args, &mut stdout.lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("karyon: {message}");
@@ -1018,34 +1019,31 @@ fn main() -> ExitCode {
     }
 }
 
-/// Everything `main` does, with the errors still values.
-fn run(args: &[String]) -> Result<(), String> {
+/// Everything `main` does, with the errors still values, and what it prints
+/// written to `out`, which is standard output.
+fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     // Nothing at all is someone finding out what this is, and the answer is
     // the help rather than an error telling them to ask for it.
     if args.is_empty() {
-        print!("{SHORT}");
-        return Ok(());
+        return standard_output(out, SHORT);
     }
     let request = args::parse(args).map_err(|error| error.to_string())?;
     let invocation = match request {
-        args::Request::Help => {
-            print!("{SHORT}");
-            return Ok(());
-        }
+        args::Request::Help => return standard_output(out, SHORT),
         args::Request::HelpOn(topic) => {
             let (pointer, help) = help_or_format(&topic)?;
             if let Some(pointer) = pointer {
                 eprintln!("karyon: {pointer}");
             }
-            print!("{help}");
-            return Ok(());
+            return standard_output(out, &help);
         }
         args::Request::Version => {
-            println!("karyon {}", karyon::VERSION);
-            return Ok(());
+            return standard_output(out, &format!("karyon {}\n", karyon::VERSION))
         }
-        args::Request::Completions(shell) => return standard_output(&completions::script(shell)),
-        args::Request::Manual => return standard_output(&manual::page()),
+        args::Request::Completions(shell) => {
+            return standard_output(out, &completions::script(shell))
+        }
+        args::Request::Manual => return standard_output(out, &manual::page()),
         args::Request::Draw(invocation) => invocation,
         // Request is #[non_exhaustive] and this program is a crate of its own,
         // so it needs an arm for a request it was written without. Built with
@@ -1079,17 +1077,19 @@ fn run(args: &[String]) -> Result<(), String> {
         Some(path) => {
             fs::write(path, svg).map_err(|error| format!("{}: {error}", path.display()))?
         }
-        None => standard_output(&svg)?,
+        None => standard_output(out, &svg)?,
     }
     Ok(())
 }
 
-/// Writes `text` to standard output, and says why where it cannot. A figure,
-/// a script and the manual page are piped as often as not, and `print!`
-/// panics on a pipe its reader closed.
-fn standard_output(text: &str) -> Result<(), String> {
-    let stdout = io::stdout();
-    let mut out = stdout.lock();
+/// Writes `text` to `out`, standard output, and says why where it cannot.
+///
+/// Everything the program prints goes through here: a figure, a script, the
+/// manual page, the help and the version are piped as often as not, as
+/// `karyon help all | head` pipes them, and `print!` panics on a pipe whose
+/// reader has gone. The help and the version were printed so, and died with a
+/// panic and exit 101 where the figure said why in one line and exited 1.
+fn standard_output(out: &mut dyn Write, text: &str) -> Result<(), String> {
     out.write_all(text.as_bytes())
         .and_then(|()| out.flush())
         .map_err(|error| format!("standard output: {error}"))
@@ -1099,9 +1099,53 @@ fn standard_output(text: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// `run` with what it prints kept rather than written to standard output.
+    fn ran(args: &[String]) -> Result<String, String> {
+        let mut out = Vec::new();
+        run(args, &mut out)?;
+        Ok(String::from_utf8(out).expect("karyon prints UTF-8"))
+    }
+
     #[test]
     fn help_is_printed_rather_than_a_figure() {
-        assert!(run(&["--help".to_string()]).is_ok());
+        assert_eq!(ran(&["--help".to_string()]).unwrap(), SHORT);
+    }
+
+    /// Everything printed goes to one writer that says where it failed, as a
+    /// figure always did. The help and the version went through `print!`,
+    /// which panics on a pipe whose reader has gone, so `karyon --version |
+    /// true` and `karyon help all | head -1` died with a panic and exit 101.
+    #[test]
+    fn a_pipe_whose_reader_has_gone_is_an_error_and_not_a_panic() {
+        struct Gone;
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        for line in [
+            "",
+            "--help",
+            "-V",
+            "--version",
+            "help",
+            "help all",
+            "help coverage",
+            "help hic",
+            "man",
+            "completions zsh",
+        ] {
+            let words: Vec<String> = line.split_whitespace().map(String::from).collect();
+            let error = run(&words, &mut Gone).expect_err(line);
+            assert!(error.starts_with("standard output: "), "{line:?}: {error}");
+        }
+        assert_eq!(
+            ran(&["-V".to_string()]).unwrap(),
+            format!("karyon {}\n", karyon::VERSION)
+        );
     }
 
     #[test]
@@ -1117,7 +1161,7 @@ mod tests {
                 .map(|word| word.to_string())
                 .chain([out.display().to_string()])
                 .collect();
-            run(&argv).unwrap();
+            ran(&argv).unwrap();
             fs::read(out).unwrap()
         };
         for name in ["fig.pdf", "FIG.PDF"] {
@@ -1132,7 +1176,7 @@ mod tests {
 
     #[test]
     fn a_command_line_that_makes_no_sense_is_an_error_and_not_a_panic() {
-        let error = run(&["--nonsense".to_string()]).unwrap_err();
+        let error = ran(&["--nonsense".to_string()]).unwrap_err();
         assert!(error.contains("unknown flag"), "{error}");
     }
 
@@ -1287,7 +1331,7 @@ mod tests {
                 "chr1:1-10 {} {file} {flag} {value} {flag} {value}",
                 kind.dashed()
             );
-            let error = run(&line
+            let error = ran(&line
                 .split_whitespace()
                 .map(String::from)
                 .collect::<Vec<_>>())
@@ -1303,7 +1347,7 @@ mod tests {
             ("-o", "a.svg"),
         ] {
             let line = format!("chr1:1-10 {flag} {value} {flag} {value}");
-            let error = run(&line
+            let error = ran(&line
                 .split_whitespace()
                 .map(String::from)
                 .collect::<Vec<_>>())
@@ -1826,14 +1870,14 @@ mod tests {
 
     #[test]
     fn nothing_at_all_and_help_after_a_track_print_help_and_not_an_error() {
-        assert!(run(&[]).is_ok());
+        assert!(ran(&[]).is_ok());
         let line: Vec<String> = "chr1:1-10 --coverage d.bg --help"
             .split_whitespace()
             .map(String::from)
             .collect();
-        assert!(run(&line).is_ok());
-        assert!(run(&["help".to_string(), "tree".to_string()]).is_ok());
-        assert!(run(&["help".to_string(), "nothing".to_string()]).is_err());
+        assert!(ran(&line).is_ok());
+        assert!(ran(&["help".to_string(), "tree".to_string()]).is_ok());
+        assert!(ran(&["help".to_string(), "nothing".to_string()]).is_err());
     }
 
     /// The same loop for the words `--style` takes, against the parser's own

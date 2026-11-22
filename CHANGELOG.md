@@ -1852,6 +1852,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `--help`, `--version` and `karyon help` print through the writer the
+  figure, `karyon man` and `karyon completions` print through, so a pipe
+  whose reader has gone before they are done, as `karyon help all | head -1`
+  leaves one, is `karyon: standard output: Broken pipe (os error 32)` and
+  exit 1, as the manual page's EXIT STATUS says of a command that fails.
+  They printed with Rust's `print!`, which panics there, and died with a
+  line from the standard library and exit 101.
 - A whole sequence no file gives the length of is drawn as far as its rows
   reach, each to its own end: a GFF3's fifth column, a structural call's
   `END` or `SVLEN`, the last base a VCF's `REF` spells, and the second place
