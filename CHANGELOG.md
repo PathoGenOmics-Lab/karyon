@@ -1891,8 +1891,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   above it is still an overlap; samtools depth, whose positions only climb,
   never writes a row that comes wholly before the last.
 - A refusal of a file a track reads beside its own names the flag that
-  brought the file in, as one of `--against` already did: `--traits
-  samples.tsv: line 3: "A" is named twice`, `--ld lead.ld`,
+  brought the file in, as a refusal of the tree `--against` reads already
+  did: `--traits samples.tsv: line 3: "A" is named twice`, `--ld lead.ld`,
   `--with-recombination`, `--links`, `--with-tree`, `--with-sequence` and
   `--with-moves`. Each was named by the track's flag, `--tree samples.tsv`
   and `--manhattan lead.ld`, a flag that reads no such file; a `--columns`
@@ -1978,7 +1978,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   writes when it saves a CSV or a text file. Such a file was one line, so a
   BED of four genes drew the first and a cytoBand file the first band, at
   exit 0, the rest of the file glued into the columns their readers pass
-  over, and every other reader refused it on its first line. It now draws
+  over, and most other readers refused it on its first line. It now draws
   what the same file with Windows' or Unix line endings draws, and a line
   number in a message counts its lines as an editor does.
 - A pinned `--max` below the data says so on a scan, on windows and on pairs
