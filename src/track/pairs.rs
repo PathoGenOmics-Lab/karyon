@@ -25,7 +25,9 @@
 //! apart, the strongest drawn last so none is hidden under a weaker one.
 //!
 //! In both, the colour is the value, on a ramp from nought to the largest
-//! value drawn, which [`Track::key`] hands to the figure's key.
+//! value drawn, which [`Track::key`] hands to the figure's key. A value below
+//! nought, as a signed r is, is drawn either side of nought instead, in a
+//! second hue as far as it is below it.
 
 use crate::region::Region;
 use crate::scale::Scale;
@@ -258,12 +260,32 @@ impl PairTrack {
             .collect()
     }
 
-    /// The value the ramp tops out at.
+    /// Whether any pair drawn is below nought, as a signed r of -0.95 is:
+    /// the scale then runs either side of nought, and the value's distance
+    /// from it is its strength. On a ramp from nought, -0.95 was painted
+    /// paler than 0.05, as no linkage at all. A log scale is for counts, and
+    /// stays one ramp.
+    fn signed(&self, drawn: &[&Pair]) -> bool {
+        !self.log && drawn.iter().any(|pair| pair.value < 0.0)
+    }
+
+    /// How strong a value is drawn: its distance from nought on a scale
+    /// either side of it, and the value itself on a ramp.
+    fn strength(&self, value: f64) -> f64 {
+        if self.log {
+            value
+        } else {
+            value.abs()
+        }
+    }
+
+    /// The value the ramp tops out at, and the scale either side of nought
+    /// reaches as far below it.
     fn top(&self, drawn: &[&Pair]) -> Option<f64> {
         self.ceiling.or_else(|| {
             drawn
                 .iter()
-                .map(|pair| pair.value)
+                .map(|pair| self.strength(pair.value))
                 .fold(None, |top: Option<f64>, value| {
                     Some(top.map_or(value, |t| t.max(value)))
                 })
@@ -271,12 +293,28 @@ impl PairTrack {
         })
     }
 
-    fn color_of(&self, value: f64, top: f64, theme: &Theme) -> String {
+    /// The hue a value below nought is painted in: the palette's second
+    /// colour, as the loss of a scale either side of a centre is in a matrix,
+    /// or its first where the pairs above nought are painted in the second.
+    fn below_hue(&self, theme: &Theme) -> String {
         let hue = self.hue.clone().unwrap_or_else(|| theme.accent.clone());
+        if hue.eq_ignore_ascii_case(theme.color(1)) {
+            theme.color(0).to_string()
+        } else {
+            theme.color(1).to_string()
+        }
+    }
+
+    fn color_of(&self, value: f64, top: f64, theme: &Theme) -> String {
+        let hue = if !self.log && value < 0.0 {
+            self.below_hue(theme)
+        } else {
+            self.hue.clone().unwrap_or_else(|| theme.accent.clone())
+        };
         let fraction = if self.log {
             value.max(0.0).ln_1p() / top.ln_1p()
         } else {
-            value / top
+            value.abs() / top
         }
         .clamp(0.0, 1.0);
         mix(
@@ -371,7 +409,7 @@ impl PairTrack {
         // Weakest first, so the colour of a strong pair is the one on top
         // where two cells share an edge.
         let mut order: Vec<&&Pair> = drawn.iter().collect();
-        order.sort_by(|a, b| a.value.total_cmp(&b.value));
+        order.sort_by(|a, b| self.strength(a.value).total_cmp(&self.strength(b.value)));
         for pair in order {
             let (a, b) = pair.ordered();
             let ((sa, ea), (sb, eb)) = (extent(a), extent(b));
@@ -401,7 +439,7 @@ impl PairTrack {
             .fold(0.0, f64::max)
             .max(1.0);
         let mut order: Vec<&&Pair> = drawn.iter().collect();
-        order.sort_by(|a, b| a.value.total_cmp(&b.value));
+        order.sort_by(|a, b| self.strength(a.value).total_cmp(&self.strength(b.value)));
         for pair in order {
             let (a, b) = pair.ordered();
             let (x0, x1) = (middle(a), middle(b));
@@ -411,7 +449,7 @@ impl PairTrack {
             let fraction = if self.log {
                 pair.value.max(0.0).ln_1p() / top.ln_1p()
             } else {
-                pair.value / top
+                pair.value.abs() / top
             }
             .clamp(0.0, 1.0);
             let width = ctx.px(0.8 + 2.4 * fraction);
@@ -487,6 +525,19 @@ impl Track for PairTrack {
         let low = mix(theme.surface(), &hue, ZERO_TINT);
         let high = text_rounded(top, 2);
         let legend = crate::track::legend::Legend::new();
+        // Either side of nought, from as far below it as the top is above,
+        // as a signed r is read from -1 to 1.
+        if self.signed(&drawn) {
+            return Some(legend.diverging(
+                named,
+                self.below_hue(theme),
+                low,
+                hue,
+                text_rounded(-top, 2),
+                "0",
+                high,
+            ));
+        }
         if !self.log {
             return Some(legend.ramp(named, low, hue, "0", high));
         }
@@ -759,6 +810,67 @@ mod tests {
             panic!("not a ramp: {key:?}");
         };
         assert_eq!((high.as_str(), through), ("0", &None), "{key:?}");
+    }
+
+    /// PLINK's `--r` writes r with its sign, and on a ramp from nought a
+    /// pair at -0.95, linkage as strong as r² 0.90, was painted paler than
+    /// one at 0.05, beside a key that ran from 0 to 1. A value below nought
+    /// is now as strong as it is far from it, in a hue of its own, and the
+    /// key runs from -1 to 1.
+    #[test]
+    fn a_signed_value_is_as_strong_as_it_is_far_from_nought() {
+        let theme = Theme::light();
+        let pairs = vec![
+            Pair::new(99, 199, -0.95),
+            Pair::new(199, 299, 0.95),
+            Pair::new(99, 299, 0.05),
+        ];
+        let track = PairTrack::new(pairs.clone()).label("r").ceiling(1.0);
+        let svg = Figure::new(Region::new("1", 0, 400).unwrap())
+            .push(track.clone())
+            .to_svg();
+        let fill = |title: &str| -> String {
+            let at = svg.find(&format!("<title>{title}</title>")).unwrap();
+            let rest = &svg[at..];
+            rest.split("fill=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        let (negative, positive, weak) = (
+            fill("100 and 200: -0.95"),
+            fill("200 and 300: 0.95"),
+            fill("100 and 300: 0.05"),
+        );
+        assert_eq!(negative, mix(theme.surface(), theme.color(1), 0.955));
+        assert_eq!(positive, mix(theme.surface(), &theme.accent, 0.955));
+        assert_eq!(weak, mix(theme.surface(), &theme.accent, 0.145));
+        let key = track.key(&region(), 1.0, &theme).unwrap();
+        let [crate::track::legend::LegendItem::Ramp {
+            low, high, through, ..
+        }] = key.items()
+        else {
+            panic!("one ramp: {:?}", key.items());
+        };
+        assert_eq!((low.as_str(), high.as_str()), ("-1", "1"));
+        assert_eq!(
+            through.as_ref().map(|(_, centre)| centre.as_str()),
+            Some("0")
+        );
+        // Unpinned, either side reaches as far as the strongest pair, which
+        // is the one furthest below nought; all at or above it is one ramp.
+        let free = PairTrack::new(vec![Pair::new(99, 199, -0.6), Pair::new(199, 299, 0.3)]);
+        let key = free.key(&region(), 1.0, &theme).unwrap();
+        assert!(format!("{key:?}").contains("\"-0.6\""), "{key:?}");
+        let ramp = PairTrack::new(vec![Pair::new(99, 199, 0.6)]);
+        let key = ramp.key(&region(), 1.0, &theme).unwrap();
+        let [crate::track::legend::LegendItem::Ramp { through, .. }] = key.items() else {
+            panic!("one ramp: {:?}", key.items());
+        };
+        assert!(through.is_none());
     }
 
     #[test]

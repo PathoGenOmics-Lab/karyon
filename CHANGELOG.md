@@ -1852,6 +1852,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A pair whose value is below nought, as the signed r PLINK's `--r` writes, is
+  drawn as strong as it is far from nought, in the palette's second hue, and
+  `PairTrack`'s key runs either side of nought, from -1 to 1 for a
+  correlation. The ramp ran from nought, so an r of -0.95, linkage as strong
+  as r² 0.90, was painted #e8ebf9, paler than the #dde2f6 of an r of 0.05,
+  beside a key that read 0 to 1. A log scale, which is for counts, stays one
+  ramp.
 - PLINK 2's table of linkage, the `.vcor` that `--r2-unphased` and
   `--r2-phased` write, is read by `--pairs` and by `--ld` after a scan, and a
   `.vcor` named on its own is drawn as pairs. Its header is written behind a

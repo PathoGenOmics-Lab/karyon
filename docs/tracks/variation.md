@@ -517,8 +517,8 @@ Pairs of places and a value between them: linkage between variants, contacts bet
 | | |
 |:--|:--|
 | Rust | `.add_pairs(pairs)` on `plot()`; `PairTrack::new(pairs)` |
-| Command line | `--pairs FILE`, or a `.ld`, `.bedpe` or `.hic` named on its own, with `--style`, `--threshold`, `--log`, `--max`, `--color`, `--height`, and `--resolution` after a `.hic` |
-| Reads | PLINK's `.ld`, BEDPE, or a table headed `pos1`, `pos2` and a value (`read::pairs::pairs`); a Juicer `.hic`, the map of the window's sequence with itself at one resolution, through its index, as raw counts (`read::hic::contacts`) |
+| Command line | `--pairs FILE`, or a `.ld`, `.vcor`, `.bedpe` or `.hic` named on its own, with `--style`, `--threshold`, `--log`, `--max`, `--color`, `--height`, and `--resolution` after a `.hic` |
+| Reads | PLINK's `.ld`, PLINK 2's `.vcor`, BEDPE, or a table headed `pos1`, `pos2` and a value (`read::pairs::pairs`); a Juicer `.hic`, the map of the window's sequence with itself at one resolution, through its index, as raw counts (`read::hic::contacts`) |
 
 === "Rust"
 
@@ -561,7 +561,7 @@ Pairs of places and a value between them: linkage between variants, contacts bet
 
 A pair is two stretches, `Pair::spans` for two bins or two anchors, or two single bases, `Pair::new` for two variants. In a triangle each pair is a cell under the point half way between its places, as deep as they are far apart, so a block of variants inherited together is a dark triangle under the stretch it covers. A single base owns the stretch from half way to the place before it to half way to the one after, so the cells tile the triangle whatever the spacing, and each still sits under its own place. The triangle is squeezed to its band where the widest pair is deeper than it, and never stretched.
 
-`PairStyle::for_pairs` chooses a triangle where at least half the places are measured against the next place along, as linkage within a window and contact maps are, and arcs where fewer are, as a handful of epistatic sites or loops. The command line draws linkage as a triangle whatever its window left out. A pair with no value, or under the threshold, is not drawn; every drawn pair carries its places, counted from 1, and its value in a tooltip, up to 2,500 cells. A pair not given is not a cell either: the triangle leaves it as the page, and the pale end of the key is the colour of a pair given at nought. A triangle is as deep as its farthest pair in view, so a contact map listed out to a distance from its diagonal, as a `.hic` keeps only the cells that hold a count, ends at that distance in a jagged edge.
+`PairStyle::for_pairs` chooses a triangle where at least half the places are measured against the next place along, as linkage within a window and contact maps are, and arcs where fewer are, as a handful of epistatic sites or loops. The command line draws linkage as a triangle whatever its window left out. A pair with no value, or under the threshold, is not drawn; every drawn pair carries its places, counted from 1, and its value in a tooltip, up to 2,500 cells. A pair not given is not a cell either: the triangle leaves it as the page, and the pale end of the key is the colour of a pair given at nought. A value below nought, as the signed r PLINK's `--r` writes, is as strong as it is far from nought, in the palette's second hue, and the key runs either side of nought, from `-1` to `1` under a ceiling of 1: on a ramp from nought, -0.95 was paler than 0.05. A triangle is as deep as its farthest pair in view, so a contact map listed out to a distance from its diagonal, as a `.hic` keeps only the cells that hold a count, ends at that distance in a jagged edge.
 
 ## SelectionTrack { #selectiontrack }
 

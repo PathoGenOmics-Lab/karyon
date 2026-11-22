@@ -904,7 +904,9 @@ pos1     pos2     score
 Tabs, commas or runs of spaces separate the columns. An empty value, `.`, `NA`
 or `nan` is a pair with no answer, kept and not drawn. A value named as a
 correlation, `R2`, `r²`, `R`, `D'` or PLINK 2's `UNPHASED_R2`, is keyed from 0
-to 1 whatever the strongest pair in the window, and drawn as a triangle.
+to 1 whatever the strongest pair in the window, and drawn as a triangle. A
+value below 0, as the signed r of PLINK's `--r` is, is drawn as strong as it
+is far from 0, in a hue of its own, and the key runs from -1 to 1.
 
 A contact map in Juicer's `.hic` is read as it is, as [the next
 section](#hic) says. One in cooler's `.cool` or `.mcool` is not, and is
