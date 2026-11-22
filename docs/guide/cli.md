@@ -112,8 +112,11 @@ with a link to its page here. A format's name, or a file's, as `karyon help
 hic` or `karyon help genes.gtf.gz`, prints the help on the track a file of
 that format is named on its own, after a line on standard error that names
 the track and the others that read one: `a .bcf named on its own is a
---variants track; --genotypes and --structural read one too`. `karyon help
-all` prints everything, every track and every option in full. `karyon man`
+--variants track; --genotypes and --structural read one too`. A format karyon
+does not read, `karyon help cram`, `cool` or `mcool`, is said to be so on that
+line, with the command that writes the text a track reads, before that
+track's help. `karyon help all` prints everything, every track and every
+option in full. `karyon man`
 prints the same as a manual page, and `karyon completions bash`, `zsh` or
 `fish` a script that completes the flags, the words a flag takes and the names
 of files in that shell; [Installation](../getting-started/installation.md#tab-completion-and-the-manual-page)

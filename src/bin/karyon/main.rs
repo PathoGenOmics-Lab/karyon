@@ -436,8 +436,11 @@ fn help_on(topic: &str) -> Result<String, String> {
     }
     // `--circular` only where the track has a ring: a tree's help naming it
     // would offer a flag the tree is refused with. `--panel-columns` only
-    // where the track is drawn over a place, the panels it lays out being
-    // places; a tree's help kept under sixty lines without it.
+    // where the track is drawn over a place, its own or one written, the
+    // panels it lays out being places; a tree's help kept under sixty lines
+    // without it, and an alignment's left it out though it lays out two.
+    // `--shade` only where the track is laid on the coordinates: a tree's, a
+    // variable-site panel's and an ideogram's offered the flag they refuse.
     let mut options = vec![
         "--title",
         "--width",
@@ -449,10 +452,12 @@ fn help_on(topic: &str) -> Result<String, String> {
         "--no-legend",
         "--same-scale",
     ];
-    if kind.needs_region() {
+    if kind.needs_region() || kind.own_place() {
         options.push("--panel-columns");
     }
-    options.push("--shade");
+    if !kind.takes_no_place() && kind != args::Kind::Ideogram {
+        options.push("--shade");
+    }
     if kind.ring() {
         options.push("--circular");
     }
@@ -555,6 +560,18 @@ fn format_track(topic: &str) -> Option<(String, args::Kind)> {
     let (file, called, kind) = named(topic.to_string(), topic.to_string())
         .filter(|_| word.contains('.'))
         .or_else(|| named(format!("file.{word}"), format!("a .{word}")))?;
+    // A format karyon does not read is answered with the command that writes
+    // the text of it a track reads, before that track's help: `karyon help
+    // cram` said a .cram named on its own is a --coverage track, and every
+    // track refuses one.
+    let named_file = if word.contains('.') {
+        topic.to_string()
+    } else {
+        format!("FILE.{word}")
+    };
+    if let Some(line) = unread(&word, &named_file) {
+        return Some((line, kind));
+    }
     let others: Vec<&str> = args::Kind::ALL
         .iter()
         .filter(|other| **other != kind && other.could_read(&file))
@@ -569,6 +586,35 @@ fn format_track(topic: &str) -> Option<(String, args::Kind)> {
         }
     }
     Some((line, kind))
+}
+
+/// What `karyon help` says of a format karyon does not read, named by its
+/// extension, as `cram`, or by a file's name: that it is not read, and the
+/// command that writes the text a track reads, which is piped in as `-`.
+fn unread(word: &str, file: &str) -> Option<String> {
+    let ending = word
+        .strip_suffix(".gz")
+        .unwrap_or(word)
+        .rsplit('.')
+        .next()
+        .unwrap_or(word);
+    Some(match ending {
+        "cram" => format!(
+            "a .cram is not read here: samtools depth -a -r REGION {file} writes its depth as \
+             --coverage reads it, and samtools view -h {file} REGION its reads as --pileup and \
+             --split-reads read them, each piped in as -"
+        ),
+        "cool" => format!(
+            "a .cool is not read here, being cooler's HDF5: cooler dump --join -r REGION {file} \
+             writes its contacts as the BEDPE --pairs reads, piped in as -"
+        ),
+        "mcool" => format!(
+            "a .mcool is not read here, being cooler's HDF5: cooler ls {file} lists its \
+             resolutions, and cooler dump --join -r REGION {file}::/resolutions/N writes one of \
+             them as the BEDPE --pairs reads, piped in as -"
+        ),
+        _ => return None,
+    })
 }
 
 /// What `karyon help all` prints: every track and every option, in full.
@@ -1493,6 +1539,34 @@ mod tests {
         assert!(coverage.contains("--panel-columns,"), "{coverage}");
         assert!(!help_on("tree").unwrap().contains("--panel-columns"));
         assert!(coverage.contains("--shade,"), "{coverage}");
+        // `--panel-columns` wherever the track is drawn over a place, its
+        // own or one written, and `--shade` wherever it is laid on the
+        // coordinates: an alignment's help left the first out, though two
+        // panels of an alignment draw, and a tree's offered the second,
+        // which a figure of trees refuses.
+        for kind in args::Kind::ALL {
+            let help = help_on(kind.flag()).unwrap();
+            let columns = kind.needs_region() || kind.own_place();
+            assert_eq!(help.contains("--panel-columns"), columns, "{help}");
+            let shaded = !matches!(
+                kind,
+                args::Kind::Tree | args::Kind::Tanglegram | args::Kind::Snps | args::Kind::Ideogram
+            );
+            assert_eq!(help.contains("--shade"), shaded, "{help}");
+        }
+        for track in [
+            "msa",
+            "logo",
+            "frequencies",
+            "phylodynamics",
+            "selection",
+            "squiggle",
+        ] {
+            assert!(
+                help_on(track).unwrap().contains("--panel-columns,"),
+                "{track}"
+            );
+        }
         // And `--circular` where the track has a ring, and not where it is
         // refused.
         assert!(coverage.contains("--circular,"), "{coverage}");
@@ -1717,12 +1791,48 @@ mod tests {
             Some("genes.gtf.gz named on its own is a --features track")
         );
         assert_eq!(help, help_on("features").unwrap());
+        // A format karyon does not read is said to be so, with the command
+        // that writes the text a track reads, before that track's help: `help
+        // cram` said a .cram named on its own is a --coverage track, which
+        // refuses one, as every track does.
+        for (topic, said, track) in [
+            (
+                "cram",
+                "a .cram is not read here: samtools depth -a -r REGION FILE.cram writes its \
+                 depth as --coverage reads it, and samtools view -h FILE.cram REGION its reads \
+                 as --pileup and --split-reads read them, each piped in as -",
+                "coverage",
+            ),
+            (
+                "aln.cram",
+                "a .cram is not read here: samtools depth -a -r REGION aln.cram writes its \
+                 depth as --coverage reads it, and samtools view -h aln.cram REGION its reads \
+                 as --pileup and --split-reads read them, each piped in as -",
+                "coverage",
+            ),
+            (
+                ".cool",
+                "a .cool is not read here, being cooler's HDF5: cooler dump --join -r REGION \
+                 FILE.cool writes its contacts as the BEDPE --pairs reads, piped in as -",
+                "pairs",
+            ),
+            (
+                "contacts.mcool",
+                "a .mcool is not read here, being cooler's HDF5: cooler ls contacts.mcool lists \
+                 its resolutions, and cooler dump --join -r REGION \
+                 contacts.mcool::/resolutions/N writes one of them as the BEDPE --pairs reads, \
+                 piped in as -",
+                "pairs",
+            ),
+        ] {
+            let (pointer, help) = help_or_format(topic).unwrap();
+            assert_eq!(pointer.as_deref(), Some(said), "{topic}");
+            assert_eq!(help, help_on(track).unwrap(), "{topic}");
+        }
         // Every extension a file named on its own is placed by, with its dot
         // or without, is its track's help and no more.
         for word in [
             "hic",
-            "cool",
-            "mcool",
             "bw",
             "bigwig",
             "bb",
@@ -1737,7 +1847,6 @@ mod tests {
             "gff3",
             "bed",
             "bam",
-            "cram",
             "sam",
             "paf",
             "slow5",

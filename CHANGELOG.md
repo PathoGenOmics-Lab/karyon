@@ -1934,6 +1934,19 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   refused, `NC_000962.3:1-1000 is a place, and the line names nothing to
   draw over it`, where it drew a bare ruler, or with `--no-axis` an empty
   image, at exit 0; `--axis` alone still draws a ruler.
+- `karyon help cram`, `help cool` and `help mcool` say the format is not read
+  here, with the command that writes the text a track reads, `samtools depth
+  -a -r REGION FILE.cram` for `--coverage` and `samtools view -h` for
+  `--pileup`, and `cooler dump --join` for `--pairs`, before that track's
+  help. They said a `.cram` named on its own is a `--coverage` track and a
+  `.cool` a `--pairs` track, and every track refuses either. The figure
+  options under each track's help are the ones a figure of it takes:
+  `--panel-columns` under an alignment, a logo, a table over time or over
+  sites and a read's signal, which lay out a panel a place as any track
+  does, and `--shade` under none of a phylogeny, a tanglegram, a panel of
+  variable sites and an ideogram, which refuse it. The refusal of a shade
+  over variable sites names them, where it named a phylogeny and an
+  ideogram alone.
 - A whole sequence no file gives the length of is drawn as far as its rows
   reach, each to its own end: a GFF3's fifth column, a structural call's
   `END` or `SVLEN`, the last base a VCF's `REF` spells, and the second place

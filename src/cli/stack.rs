@@ -677,7 +677,8 @@ impl fmt::Display for ShadeRefusal {
             ShadeRefusal::NothingToShade => write!(
                 f,
                 "nothing in this figure is laid on the coordinates to shade; a \
-                 phylogeny's x is a branch length, and an ideogram's the whole chromosome"
+                 phylogeny's x is a branch length, a panel of variable sites' a site index, \
+                 and an ideogram's the whole chromosome"
             ),
             ShadeRefusal::Elsewhere { sequence, places } => write!(
                 f,
