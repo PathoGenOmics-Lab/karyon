@@ -1852,6 +1852,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `Association::from_p_value` gives a number that is no p-value, one outside
+  0 to 1 or not a number at all, no value, and `ManhattanTrack` leaves it out.
+  A negative one was floored as a 0 is and drawn as the strongest hit a scan
+  can show, at -log10 p 307.65, which stretched the axis to 300 and flattened
+  every real hit; a NaN or an infinity was a test at p = 1 on the baseline,
+  and a 2 was drawn under it.
 - The changelog's version headings no longer link to release pages that do
   not exist. No version has been tagged or released, so each of the fourteen
   links, from `releases/tag/v0.1.0` to `v0.14.0`, answered 404 on the site and

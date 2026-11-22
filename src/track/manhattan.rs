@@ -65,17 +65,28 @@ impl Association {
     /// A p-value of zero has no logarithm, so it is floored at the smallest
     /// positive double rather than becoming infinity. Anything at that floor is
     /// already far above any threshold you would draw.
+    ///
+    /// A value that is no p-value, one outside nought to one or not a number
+    /// at all, comes back with no value, which [`ManhattanTrack`] leaves out.
+    /// Converted, a negative one was floored too and drew the strongest hit a
+    /// scan can show, at 307.65, a NaN was a test at p = 1 on the baseline,
+    /// and a 2 was drawn under it.
+    ///
+    /// ```
+    /// use karyon::Association;
+    ///
+    /// assert!((Association::from_p_value(100, 1e-8).value - 8.0).abs() < 1e-12);
+    /// assert!(Association::from_p_value(100, -9.0).value.is_nan());
+    /// assert!(Association::from_p_value(100, f64::NAN).value.is_nan());
+    /// ```
     #[must_use]
     pub fn from_p_value(pos: u64, p: f64) -> Self {
-        let p = if p.is_finite() {
-            p.max(f64::MIN_POSITIVE)
+        let value = if (0.0..=1.0).contains(&p) {
+            -p.max(f64::MIN_POSITIVE).log10()
         } else {
-            1.0
+            f64::NAN
         };
-        Association {
-            pos,
-            value: -p.log10(),
-        }
+        Association { pos, value }
     }
 }
 
@@ -1464,6 +1475,33 @@ mod tests {
             "and is still enormous: {}",
             point.value
         );
+    }
+
+    /// A number that is no p-value is no test, and is left out of the scan.
+    /// A negative one was floored as a nought is and drew the strongest hit
+    /// the track can show, which stretched the axis to 300 and flattened
+    /// every real hit; a NaN was a test at p = 1 on the baseline; a 2 hung
+    /// under it.
+    #[test]
+    fn a_value_that_is_no_p_value_has_no_point() {
+        for p in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -9.0, -0.5, 2.0] {
+            assert!(Association::from_p_value(7, p).value.is_nan(), "{p}");
+        }
+        let scan = vec![
+            Association::from_p_value(2_000, 1e-9),
+            Association::from_p_value(4_000, -9.0),
+            Association::from_p_value(6_000, f64::NAN),
+            Association::from_p_value(8_000, 2.0),
+        ];
+        let svg = Figure::new(region())
+            .push(ManhattanTrack::new(scan))
+            .to_svg();
+        assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+        assert!(
+            svg.contains(">10</text>"),
+            "the axis tops out over 9: {svg}"
+        );
+        assert!(!svg.contains(">300</text>"), "{svg}");
     }
 
     #[test]
