@@ -1483,6 +1483,19 @@ pub fn build_figure(
     Ok(built)
 }
 
+/// Says where a figure comes out wider than `--width` asked, which it does
+/// where the width leaves no room for its margins, its names and a plotting
+/// area: `--width 100` drew a figure 168 pixels wide and said nothing.
+fn note_widened(invocation: &Invocation, drawn: f64, files: &mut dyn Files) {
+    if let Some(asked) = invocation.width.filter(|asked| drawn > asked + 0.5) {
+        files.note(&format!(
+            "--width {asked} is narrower than this figure can be drawn, so it is drawn \
+             {} pixels wide, the narrowest that holds its margins, its names and its tracks",
+            drawn.ceil()
+        ));
+    }
+}
+
 /// Says how wide a figure would have to be for its bases to be letters, where
 /// they are blocks of colour too narrow for them and a figure that wide is one
 /// worth drawing.
@@ -1572,6 +1585,11 @@ pub fn build_circle(
             rings = rings.link_colored(from, to, Some(color), 0.8);
         }
     }
+    note_widened(
+        invocation,
+        crate::rings::Drawing::dimensions(&rings).0,
+        files,
+    );
     Ok(rings)
 }
 
@@ -2488,6 +2506,7 @@ fn build_one(
     if invocation.legend && !legend.is_empty() {
         figure = figure.push(crate::track::legend::LegendTrack::new(legend.clone()));
     }
+    note_widened(invocation, figure.dimensions().0, files);
     Ok((
         Built {
             figure,
@@ -13050,6 +13069,49 @@ chr2\t300\t.\tA\tG\t.\t.\t.
         }
         let drawn = build_files(&invocation, &mut files, |_, _| None);
         (drawn, files.notes)
+    }
+
+    /// A width too narrow for the figure is raised to the narrowest it can
+    /// be drawn at, and says so: `--width 100` drew a figure 168 pixels wide,
+    /// and a circle 108, with nothing said.
+    #[test]
+    fn a_width_too_narrow_for_the_figure_says_how_wide_it_is_drawn() {
+        let said = |svg: &str, asked: &str| {
+            let drawn = svg
+                .split_once("width=\"")
+                .and_then(|(_, rest)| rest.split_once('"'))
+                .map(|(width, _)| width.parse::<f64>().unwrap())
+                .unwrap();
+            format!(
+                "--width {asked} is narrower than this figure can be drawn, so it is drawn {} \
+                 pixels wide, the narrowest that holds its margins, its names and its tracks",
+                drawn.ceil()
+            )
+        };
+        let held = [
+            ("d.bg", "chr1\t0\t100\t5\n"),
+            (
+                "p.gff3",
+                "##gff-version 3\n##sequence-region p 1 6200\np\t.\tgene\t1\t300\t.\t+\t.\tID=g\n",
+            ),
+        ];
+        for (line, asked) in [
+            ("chr1:1-100 d.bg --width 100", "100"),
+            ("chr1:1-100 d.bg --width 0.5", "0.5"),
+            ("p --circular p.gff3 --width 100", "100"),
+        ] {
+            let (svg, notes) = drawn_noting(line, &held);
+            let svg = svg.unwrap();
+            assert_eq!(notes, [said(&svg, asked)], "{line}");
+        }
+        for line in [
+            "chr1:1-100 d.bg --width 400",
+            "p --circular p.gff3 --width 400",
+        ] {
+            let (svg, notes) = drawn_noting(line, &held);
+            assert!(svg.unwrap().starts_with("<svg"), "{line}");
+            assert!(notes.is_empty(), "{line}: {notes:?}");
+        }
     }
 
     /// A threshold with no style draws no support, and the command that ran

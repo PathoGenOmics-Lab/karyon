@@ -199,7 +199,10 @@ impl Figure {
     /// that does, so a figure is always renderable. That smallest one depends
     /// on the margins and the label gutter, so it is worked out when the
     /// figure is laid out, and a [`Figure::margin`] or [`Figure::label_width`]
-    /// counts the same written before this call as after it.
+    /// counts the same written before this call as after it. A figure that
+    /// narrow keeps what it draws inside it: the locus at the top right is
+    /// left out where its pill has no room, and the words of a key are cut to
+    /// the width of the plot, whole in the key's tooltip.
     pub fn width(mut self, width: f64) -> Self {
         self.width = width;
         self
@@ -344,6 +347,18 @@ impl Figure {
     /// shows the window it names.
     fn shows_region_label(&self) -> bool {
         self.show_region_label && self.names_region()
+    }
+
+    /// Whether the locus is drawn in its pill at the top right of a figure
+    /// `width` wide: shown, and with room for the pill between the margins.
+    ///
+    /// A figure held to its floor, 168 pixels at the plain scale, has room
+    /// for a pill of about eighteen letters, and a longer locus was drawn
+    /// running off the left edge of the image. It is in the document's title
+    /// and on the ruler as well, so a pill with no room is left out.
+    fn draws_locus(&self, width: f64, theme: &Theme) -> bool {
+        let room = width - (self.margin.left + self.margin.right) * self.visual_scale;
+        self.shows_region_label() && locus_pill(&self.locus(), theme).0 <= room
     }
 
     /// Whether the window means anything to a reader of this figure: empty,
@@ -641,8 +656,9 @@ impl Figure {
 
         let locus = self.locus();
         let (pill_width, pill_height) = locus_pill(&locus, &theme);
+        let pill = self.draws_locus(layout.width, &theme);
         if let Some(title) = &self.title {
-            let room = if self.shows_region_label() {
+            let room = if pill {
                 layout.width
                     - layout.margin_right
                     - pill_width
@@ -671,7 +687,7 @@ impl Figure {
                 Anchor::Start,
             );
         }
-        if self.shows_region_label() {
+        if pill {
             // The locus in a pill, in the monospaced stack: it is a pair of
             // coordinates to be read digit by digit against the ruler, not a
             // phrase, and the pill keeps it from reading as the end of the
@@ -967,7 +983,7 @@ impl Figure {
         let margin_bottom = self.margin.bottom * spacing;
         let margin_left = self.margin.left * spacing;
         let track_gap = self.track_gap * spacing;
-        let has_header = self.title.is_some() || self.shows_region_label();
+        let has_header = self.title.is_some() || self.draws_locus(width, theme);
         let header_height = if has_header {
             theme.title_font_size + 12.0 * spacing
         } else {
@@ -1980,6 +1996,41 @@ mod tests {
         assert!(svg.contains(&locus), "{svg}");
         let pill = mix(&theme.foreground, theme.surface(), 0.9);
         assert!(svg.contains(&format!(r#"fill="{pill}""#)), "{svg}");
+    }
+
+    /// A pill with no room between the margins is left out, and the title
+    /// has the line to itself. A figure held to its floor drew the pill of a
+    /// long locus from x = -43, off the left edge of the image, and dropped
+    /// the title, which the pill left no room for.
+    #[test]
+    fn a_locus_with_no_room_for_its_pill_is_left_out() {
+        let theme = Theme::light();
+        let long = Region::parse("NC_000962.3:759456-763676").unwrap();
+        let locus = format!(
+            r#"font-family="{}">NC_000962.3:759456-763676</text>"#,
+            theme.mono_family
+        );
+        let at = |width: f64| {
+            Figure::new(long.clone())
+                .width(width)
+                .title("rpoB")
+                .push(AxisTrack::new())
+                .to_svg()
+        };
+        for width in [100.0, 200.0] {
+            let svg = at(width);
+            assert!(!svg.contains(&locus), "{width}: {svg}");
+            assert!(svg.contains(">rpoB</text>"), "{width}: {svg}");
+            // Nothing rounded, the pill or a key's swatch, starts left of
+            // the image.
+            for piece in svg.split("<rect x=\"").skip(1) {
+                let x: f64 = piece[..piece.find('"').unwrap()].parse().unwrap();
+                assert!(x >= 0.0, "{width}: a rect at x = {x}");
+            }
+        }
+        let svg = at(300.0);
+        assert!(svg.contains(&locus), "{svg}");
+        assert!(svg.contains(">rpoB</text>"), "{svg}");
     }
 
     #[test]

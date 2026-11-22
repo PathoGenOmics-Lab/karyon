@@ -4342,13 +4342,15 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
                 })?;
                 // A width becomes one column of pixels per band, so a figure
                 // wider than any screen or page asks for an allocation that
-                // fails rather than a figure. A small width is raised to a
-                // drawable one further down, so only the top end is refused.
-                if !px.is_finite() || px > MAX_WIDTH {
+                // fails rather than a figure. One at or under nought is no
+                // width at all, and was drawn at the narrowest a figure can
+                // be with nothing said. A small one is raised to that further
+                // down, which says so.
+                if !px.is_finite() || px <= 0.0 || px > MAX_WIDTH {
                     return Err(ArgError::BadValue {
                         flag: "--width",
                         given: text.clone(),
-                        expected: "a number of pixels, at most 100000",
+                        expected: "a number of pixels above nought, at most 100000",
                     });
                 }
                 width = Some(px);
@@ -6894,8 +6896,10 @@ mod tests {
     #[test]
     fn a_width_no_renderer_could_draw_is_an_error_rather_than_a_panic() {
         // 1e308 used to reach an allocation of one column per pixel and abort
-        // the process with `capacity overflow`.
-        for given in ["1e308", "inf", "nan", "1e15", "100001"] {
+        // the process with `capacity overflow`. And one at or under nought,
+        // which is no width, was drawn at the narrowest a figure can be,
+        // with nothing said.
+        for given in ["1e308", "inf", "nan", "1e15", "100001", "0", "-0", "-900"] {
             let err = parse(&args(&format!(
                 "chr1:1-200 --coverage d.bg --width {given}"
             )))

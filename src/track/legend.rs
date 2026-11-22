@@ -40,7 +40,7 @@
 
 use crate::scale::Scale;
 use crate::style::Symbol;
-use crate::svg::{text_width, Anchor, SvgWriter};
+use crate::svg::{fit_text, text_width, Anchor, SvgWriter};
 use crate::theme::{mix, wash, Theme};
 use crate::track::{DrawContext, Track};
 
@@ -535,10 +535,15 @@ impl Legend {
                         marker,
                     } => {
                         self.mark(svg, *marker, (at, middle), color, theme);
+                        // An item wider than the row has the row to itself,
+                        // and its words are cut to the row, every one of them
+                        // in its tooltip: at a figure's narrowest they ran
+                        // past the right edge of the image.
+                        let room = width - offset - self.swatch - 5.0;
                         svg.text(
                             at + self.swatch + 5.0,
                             baseline,
-                            label,
+                            &fit_text(label, room, font),
                             &theme.muted,
                             font,
                             Anchor::Start,
@@ -732,6 +737,39 @@ impl Track for LegendTrack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An item wider than its row is cut to the row, with every word of it
+    /// in its tooltip: at a figure's narrowest, `lowest value in a pixel`
+    /// ran past the right edge of the image.
+    #[test]
+    fn an_item_wider_than_its_row_is_cut_to_it_and_whole_in_its_tooltip() {
+        let theme = Theme::default();
+        let legend = Legend::new().key("lowest value in a pixel", "#1634c2");
+        let mut svg = SvgWriter::new();
+        legend.draw(&mut svg, 10.0, 0.0, 80.0, &theme);
+        let svg = svg.finish(100.0, 40.0, "#ffffff", "sans-serif");
+        assert!(
+            svg.contains("<title>lowest value in a pixel, colour #1634c2</title>"),
+            "{svg}"
+        );
+        let font = theme.font_size - 1.0;
+        let written = svg
+            .split("<text ")
+            .nth(1)
+            .and_then(|text| text.split_once('>'))
+            .and_then(|(_, rest)| rest.split_once("</text>"))
+            .map(|(words, _)| words.to_string())
+            .expect("the item's words");
+        assert!(written.ends_with('\u{2026}'), "{written}");
+        let swatch = 10.0 + 5.0;
+        assert!(swatch + text_width(&written, font) <= 80.0, "{written}");
+        // With room, the item is written whole.
+        let mut svg = SvgWriter::new();
+        legend.draw(&mut svg, 10.0, 0.0, 400.0, &theme);
+        assert!(svg
+            .finish(420.0, 40.0, "#ffffff", "sans-serif")
+            .contains(">lowest value in a pixel</text>"));
+    }
 
     #[test]
     fn a_key_two_legends_share_is_kept_once() {

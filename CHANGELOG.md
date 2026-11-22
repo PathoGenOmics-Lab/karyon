@@ -1905,6 +1905,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   four hexadecimal forms, `rgb()` and `hsl()` with or without an alpha, and
   the names. A paint that names something else, as `url(#g)`, names nothing
   the command line can make, and is refused with the rest.
+- `--width` refuses a width at or under nought, as it refuses `nan` and
+  `inf`, and a width too narrow for the figure's margins, names and tracks is
+  drawn at the narrowest that holds them with a line saying so: `--width 100
+  is narrower than this figure can be drawn, so it is drawn 168 pixels wide`.
+  `-900`, `0`, `10` and `100` all drew 168 pixels, and a circle at `100` drew
+  108, with nothing said. A figure that narrow keeps what it draws inside it:
+  the locus at the top right is left out where its pill has no room, which
+  gives the title back the line, and the words of a key wider than the plot
+  are cut to it, whole in the key's tooltip. The pill of a long locus was
+  drawn from x = -43, off the left edge, the title was dropped for want of
+  room beside it, and `lowest value in a pixel` ran past the right edge.
 - A whole sequence no file gives the length of is drawn as far as its rows
   reach, each to its own end: a GFF3's fifth column, a structural call's
   `END` or `SVLEN`, the last base a VCF's `REF` spells, and the second place

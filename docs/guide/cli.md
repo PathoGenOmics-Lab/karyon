@@ -678,7 +678,7 @@ samtools depth -a -r NC_000962.3:761000-763000 sample1.bam sample2.bam \
 | Option | What it does | Default |
 |:--|:--|:--|
 | `--title <TEXT>` | a title above the stack | no title |
-| `--width <PX>` | the width of the figure, at most 100,000 pixels | 900 |
+| `--width <PX>` | the width of the figure, above nought and at most 100,000 pixels; one too narrow for its margins, its names and a plotting area is raised to the narrowest that holds them, and the command says so | 900 |
 | `--theme <NAME>` | `light` or `dark` | `light` |
 | `--background <HEX>` | the colour under the figure, as `#rrggbb`, for a page or a slide of another colour; the shades mixed from it follow | the theme's |
 | `--no-axis` | leaves out the automatic ruler; an `--axis` track stays | a ruler under the tracks |

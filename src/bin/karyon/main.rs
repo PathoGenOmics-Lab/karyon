@@ -900,7 +900,9 @@ TRACK OPTIONS, each describing the track before it, once
 
 FIGURE OPTIONS
     --title <TEXT>
-    --width <PX>         900 by default
+    --width <PX>         900 by default; one too narrow for the figure's margins,
+                         names and tracks is raised to the narrowest that
+                         holds them, and says so
     --theme <NAME>       light or dark
     --background <HEX>   the colour under the figure, as in '#fbfaff', for a
                          page or a slide of another colour than the theme's
