@@ -374,7 +374,7 @@ takes.
 | `--max <V>` | a number above nought: the top of the scale, as `100` for a depth; for `--windows` the top, with the bottom as far below the line; for `--matrix`, `--heatmap` and `--pairs` the value drawn at full colour, as `1` for an r²; a heatmap read either side of a centre takes one above it. A profile of `--coverage` or `--recombination` that runs past it is struck along the top where it was cut, and its top label reads `30+`, the pin itself where it is not a round tick; a cell of `--matrix` or `--heatmap` past it carries a dot, and the key reads `150+`. A point of `--manhattan` past it is struck along the top too, under a top label of `10+`, and a `--threshold` above it, whose line is not drawn, is said on standard error; a window of `--windows` past either end is struck along that end, which reads `2+` or `≤-2`; and a pair of `--pairs` past it carries a dot, under a key reading `0.5+` | `--coverage`, `--recombination`, `--manhattan`, `--windows`, `--matrix`, `--heatmap`, `--pairs` | the largest value in view, rounded up; for windows the furthest either side; for colours the largest value, and 1 for an r² |
 | `--color <HEX>` | a colour, as in `'#d55e00'`, a name, as `darkred`, or `rgb(213,94,0)`, for the whole track, and what is no colour, as `'#d55e0'`, is refused; after `--variants`, every call in it in place of a colour each consequence, each consequence keeping its shape on the marks and in the key, of which there are four, so five or more consequences in view are refused but for ticks; the values of a `--traits` column take theirs from the figure option `--colors` | `--coverage`, `--features`, `--variants`, `--junctions`, `--phylodynamics`, `--squiggle`, `--pairs`, `--recombination`, `--codons` | the theme's colours, a colour each consequence for calls |
 | `--genetic-code <N>` | an NCBI translation table, 1 to 6, 9 to 16 or 21 to 33, as `2` for vertebrate mitochondria | `--codons` | the table the CDS names with `transl_table=`, or 1, whose residues 11 shares; given, it wins, with a note where the CDS names another |
-| `--format <NAME>` | `bedgraph`, `depth` or `values` for coverage; `bed` or `gff3` for features and loci | `--coverage`, `--features`, `--loci` | told from the file |
+| `--format <NAME>` | `bedgraph`, `depth` or `values` for coverage; `bed` or `gff3` for features and loci; refused for a BAM, a bigWig or a bigBed, which say what they hold themselves | `--coverage`, `--features`, `--loci` | told from the file |
 
 `--height` and `--row-height` never apply to the same track. A track sized by
 its rows (a feature track, a pileup, an alignment, a tree) takes `--row-height`
@@ -850,6 +850,16 @@ A pipe is read once and kept, so what comes through one is read as a file
 would be: an alignment, a table over time or over the sites of a gene, and a
 read's signal are their own place from standard input too, and a table whose
 times have fractions is read as a continuous time.
+
+A BAM and a BCF are read named, from the file, and not from a pipe. One piped
+in is refused with the text of it the track reads instead, which is what a
+pipe takes: `samtools depth -a` for `--coverage`, `samtools view -h` for
+`--pileup` and `--split-reads`, and `bcftools view` for calls:
+
+```text
+$ cat reads.bam | karyon NC_000962.3:761,000-763,000 --coverage -
+karyon: --coverage standard input: the file is BAM, which karyon reads from a file named on the command line and not from a pipe; name the file instead, or pipe in the depth samtools depth -a writes
+```
 
 The readers drop blank lines, `#` comment and header lines, and SAM `@`
 headers, so a tool's output pipes in as it comes, with nothing to strip first.

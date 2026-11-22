@@ -1947,6 +1947,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   variable sites and an ideogram, which refuse it. The refusal of a shade
   over variable sites names them, where it named a phylogeny and an
   ideogram alone.
+- A BAM piped into `-` is answered as a BCF piped in is: `the file is BAM,
+  which karyon reads from a file named on the command line and not from a
+  pipe; name the file instead, or pipe in the depth samtools depth -a
+  writes`, or `the reads samtools view -h writes` for `--pileup` and
+  `--split-reads`. It was told that karyon reads text and to pipe it through
+  the tool that writes it as text, and `samtools view -h` piped into
+  `--coverage`, the first such tool, was refused as a line of eleven columns.
+  A CRAM piped in names the same commands.
+- `--format` after a BAM is refused, as after a bigWig, since the file says
+  what it holds: `--format says what the columns of a text file are, and the
+  file is BAM`. It was passed over, and the depth drawn the same, byte for
+  byte, whichever format it named.
 - A whole sequence no file gives the length of is drawn as far as its rows
   reach, each to its own end: a GFF3's fifth column, a structural call's
   `END` or `SVLEN`, the last base a VCF's `REF` spells, and the second place

@@ -867,6 +867,28 @@ impl fmt::Display for BuildError {
                      named on the command line and not from a pipe; name the file instead, \
                      or pipe in the text bcftools view writes"
                 ),
+                // And a BAM the same, which karyon reads as well, named: it
+                // was told that karyon reads text, and to pipe it through the
+                // tool that writes it as text, which is samtools view for
+                // reads and samtools depth for a depth, and for --coverage
+                // the first was refused as eleven columns.
+                None if matches!(binary, Binary::Bam | Binary::Cram) => {
+                    let piped = if *track == "coverage" {
+                        "the depth samtools depth -a writes"
+                    } else {
+                        "the reads samtools view -h writes"
+                    };
+                    if *binary == Binary::Bam {
+                        write!(
+                            f,
+                            "--{track} {path}: the file is BAM, which karyon reads from a file \
+                             named on the command line and not from a pipe; name the file \
+                             instead, or pipe in {piped}"
+                        )
+                    } else {
+                        write!(f, "--{track} {path}: {binary}; pipe in {piped}")
+                    }
+                }
                 // A pipe is read once, front to back, and these are read by
                 // going to where their index says.
                 None if binary.drawn_by().is_some() => write!(
@@ -5464,6 +5486,17 @@ fn slurp(
         cause,
     })?;
     if let Some(text) = bam {
+        // `--format` says what the columns of a text file are, and a BAM says
+        // what it holds itself, as a bigWig does: given one, it was passed
+        // over, and the depth drawn the same whichever format it named.
+        if spec.format.is_some() {
+            return Err(BuildError::OtherTrack {
+                track: spec.kind.flag(),
+                path: called(source),
+                binary: Binary::Bam,
+                format: true,
+            });
+        }
         return Ok(Slurped {
             text,
             path: called(source),
@@ -12171,9 +12204,13 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
             assert!(error.contains(advice), "{text}: {error}");
             assert!(!error.contains("<("), "{text}: {error}");
         }
-        // A pipe has no name to write a command in place of.
+        // A pipe has no name to write a command in place of, and a BAM piped
+        // in is asked for by its name, or for the reads samtools writes.
         let error = refused("chr1:1-5000 --pileup -", Binary::Bam);
-        assert!(error.contains("pipe it through the tool"), "{error}");
+        assert!(
+            error.ends_with("name the file instead, or pipe in the reads samtools view -h writes"),
+            "{error}"
+        );
     }
 
     /// A Windows build offers a pipe into `-`, which every Windows shell has,
@@ -12534,6 +12571,77 @@ chr2\t300\t.\tA\tG\t.\t.\t.
                 "{error}"
             );
         }
+    }
+
+    /// A BAM piped in is answered as a BCF piped in is: karyon reads it named,
+    /// and a pipe takes the text of it the track reads. It was told karyon
+    /// reads text, and to pipe it through the tool that writes it as text,
+    /// and samtools view -h, done for --coverage, was refused as a line of
+    /// eleven columns.
+    #[test]
+    fn a_bam_piped_in_is_asked_for_by_name_or_as_the_text_its_track_reads() {
+        for (line, track, piped) in [
+            (
+                "chr1:1-1000 --coverage -",
+                "coverage",
+                "the depth samtools depth -a writes",
+            ),
+            (
+                "chr1:1-1000 --pileup -",
+                "pileup",
+                "the reads samtools view -h writes",
+            ),
+            (
+                "chr1:1-1000 --split-reads -",
+                "split-reads",
+                "the reads samtools view -h writes",
+            ),
+        ] {
+            let error = build(&invocation(line), |_| {
+                Err(io::Error::new(io::ErrorKind::InvalidData, Binary::Bam))
+            })
+            .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "--{track} standard input: the file is BAM, which karyon reads from a file \
+                     named on the command line and not from a pipe; name the file instead, or \
+                     pipe in {piped}"
+                ),
+                "{line}"
+            );
+        }
+        let error = build(&invocation("chr1:1-1000 --coverage -"), |_| {
+            Err(io::Error::new(io::ErrorKind::InvalidData, Binary::Cram))
+        })
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "--coverage standard input: the file is CRAM, and karyon reads text; pipe in the \
+             depth samtools depth -a writes"
+        );
+    }
+
+    /// `--format` after a BAM is refused, as after a bigWig: it says what the
+    /// columns of a text file are, and was passed over, the depth drawn the
+    /// same whichever format it named.
+    #[test]
+    fn a_format_after_a_bam_is_refused_as_after_a_bigwig() {
+        let dir = Scratch::new("bam-format");
+        let bam = dir.write("tiny.bam", &crate::read::bam::fixture::BAM);
+        dir.write("tiny.bam.bai", &crate::read::bam::fixture::BAI);
+        for format in ["bedgraph", "depth", "values"] {
+            let error = drawn_from_disk(&format!("chr1:10-35 --coverage {bam} --format {format}"))
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "--coverage {bam}: --format says what the columns of a text file are, and \
+                     the file is BAM, which says what it holds itself"
+                )
+            );
+        }
+        assert!(drawn_from_disk(&format!("chr1:10-35 --coverage {bam}")).is_ok());
     }
 
     /// A BAM was refused, with the samtools command to pipe it through; it is
