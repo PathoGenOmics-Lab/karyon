@@ -1852,6 +1852,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A whole sequence no file gives the length of is drawn as far as its rows
+  reach, each to its own end: a GFF3's fifth column, a structural call's
+  `END` or `SVLEN`, the last base a VCF's `REF` spells, and the second place
+  of a pair on the same sequence, as PLINK's `BP_B` and BEDPE's second
+  stretch. Each was cut at the last row's start, so a GFF3 of rpoB and rpoC
+  was drawn to 763,370, rpoC's start, leaving rpoC a name with no arrow
+  where its BED drew it to 767,320; a deletion to 50,000 was cut at 20,000
+  and the inversion from 20,000 to 90,000 was not drawn at all; and a table
+  of linkage was cut at its last `BP_A`. `--circular`'s refusal names the
+  reach it means, and `samtools depth`'s third column, a depth, is no longer
+  taken for a position.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn

@@ -4262,7 +4262,7 @@ fn reached_by(kind: Kind, text: &str, aliases: &[&str]) -> Option<u64> {
                 .ok()
                 .and_then(|table| table.points.iter().map(|point| point.pos + 1).max())
             } else {
-                sequence_column(kind).and_then(|column| reach_on(text, &column, alias))
+                rows_span(kind, text, alias).map(|(_, last)| last)
             }
         })
         .max()
@@ -5058,31 +5058,6 @@ fn paf_query_lengths(text: &str) -> Vec<(String, u64)> {
         }
     }
     found
-}
-
-/// How far a file's rows on `name` reach, by the largest number in the
-/// columns that hold positions.
-fn reach_on(text: &str, column: &SequenceColumn, name: &str) -> Option<u64> {
-    let mut furthest: Option<u64> = None;
-    for (_, line) in read::lines(text) {
-        let cols = read::columns(line);
-        if cols.len() < column.width || cols[column.name].trim() != name {
-            continue;
-        }
-        for at in column
-            .position
-            .iter()
-            .chain(std::iter::once(&(column.position[0] + 1)))
-        {
-            if let Some(value) = cols
-                .get(*at)
-                .and_then(|field| field.trim().parse::<u64>().ok())
-            {
-                furthest = furthest.max(Some(value));
-            }
-        }
-    }
-    furthest
 }
 
 /// What every track of one figure is built against.
@@ -8078,7 +8053,27 @@ fn rows_span(kind: Kind, text: &str, sequence: &str) -> Option<(u64, u64)> {
 /// write it. A coverage table of four columns is a bedGraph, and one of
 /// three is `samtools depth`, whose third column is a depth and not an end.
 /// `at` is the column the start was read from.
+///
+/// A VCF's row ends where [`vcf_end`] says, and a pair of places where the
+/// further of them is, where both are on the row's sequence: BEDPE's second
+/// stretch, or PLINK's `BP_B` beside a `CHR_B` that names the sequence of
+/// `CHR_A`. A whole sequence no file gives the length of is as long as its
+/// rows reach, and it was drawn to the start of the last of them: a GFF3's
+/// last gene and a structural call's `END` were cut off, and a table of
+/// linkage was cut at its last `BP_A`.
 fn row_end(kind: Kind, cols: &[&str], at: usize) -> Option<u64> {
+    let number = |at: usize| cols.get(at)?.trim().parse::<u64>().ok();
+    match kind {
+        Kind::Variants | Kind::Genotypes | Kind::Structural => return vcf_end(cols),
+        Kind::Pairs => {
+            let one = cols.first().map(|name| name.trim());
+            let other = (cols.get(3).map(|name| name.trim()) == one)
+                .then(|| number(4).max(number(5)))
+                .flatten();
+            return number(at + 1).max(other);
+        }
+        _ => {}
+    }
     let stretches = match kind {
         Kind::Coverage | Kind::Windows | Kind::Dynseq => cols.len() >= 4,
         Kind::Junctions
@@ -8094,7 +8089,42 @@ fn row_end(kind: Kind, cols: &[&str], at: usize) -> Option<u64> {
     if !stretches {
         return None;
     }
-    cols.get(at + 1)?.trim().parse().ok()
+    number(at + 1)
+}
+
+/// The last base a VCF's row reaches, 1-based: the last its `REF` spells,
+/// its `END`, as a structural call and a gVCF's block write one, its `POS`
+/// and its `SVLEN`, or the other end of a breakend on the row's own
+/// sequence, whichever is furthest.
+fn vcf_end(cols: &[&str]) -> Option<u64> {
+    let pos: u64 = cols.get(1)?.trim().parse().ok()?;
+    let spelled = pos
+        + cols
+            .get(3)
+            .map_or(1, |bases| bases.trim().len().max(1) as u64)
+        - 1;
+    let info = cols.get(7).copied().unwrap_or_default();
+    let field = |key: &str| {
+        info.split(';')
+            .find_map(|entry| entry.trim().strip_prefix(key))
+            .and_then(|value| value.split(',').next())
+            .and_then(|value| value.trim().trim_start_matches('-').parse::<u64>().ok())
+    };
+    let mate = cols.get(4).and_then(|alt| {
+        alt.split(['[', ']'])
+            .find_map(|part| part.rsplit_once(':'))
+            .filter(|(sequence, _)| Some(*sequence) == cols.first().map(|name| name.trim()))
+            .and_then(|(_, at)| at.parse::<u64>().ok())
+    });
+    [
+        Some(spelled),
+        field("END="),
+        field("SVLEN=").map(|length| pos + length),
+        mate,
+    ]
+    .into_iter()
+    .flatten()
+    .max()
 }
 
 /// The sequences a file's rows are on, each once with how many rows it has,
@@ -13894,6 +13924,54 @@ chr2\t300\t.\tA\tG\t.\t.\t.
         let runs = "NC_1\t0\t120\t5\nNC_1\t120\t130\t9\nNC_1\t130\t400\t5\nNC_1\t400\t410\t2\n";
         let (_, notes) = drawn_noting("NC_1 runs.bedgraph", &[("runs.bedgraph", runs)]);
         assert!(notes[0].starts_with("NC_1 is drawn to 410"), "{notes:?}");
+    }
+
+    /// A sequence no file gives the length of is as long as the rows reach,
+    /// and each row reaches its own end: a GFF3's fifth column, a structural
+    /// call's `END`, the second place of a pair. Each was cut at the last
+    /// row's start, so the last gene of a GFF3 was its name with no arrow,
+    /// and an inversion from 20,000 to 90,000 was not drawn at all; a depth
+    /// was taken for a position.
+    #[test]
+    fn a_whole_sequence_reaches_the_end_of_its_last_row() {
+        let reach = |line: &str, held: &[(&str, &str)]| {
+            let (svg, notes) = drawn_noting(line, held);
+            (locus_of(&svg.unwrap()), notes)
+        };
+        let gff = "##gff-version 3\n\
+                   NC_1\tsrc\tgene\t759807\t763325\t.\t+\t.\tID=rpoB;Name=rpoB\n\
+                   NC_1\tsrc\tgene\t763370\t767320\t.\t+\t.\tID=rpoC;Name=rpoC\n";
+        let (locus, notes) = reach("NC_1 genes.gff3", &[("genes.gff3", gff)]);
+        assert_eq!(locus, "NC_1:1-767320");
+        assert!(
+            notes[0].starts_with("NC_1 is drawn to 767,320"),
+            "{notes:?}"
+        );
+        let bed = "NC_1\t759806\t763325\trpoB\t0\t+\nNC_1\t763369\t767320\trpoC\t0\t+\n";
+        assert_eq!(reach("NC_1 genes.bed", &[("genes.bed", bed)]).0, locus);
+        let sv = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+                  chrS\t1000\tsv1\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=50000\n\
+                  chrS\t20000\tsv2\tN\t<INV>\t60\tPASS\tSVTYPE=INV;END=90000\n";
+        let (svg, _) = drawn_noting("chrS --structural sv.vcf", &[("sv.vcf", sv)]);
+        let svg = svg.unwrap();
+        assert_eq!(locus_of(&svg), "chrS:1-90000");
+        assert!(
+            svg.contains("<title>inversion, 20,001 to 90,000</title>"),
+            "{svg}"
+        );
+        let ld = " CHR_A BP_A SNP_A CHR_B BP_B SNP_B R2\n\
+                  NC_1 759943 v1 NC_1 759947 v2 0.8438\n\
+                  NC_1 763012 v35 NC_1 763031 v36 0.8896\n";
+        assert_eq!(
+            reach("NC_1 --pairs linkage.ld", &[("linkage.ld", ld)]).0,
+            "NC_1:1-763031"
+        );
+        // samtools depth's third column is a depth, and no position.
+        let depth = "NC_1\t100\t5000\nNC_1\t101\t4999\n";
+        assert_eq!(
+            reach("NC_1 --coverage d.txt", &[("d.txt", depth)]).0,
+            "NC_1:1-101"
+        );
     }
 
     /// PLINK writes 1 for the chromosome a FASTA calls NC_1, and every file

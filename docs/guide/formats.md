@@ -152,7 +152,10 @@ files says it is: a FASTA record's length; a BAM's header, or a SAM's `@SQ`
 `LN`; a VCF's or BCF's `##contig=<ID=NC_000962.3,length=4411532>`; a GFF3's
 `##sequence-region NC_000962.3 1 4411532` among its opening lines; the index of
 a bigWig, a bigBed or a 2bit; a `.hic`'s header; or a PAF's query length. With none of them a
-figure along the sequence ends where its rows reach, and says so. A circle,
+figure along the sequence ends where its rows reach, and says so. A row reaches
+its own end: a BED's third column, a GFF3's fifth, the last base a VCF's `REF`
+spells or its `END`, the second place of a pair on the same sequence, and the
+position of `samtools depth`, whose third column is a depth. A circle,
 `--circular`, is refused instead, since it closes where the sequence ends and a
 ring closed early puts every position round it at the wrong angle; write the
 span from base 1, as `NC_000962.3:1-4,411,532`, to give the length yourself.
