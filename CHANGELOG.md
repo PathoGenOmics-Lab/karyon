@@ -1852,6 +1852,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A FASTA of several slices of one sequence, as `samtools faidx ref.fa
+  chr1:101-200 chr1:1-50` writes, answers a window between them, or past
+  them all, as a window past one slice is answered: `its slices of chr1 hold
+  bases 1 to 50 and 101 to 200, and none of them is in chr1:60-90`. A window
+  between them was told the file had no record called chr1, and one across
+  the gap that it had 2 records called chr1, each refusal denying what the
+  other said; one across the gap is told the bases none of them holds,
+  `chr1:45-110 runs across bases 51 to 100`. Slices that join, end to start
+  or over each other, are one stretch, and a window across the join draws
+  the bases either side, where it was refused.
 - A bedGraph whose rows are out of order is refused saying so, `line 3: this
   row, 10 to 20, comes before the one above it, 20 to 30, so the rows are out
   of order`, with `sort -k1,1 -k2,2n` and `--format bedgraph`, which reads

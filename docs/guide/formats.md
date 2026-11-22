@@ -1147,7 +1147,11 @@ puts it, so it draws over `chr1:101-200` and over any window inside it. A
 header is taken for a span only when the span is exactly as long as the record,
 so a sequence whose own name looks like one keeps its bases from 1. Several
 slices of one sequence in one file are one sequence in pieces, and the region
-picks the piece it falls in.
+picks the piece it falls in; slices that join, end to start or over each
+other, are one stretch, so a region across the join draws the bases either
+side. A region between two slices, or past them all, is refused naming what
+each slice holds, and so is one that runs from one slice across bases none
+holds into another, naming those bases.
 
 ### 2bit { #2bit }
 

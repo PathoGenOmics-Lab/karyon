@@ -138,6 +138,31 @@ pub enum BuildError {
         /// The locus that was asked for.
         region: String,
     },
+    /// A window over a sequence a FASTA holds in slices, as `samtools faidx`
+    /// writes several spans of one sequence, that falls between them or runs
+    /// from one across a stretch none of them holds into another.
+    ///
+    /// Said as a window past one slice is, [`BuildError::Beyond`], with every
+    /// slice: the slices of one name were answered as no record of that name
+    /// where the window fell between them, and as two records too many where
+    /// it touched two, each saying the other was wrong.
+    Unsliced {
+        /// Which track wanted it.
+        track: &'static str,
+        /// What it was called.
+        path: String,
+        /// The sequence the slices are of.
+        sequence: String,
+        /// Each slice's first and last base, 1-based, in order along it.
+        slices: Box<[(u64, u64)]>,
+        /// The locus that was asked for.
+        region: String,
+        /// The first and last base of the stretch inside the window that no
+        /// slice holds, 1-based, where the window touches two slices; `None`
+        /// where it touches none. Boxed, as the slices are, to keep every
+        /// refusal small.
+        gap: Option<Box<(u64, u64)>>,
+    },
     /// A word named as a place that is no gene and no sequence, and is a file
     /// the figure can open: a file named on its own whose name does not say
     /// what it holds, as `.narrowPeak` or a `.cov` does not.
@@ -919,6 +944,38 @@ impl fmt::Display for BuildError {
                 crate::track::axis::group_thousands(*first),
                 crate::track::axis::group_thousands(*last),
             ),
+            BuildError::Unsliced {
+                track,
+                path,
+                sequence,
+                slices,
+                region,
+                gap,
+            } => {
+                use crate::track::axis::group_thousands;
+                let held: Vec<(String, usize)> = slices
+                    .iter()
+                    .map(|(first, last)| {
+                        let span =
+                            format!("{} to {}", group_thousands(*first), group_thousands(*last));
+                        (span, 0)
+                    })
+                    .collect();
+                write!(
+                    f,
+                    "--{track} {path}: its slices of {sequence} hold bases {}, and ",
+                    listed_as(&held, "slices")
+                )?;
+                match gap.as_deref() {
+                    Some((first, last)) => write!(
+                        f,
+                        "{region} runs across bases {} to {}, which none of them holds",
+                        group_thousands(*first),
+                        group_thousands(*last)
+                    ),
+                    None => write!(f, "none of them is in {region}"),
+                }
+            }
             BuildError::Ambiguous {
                 track,
                 path,
@@ -10045,20 +10102,14 @@ fn sequence(
         .map(|(index, _)| index)
         .collect();
     // Several slices of one sequence are one sequence in pieces, and the
-    // window picks the piece: only the ones it touches are candidates. Two
-    // whole records sharing a name are still refused, since the first of them
-    // is a sequence nobody chose.
+    // window picks the pieces it touches, as `sliced` joins them. Two whole
+    // records sharing a name are still refused, since the first of them is a
+    // sequence nobody chose.
     let slices = named.iter().all(|at| records[*at].is_slice());
-    let found: Vec<usize> = if named.len() > 1 && slices {
-        named
-            .iter()
-            .copied()
-            .filter(|at| records[*at].touches(region))
-            .collect()
-    } else {
-        named
-    };
-    match found.as_slice() {
+    if named.len() > 1 && slices {
+        return sliced(records, named, region);
+    }
+    match named.as_slice() {
         [index] => Ok(records.swap_remove(*index)),
         [] => {
             // Every name, so a sequence spelt two ways can be seen against
@@ -10089,6 +10140,67 @@ fn sequence(
             held: many.len(),
         }),
     }
+}
+
+/// The bases a window holds of a sequence a FASTA holds in slices, at
+/// `named` among `records`, as `samtools faidx ref.fa chr1:1-50 chr1:101-200`
+/// writes it.
+///
+/// The slices the window touches are one reference where they join, end to
+/// start or over each other, as two spans written side by side are, so a
+/// window across the join draws the bases either side. A window that touches
+/// none, between two slices or past them all, and one that runs from one
+/// across bases none holds into another, are refused naming every slice and
+/// the stretch missing.
+fn sliced(
+    mut records: Vec<Reference>,
+    named: Vec<usize>,
+    region: &Region,
+) -> Result<Reference, BuildError> {
+    let mut slices: Vec<Reference> = Vec::with_capacity(named.len());
+    for at in named.into_iter().rev() {
+        slices.push(records.swap_remove(at));
+    }
+    slices.sort_by_key(|slice| slice.offset);
+    let spans: Vec<(u64, u64)> = slices
+        .iter()
+        .map(|slice| (slice.offset + 1, slice.end()))
+        .collect();
+    let refused = |gap: Option<(u64, u64)>| BuildError::Unsliced {
+        track: slices[0].track,
+        path: slices[0].path.clone(),
+        sequence: slices[0].sequence.clone(),
+        slices: spans.clone().into_boxed_slice(),
+        region: region.to_string(),
+        gap: gap.map(Box::new),
+    };
+    let touched: Vec<usize> = (0..slices.len())
+        .filter(|at| slices[*at].touches(region))
+        .collect();
+    let (Some(&first), Some(&last)) = (touched.first(), touched.last()) else {
+        return Err(refused(None));
+    };
+    // Every slice between the first and the last the window touches, joined
+    // where each starts at or before the end of the ones before it.
+    let mut reach = slices[first].end();
+    for slice in &slices[first + 1..=last] {
+        if slice.offset > reach {
+            return Err(refused(Some((reach + 1, slice.offset))));
+        }
+        reach = reach.max(slice.end());
+    }
+    let mut run = slices.drain(first..=last);
+    let mut joined = run.next().expect("the window touches its first slice");
+    for slice in run {
+        // Each starts at or before the end of the ones before it, as the
+        // walk above found, and adds the bases past that end.
+        if slice.end() > joined.end() {
+            let skip = (joined.end() - slice.offset) as usize;
+            joined.bases.extend_from_slice(&slice.bases[skip..]);
+        }
+    }
+    joined.name = format!("{}:{}-{}", joined.sequence, joined.offset + 1, joined.end());
+    Ok(joined)
 }
 
 /// One record of a FASTA: its bases, and where the first of them sits.
@@ -10145,8 +10257,12 @@ impl Reference {
 
     /// Whether any base of the record is in the window.
     fn touches(&self, region: &Region) -> bool {
-        let end = self.offset + self.bases.len() as u64;
-        self.offset < region.end() && end > region.start()
+        self.offset < region.end() && self.end() > region.start()
+    }
+
+    /// One past the last base of the record, 0-based.
+    fn end(&self) -> u64 {
+        self.offset + self.bases.len() as u64
     }
 
     /// The bases the window holds, and the position of the first of them.
@@ -11212,6 +11328,58 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
             error.to_string().contains("2 records called chr1"),
             "{error}"
         );
+    }
+
+    /// `samtools faidx ref.fa chr1:101-200 chr1:1-50` writes two slices of
+    /// one sequence. A window between them was told the file had no record
+    /// called chr1, and one across the gap that it had 2, each refusal
+    /// saying the other was wrong; both say what the slices hold now, as a
+    /// window past one slice is told, and a window across slices that join
+    /// draws the bases either side.
+    #[test]
+    fn a_window_over_several_slices_is_told_what_they_hold() {
+        let bases: String = "ACGT".repeat(50);
+        let fasta = format!(
+            ">chr1:101-200
+{}
+>chr1:1-50
+{}
+",
+            &bases[100..200],
+            &bases[..50]
+        );
+        let draw = |locus: &str| build(&over(locus, "--sequence", "s.fa"), |_| Ok(fasta.clone()));
+        assert_eq!(
+            draw("chr1:60-90").unwrap_err().to_string(),
+            "--sequence s.fa: its slices of chr1 hold bases 1 to 50 and 101 to 200, and none \
+             of them is in chr1:60-90"
+        );
+        assert_eq!(
+            draw("chr1:45-110").unwrap_err().to_string(),
+            "--sequence s.fa: its slices of chr1 hold bases 1 to 50 and 101 to 200, and \
+             chr1:45-110 runs across bases 51 to 100, which none of them holds"
+        );
+        // Slices that join, end to start, are one stretch of the sequence.
+        let joined = format!(
+            ">chr1:51-100
+{}
+>chr1:1-50
+{}
+",
+            &bases[50..100],
+            &bases[..50]
+        );
+        let svg = build(&over("chr1:41-60", "--sequence", "s.fa"), |_| {
+            Ok(joined.clone())
+        })
+        .unwrap();
+        let letters: String = svg
+            .split("<text")
+            .skip(1)
+            .filter_map(|piece| piece.split('>').nth(1)?.split('<').next())
+            .filter(|text| matches!(*text, "A" | "C" | "G" | "T"))
+            .collect();
+        assert_eq!(letters, bases[40..60]);
     }
 
     /// Every flag that reads a reference refuses one with nothing in the
