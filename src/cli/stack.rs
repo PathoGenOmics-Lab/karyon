@@ -15511,6 +15511,20 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         }
     }
 
+    /// The arcs of `--structural` are told apart by colour alone, so the
+    /// figure keys the classes it draws, as the ring of a circle does.
+    #[test]
+    fn structural_calls_are_keyed_by_their_class() {
+        let calls = "chr1\t100\td\tN\t<DEL>\t9\tPASS\tSVTYPE=DEL;END=300\n\
+                     chr1\t400\ti\tN\t<INV>\t9\tPASS\tSVTYPE=INV;END=700\n\
+                     chr1\t5000\tu\tN\t<DUP>\t9\tPASS\tSVTYPE=DUP;END=5700\n";
+        let svg = drawn_from("chr1:1-1000 --structural c.vcf", &[("c.vcf", calls)]).unwrap();
+        for (class, times) in [("deletion", 1), ("inversion", 1), ("duplication", 0)] {
+            let keyed = svg.matches(&format!(">{class}</text>")).count();
+            assert_eq!(keyed, times, "{class}: {svg}");
+        }
+    }
+
     /// Several places are one panel each, the same tracks over each, the
     /// title over them all and the key once under them. A track with nothing
     /// in one place is a band there that says so, where it refused the whole

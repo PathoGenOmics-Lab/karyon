@@ -211,6 +211,8 @@ Structural variant calls as arcs between their two breakpoints, springing from t
 
 #### Notes
 
+Colour is the class, and `Figure::key` lists the classes in view, as the command line does under its figure.
+
 The arc is the point. A structural variant is a statement that two positions belong together: the two ends of a deletion, the source and destination of a duplication. A [VariantTrack](#varianttrack) draws one point per call and cannot say that, and a bar spanning the event says only that something happened in the middle, which is usually the one place nothing happened.
 
 Height is an ordering within one view, never a length and never comparable across two. The widest call lying wholly inside the view reaches the top of the band, a call wider than that (which can only be one leaving the view) reaches the top too, and the rest follow the square root of their span. So a translocation off to the side does not press the arcs you are looking at flat, and panning or zooming rescales them.

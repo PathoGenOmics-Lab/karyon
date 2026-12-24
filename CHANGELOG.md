@@ -2021,6 +2021,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   out in the window alone and name the sequences it reaches. A panel of several
   places with no structural call or split read in it says so in its band, as
   other tracks do, where it refused the whole figure.
+- A figure with `--structural` on the command line has a key to the classes it
+  draws, deletion, duplication, inversion, translocation and insertion, in the
+  colours of their arcs, as a circle of the same calls had: along a sequence
+  only a tooltip named them, which a PDF does not carry. `StructuralTrack`
+  answers `Track::key` with the classes in view.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn
