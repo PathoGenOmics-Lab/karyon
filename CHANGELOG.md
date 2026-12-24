@@ -2041,6 +2041,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   5 as a gain of 5×, and the key ended at `5×`, which paled every gain of the
   other samples. A table with no other sample is refused, saying so.
   `MatrixTrack` takes a `footnote`.
+- The PDF of a sequence logo keeps the letters of its flattest columns in every
+  reader. A letter a few pixels tall and as wide as its column was text
+  stretched twenty or thirty times, which poppler, and so Evince, Okular and
+  `pdftoppm`, draws as nothing: the column was empty, where the SVG,
+  Ghostscript and macOS drew it. Stretched past six times its size a letter is
+  painted as its outline now, and its text is still there to be searched and
+  copied. The letters of `--dynseq` are written the same way.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn

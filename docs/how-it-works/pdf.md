@@ -89,6 +89,12 @@ sample name in Chinese or Arabic, is drawn as a question mark, and the command
 line says which characters on standard error, as `Pdf::notes` does in Rust. The
 document's title and description keep every character either way.
 
+A letter wider than six times its size, as the letters of a logo's flattest
+columns are, is painted as its outline, with the same text over it drawn
+invisibly so it is still searched and copied. Poppler, which Evince and Okular
+draw with, draws nothing for text stretched past about ten times its size, and
+those columns came out empty.
+
 Where a label sits was settled before the PDF existed, by the widths karyon
 measures text with, and Liberation is drawn to the widths of Helvetica and
 Arial, and Liberation Mono to Courier's. The measure is never narrower than
