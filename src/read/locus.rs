@@ -85,6 +85,11 @@ pub struct Loci {
     /// What else each gene of each locus goes by, from every row that writes
     /// it, for [`Loci::links`].
     names: Vec<Vec<Vec<String>>>,
+    /// Genomes of the file with no gene in the window, which are no locus
+    /// here, in first-seen order.
+    pub left_out: Vec<String>,
+    /// The genes that touch no base of the window.
+    outside: Outside,
 }
 
 impl Loci {
@@ -116,7 +121,12 @@ impl Loci {
     ///
     /// What [`links`] refuses.
     pub fn links(&self, text: &str, identity: Option<Identity>) -> Result<Links, ReadError> {
-        join(text, &index(&self.loci, &self.names), identity)
+        join(
+            text,
+            &index(&self.loci, &self.names),
+            &self.outside,
+            identity,
+        )
     }
 }
 
@@ -128,7 +138,17 @@ pub struct Links {
     pub links: Vec<Homology>,
     /// Rows in the file, comments and headers already gone.
     pub records: usize,
-    /// Names no locus had a gene by, de-duplicated, in first-seen order.
+    /// Genes in the window that a homology joins to a gene of a neighbouring
+    /// locus outside it, each by its locus and its place there.
+    ///
+    /// They have a counterpart and no ribbon to show it, which drawn with
+    /// nothing said is a gene the other genome has not.
+    /// [`LocusTrack::matched_outside`](crate::LocusTrack::matched_outside)
+    /// takes them.
+    pub outside: Vec<(usize, usize)>,
+    /// Rows naming two genes of the file, one or both outside the window.
+    pub off_region: usize,
+    /// Names the file has no gene by, de-duplicated, in first-seen order.
     ///
     /// The count that decides whether the figure means anything. A links file
     /// against the wrong names joins nothing, and nothing joined draws as every
@@ -206,6 +226,8 @@ pub fn loci(text: &str, region: &Region, format: Option<Format>) -> Result<Loci,
         records: 0,
         off_region: 0,
         names: Vec::new(),
+        left_out: Vec::new(),
+        outside: Outside::default(),
     };
     let sequence = match flavour {
         Flavour::Bed => Vec::new(),
@@ -233,7 +255,7 @@ pub fn loci(text: &str, region: &Region, format: Option<Format>) -> Result<Loci,
         genomes[place].1.push((at, cols));
     }
 
-    for (name, rows) in genomes {
+    for (place, (name, rows)) in genomes.into_iter().enumerate() {
         let genes: Vec<(Feature, Vec<String>)> = match flavour {
             Flavour::Bed => rows
                 .iter()
@@ -242,15 +264,23 @@ pub fn loci(text: &str, region: &Region, format: Option<Format>) -> Result<Loci,
             Flavour::Gff3 => neighbourhood(&rows)?,
         };
         let read = genes.len();
-        let (genes, names): (Vec<Feature>, Vec<Vec<String>>) = genes
+        let (genes, beyond): (Vec<_>, Vec<_>) = genes
             .into_iter()
-            .filter(|(gene, _)| gene.end > region.start() && gene.start < region.end())
-            .unzip();
+            .partition(|(gene, _)| gene.end > region.start() && gene.start < region.end());
+        for (gene, others) in beyond {
+            for name in gene.name.into_iter().chain(others) {
+                found.outside.names.entry(name).or_default().insert(place);
+            }
+        }
+        let (genes, names): (Vec<Feature>, Vec<Vec<String>>) = genes.into_iter().unzip();
         found.records += read;
         found.off_region += read - genes.len();
         if !genes.is_empty() {
             found.loci.push(Locus::new(name, genes));
             found.names.push(names);
+            found.outside.places.push(place);
+        } else if read > 0 {
+            found.left_out.push(name.to_string());
         }
     }
     Ok(found)
@@ -303,11 +333,17 @@ fn sequence_lines(text: &str) -> Vec<std::ops::Range<usize>> {
 /// A gene here goes by the name it is drawn under and no other.
 /// [`Loci::links`] knows the rest of what the file calls it.
 pub fn links(text: &str, loci: &[Locus], identity: Option<Identity>) -> Result<Links, ReadError> {
-    join(text, &index(loci, &[]), identity)
+    join(text, &index(loci, &[]), &Outside::default(), identity)
 }
 
-/// The homologies of a file whose names are looked up in `index`.
-fn join(text: &str, index: &Index, identity: Option<Identity>) -> Result<Links, ReadError> {
+/// The homologies of a file whose names are looked up in `index`, and in
+/// `outside` where they are not there.
+fn join(
+    text: &str,
+    index: &Index,
+    outside: &Outside,
+    identity: Option<Identity>,
+) -> Result<Links, ReadError> {
     let rows = rows(text)?;
 
     let unit = match identity {
@@ -318,6 +354,8 @@ fn join(text: &str, index: &Index, identity: Option<Identity>) -> Result<Links, 
     let mut found = Links {
         links: Vec::new(),
         records: rows.len(),
+        outside: Vec::new(),
+        off_region: 0,
         unjoined: Vec::new(),
         self_hits: 0,
         not_adjacent: 0,
@@ -325,17 +363,39 @@ fn join(text: &str, index: &Index, identity: Option<Identity>) -> Result<Links, 
     };
     let mut missing: BTreeSet<String> = BTreeSet::new();
     let mut made: BTreeSet<(usize, usize, usize)> = BTreeSet::new();
+    let mut beyond: BTreeSet<(usize, usize)> = BTreeSet::new();
 
     for row in &rows {
-        let (Some(query), Some(subject)) = (
+        let ends = (
             gene(index, &row.query, row.line)?,
             gene(index, &row.subject, row.line)?,
-        ) else {
+        );
+        let (Some(query), Some(subject)) = ends else {
+            // Both names are the file's, and the window left one out or both.
+            let known =
+                |end: Option<_>, name: &str| end.is_some() || outside.names.contains_key(name);
+            if known(ends.0, &row.query) && known(ends.1, &row.subject) {
+                found.off_region += 1;
+                let half = match ends {
+                    (Some(gene), None) => Some((gene, &row.subject)),
+                    (None, Some(gene)) => Some((gene, &row.query)),
+                    _ => None,
+                };
+                if let Some((gene, other)) = half {
+                    if outside.beside(gene.0, other) {
+                        beyond.insert(gene);
+                    }
+                }
+                continue;
+            }
             // Listed rather than resolved. A name pointed at gene nought draws
             // a ribbon into the leftmost gene and strips its outline, and there
             // is nothing on the figure to say the ribbon was invented.
             for name in [&row.query, &row.subject] {
-                if !index.contains_key(name) && missing.insert(name.clone()) {
+                if !index.contains_key(name)
+                    && !outside.names.contains_key(name)
+                    && missing.insert(name.clone())
+                {
                     found.unjoined.push(name.clone());
                 }
             }
@@ -381,6 +441,7 @@ fn join(text: &str, index: &Index, identity: Option<Identity>) -> Result<Links, 
         });
     }
 
+    found.outside = beyond.into_iter().collect();
     Ok(found)
 }
 
@@ -396,6 +457,34 @@ struct Row {
 /// Every name a gene goes by, and which gene that is: its row and its place in
 /// the row, or `None` for a name two genes go by.
 type Index = BTreeMap<String, Option<(usize, usize)>>;
+
+/// The genes of a file a window leaves out.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Outside {
+    /// Every name of each, and the genomes it is a gene of, by their place in
+    /// the file.
+    names: BTreeMap<String, BTreeSet<usize>>,
+    /// The place in the file of the genome of each locus drawn.
+    places: Vec<usize>,
+}
+
+impl Outside {
+    /// Whether the gene left out that `name` names is in a genome next to the
+    /// one of locus `row`: in the stack as it is drawn, or as it would be with
+    /// the genomes that have no gene in the window.
+    fn beside(&self, row: usize, name: &str) -> bool {
+        let next = |a: usize, b: usize| a.abs_diff(b) == 1;
+        let own = self.places.get(row);
+        self.names.get(name).into_iter().flatten().any(|other| {
+            own.is_some_and(|own| next(*own, *other))
+                || self
+                    .places
+                    .iter()
+                    .position(|place| place == other)
+                    .is_some_and(|drawn| next(drawn, row))
+        })
+    }
+}
 
 /// The gene a homology means by `name`, or `None` where no gene goes by it.
 ///
@@ -568,6 +657,40 @@ CDC1551\t2200\t3000\tespD2\t0\t-
         assert_eq!(found.loci[0].genes.len(), 3);
         assert_eq!(found.loci[1].genes.len(), 2);
         assert_eq!(found.records, 5);
+    }
+
+    /// A gene whose homologue the window leaves out has one, and is told apart
+    /// from a gene with none: they were the same to the figure, which outlined
+    /// both as unmatched.
+    #[test]
+    fn a_homology_to_a_gene_outside_the_window_is_not_a_missing_one() {
+        let bed = "A\t100\t900\ta1\nA\t1000\t1900\ta2\nA\t2000\t2900\ta3\n\
+                   B\t100\t900\tb1\nB\t5000\t5900\tb2\n\
+                   C\t7000\t7900\tc1\nC\t8000\t8900\tc2\n\
+                   D\t100\t900\td1\n";
+        let hits = "a1\tb1\na2\tb2\nb1\tc1\nd1\tc2\na3\td1x\na1\tc2\n";
+        let over = |start, end| {
+            let window = Region::new("x", start, end).unwrap();
+            let found = loci(bed, &window, None).unwrap();
+            let joined = found.links(hits, None).unwrap();
+            (found.left_out, joined)
+        };
+        // All of it: nothing is outside, and only a3 is without a homologue.
+        let (left_out, whole) = over(0, 9_000);
+        assert!(left_out.is_empty() && whole.outside.is_empty());
+        assert_eq!((whole.links.len(), whole.off_region), (4, 0));
+        assert_eq!(whole.unjoined, ["d1x"]);
+        // The start: b2 is outside, C has no row, and the genes next to it in
+        // the file match genes of it. a1 and c2 are two genomes apart.
+        let (left_out, start) = over(0, 3_000);
+        assert_eq!(left_out, ["C"]);
+        assert_eq!(start.links, [Homology::unstated(0, 0, 0)]);
+        assert_eq!(start.outside, [(0, 1), (1, 0), (2, 0)]);
+        assert_eq!(start.off_region, 4);
+        assert_eq!(start.unjoined, ["d1x"], "a name of the file is not unknown");
+        // A window none of whose genes is linked is still of a file that joins.
+        let (_, middle) = over(5_000, 6_000);
+        assert_eq!((middle.links.len(), middle.outside), (0, vec![(0, 0)]));
     }
 
     #[test]

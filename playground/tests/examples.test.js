@@ -71,9 +71,26 @@ WebAssembly.instantiate(fs.readFileSync(built), {}).then(({ instance }) => {
           tries(says(value), K.setFlag(example.command, spec.flag, value, spec.after), files(opens));
         }
       } else if (spec.kind === "region") {
+        // Over the data as it opens and as each control of it makes it: fewer
+        // variants or cells leave wider gaps for a window to fall in.
+        const made = [["", files(opens)]];
+        for (const { kind, param, options } of example.controls) {
+          if (kind !== "data") continue;
+          for (const value of options) {
+            made.push([", " + param + " " + value, files({ ...opens, [param]: value })]);
+          }
+        }
         for (const [from, to] of windows(example.bounds)) {
           const text = K.within(K.retarget(example.command, from, to), example.bounds);
-          tries(says(from + "-" + to), text, files(opens));
+          for (const [how, data] of made) tries(says(from + "-" + to + how), text, data);
+          // And at every answer of a control that always has one, as the
+          // database whose domains are drawn.
+          for (const { needed, flag, after, options } of example.controls) {
+            for (const value of needed ? options : []) {
+              const asked = K.setFlag(text, flag, value, after);
+              tries(says(from + "-" + to + ", " + flag + " " + value), asked, files(opens));
+            }
+          }
         }
       }
     }

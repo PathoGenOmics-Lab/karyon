@@ -389,7 +389,7 @@
     },
     {
       name: "Gene neighbourhoods",
-      bounds: { from: 1, to: 19000, min: 1800 },
+      bounds: { from: 1, to: 18600, min: 1800 },
       controls: [
         { kind: "region" },
         { kind: "data", param: "genomes", value: 5, label: "Genomes stacked",
@@ -515,7 +515,9 @@
           ["PknA", 431], ["PknB", 626], ["PknD", 664], ["PknE", 565], ["PknF", 472],
           ["PknG", 750], ["PknH", 626], ["PknI", 585], ["PknJ", 583], ["PknK", 1317],
           ["PknL", 429],
-        ].slice(0, count);
+        ];
+        // Three that differ, and the long one, so no stretch is without one.
+        if (count === 3) kinases = [kinases[1], kinases[5], kinases[9]];
         var next = rolls(551903);
         var out = "";
         function row(name, length, database, accession, label, from, to) {
@@ -546,6 +548,10 @@
             row(name, length, "Pfam", "PF13191", "AAA domain", 420, 620);
             row(name, length, "Pfam", "PF00196", "LuxR-type HTH", 1180, 1270);
             row(name, length, "SUPERFAMILY", "SSF52540", "P-loop NTPase", 405, 640);
+            row(name, length, "SUPERFAMILY", "SSF46894", "C-terminal effector", 1160, 1275);
+            row(name, length, "SMART", "SM00382", "AAA", 425, 604);
+            row(name, length, "SMART", "SM00421", "HTH_LUXR", 1184, 1262);
+            row(name, length, "PANTHER", "PTHR16305", "LuxR-type regulator", 880, 1290);
           }
           if (name === "PknD") row(name, length, "Pfam", "PF13360", "PQQ-like propeller", 400, 640);
           if (name === "PknH") row(name, length, "Pfam", "PF14589", "Extracellular domain", 420, 560);
@@ -1387,7 +1393,7 @@
     },
     {
       name: "Recombination on a tree",
-      bounds: { from: 1, to: 60000, min: 4000 },
+      bounds: { from: 1, to: 60000, min: 12000 },
       controls: [
         { kind: "region" },
         { kind: "data", param: "blocks", value: 21, label: "Blocks the caller found",
@@ -1429,8 +1435,9 @@
         var tree = "(" + groups.join(",") + ");\n";
 
         var gff = "##gff-version 3\n";
-        var at = 800;
         for (var b = 0; b < count; b++) {
+          // Spread over the whole of it, few or many, so no window is empty.
+          var at = 800 + Math.round(b * 55000 / (count - 1));
           var wide = 600 + Math.floor(next() * 2300);
           var lineage = b % 4;
           var size = 2 + Math.floor(next() * 4);
@@ -1442,8 +1449,6 @@
           }
           gff += "SEQUENCE\tGUBBINS\tCDS\t" + at + "\t" + (at + wide) +
                  "\t0.000\t.\t0\tnode=\"N" + b + "\";taxa=\"" + taxa.join(" ") + "\";\n";
-          at += wide + 200 + Math.floor(next() * 1200);
-          if (at > 58000) at = 800 + Math.floor(next() * 400);
         }
         return [
           { name: "gubbins.gff", body: gff },
@@ -1454,7 +1459,7 @@
     },
     {
       name: "Structural variants",
-      bounds: { from: 1, to: 200000, min: 12000 },
+      bounds: { from: 1, to: 200000, min: 32000 },
       controls: [
         { kind: "region" },
         { kind: "data", param: "kinds", value: "everything, including a breakend", label: "What the caller found",
@@ -1488,7 +1493,8 @@
         var calls = [
           ["DEL", 4000, 9200], ["DUP", 14000, 19500], ["INV", 24000, 31000],
           ["INS", 34000, 34850], ["DEL", 41000, 42200], ["BND", 52000, 141000],
-          ["DUP", 61000, 88000], ["INV", 96000, 99000], ["DEL", 104000, 152000],
+          ["DEL", 56000, 58500], ["DUP", 61000, 88000], ["DEL", 90500, 93000],
+          ["INV", 96000, 99000], ["DEL", 104000, 152000],
           ["INS", 120000, 120600], ["DEL", 160000, 161500], ["INV", 166000, 168500],
           ["DUP", 172000, 178000], ["DEL", 182000, 186400], ["DEL", 190000, 196000],
         ];
@@ -2025,7 +2031,7 @@
     },
     {
       name: "Linkage between variants",
-      bounds: { from: 1, to: 30000, min: 2000 },
+      bounds: { from: 1, to: 30000, min: 4500 },
       controls: [
         { kind: "region" },
         { kind: "choice", flag: "--style", after: "--pairs",
@@ -2045,9 +2051,9 @@
         var many = (p && p.variants) || 40;
         var next = rolls(31337);
         var sites = [];
-        for (var i = 0; i < many; i++) sites.push(200 + Math.floor(next() * 29600));
-        sites.sort(function (a, b) { return a - b; });
-        sites = sites.filter(function (site, k) { return k === 0 || site !== sites[k - 1]; });
+        // One in each of as many equal stretches, so the narrowest window the
+        // controls offer has a pair in it wherever it is put.
+        for (var i = 0; i < many; i++) sites.push(200 + Math.floor((i + next()) * 29600 / many));
         var block = function (x) { return x >= 19000 ? 2 : x >= 9000 ? 1 : 0; };
         var out = " CHR_A         BP_A        SNP_A  CHR_B         BP_B        SNP_B           R2\n";
         for (var a = 0; a < sites.length; a++) {

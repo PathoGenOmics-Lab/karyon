@@ -2248,6 +2248,15 @@ list of what was added.
 
 ### Fixed
 
+- A gene of `--loci` whose match lies outside the window is said to match there. It
+  was outlined as unmatched, which says the other genome has no such gene, and a
+  window with no match drawn whole was refused as joining nothing. A genome with no
+  gene in the window is named as left out. `Links::outside`, `Links::off_region`,
+  `Loci::left_out` and `LocusTrack::matched_outside` hold it for the library.
+- A window with no domain in it is refused saying where the file has them, and not
+  that no domain names anything.
+- The playground's examples draw at every window their controls allow with every
+  size of data. Five of them had gaps a window could fall in.
 - A GFF3 feature written in several rows under one `ID=`, a CDS in pieces with no
   gene over it or an alignment in blocks, is drawn with all of them. Its last
   row alone was drawn, with nothing said of the others.

@@ -320,12 +320,13 @@ Several loci from several genomes, one row each, genes drawn as arrows and joine
 | `.soft_fills(false)` | Draws each gene as a wash of its colour edged in the colour, or in the colour as given | on |
 | `.link_inset(6.0)` | Gap between a gene and the ribbon leaving it, in pixels | `4` |
 | `.mark_unmatched(false)` | Outlines the genes no homology reaches | on |
+| `.matched_outside([(row, gene)])` | Genes that match one outside the window, which are not outlined | none |
 | `.identity_range(0.8, 1.0)` | Identities mapped to the palest and darkest ribbon | `0.7` to `1.0` |
 | `.traits(traits)` | Metadata columns between the genome names and the loci (`--traits`, `--columns`) | none |
 
 #### Notes
 
-The question asked of a gene cluster, an operon or a viral genome is rarely what is in it, and usually what is in it that the other one has not. The missing ribbon says so only to a reader who thought to look for an absence, so `mark_unmatched` outlines those genes by default; `unmatched(row)` lists them.
+The question asked of a gene cluster, an operon or a viral genome is rarely what is in it, and usually what is in it that the other one has not. The missing ribbon says so only to a reader who thought to look for an absence, so `mark_unmatched` outlines those genes by default; `unmatched(row)` lists them. A gene whose match lies outside the window is not one of them: it has no ribbon and no outline, and the command line says how many there are.
 
 The x axis is the figure's own, so a kilobase is a kilobase in every row and loci can be compared for length as well as content. Give each `Locus` its genes in the coordinates they came in, and line a row up with its neighbour with `Locus::offset`.
 

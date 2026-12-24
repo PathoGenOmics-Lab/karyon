@@ -157,6 +157,17 @@ impl Homology {
     }
 }
 
+/// Where the homologies of one gene lead, as its tooltip says it.
+#[derive(Clone, Copy)]
+enum Ends {
+    /// To a gene drawn, or nothing is marked for having none.
+    Reached,
+    /// To one outside the window.
+    Outside,
+    /// Nowhere.
+    Unmatched,
+}
+
 /// Loci stacked with their homologies between them.
 ///
 /// ```
@@ -182,6 +193,7 @@ impl Homology {
 pub struct LocusTrack {
     loci: Vec<Locus>,
     links: Vec<Homology>,
+    outside: Vec<(usize, usize)>,
     label: Option<String>,
     gene_height: f64,
     link_height: f64,
@@ -204,6 +216,7 @@ impl LocusTrack {
         LocusTrack {
             loci: loci.into(),
             links: Vec::new(),
+            outside: Vec::new(),
             label: None,
             gene_height: 22.0,
             link_height: 34.0,
@@ -227,6 +240,20 @@ impl LocusTrack {
     /// drawn somewhere arbitrary.
     pub fn links(mut self, links: impl Into<Vec<Homology>>) -> Self {
         self.links = links.into();
+        self
+    }
+
+    /// Says which genes, each by its row and its place there, match one of a
+    /// neighbouring row that is not among the genes given: outside the window,
+    /// most often.
+    ///
+    /// No ribbon can reach them, and they are not outlined as
+    /// [unmatched](LocusTrack::unmatched) either, which would say the other
+    /// genome has no such gene. The tooltip says where the match is.
+    /// [`Links::outside`](crate::read::locus::Links::outside) is the list, of
+    /// a file read over a window.
+    pub fn matched_outside(mut self, genes: impl Into<Vec<(usize, usize)>>) -> Self {
+        self.outside = genes.into();
         self
     }
 
@@ -389,7 +416,8 @@ impl LocusTrack {
         self.loci.get(row)?.genes.get(index)
     }
 
-    /// Genes in `row` that no homology reaches.
+    /// Genes in `row` that no homology reaches, and that match nothing
+    /// [outside](LocusTrack::matched_outside) either.
     ///
     /// These are the answer to the question the figure was drawn to ask: what
     /// this locus has that its neighbours do not. Rows at the two ends are
@@ -405,7 +433,7 @@ impl LocusTrack {
                 !self.links.iter().any(|link| {
                     (link.row == row && link.from == *index)
                         || (link.row + 1 == row && link.to == *index)
-                })
+                }) && !self.outside.contains(&(row, *index))
             })
             .collect()
     }
@@ -431,7 +459,7 @@ impl LocusTrack {
     /// figure was drawn to make and the outline around it is the only other
     /// thing carrying it. It is an absence, and an absence is the hardest
     /// thing to notice.
-    fn gene_title(&self, locus: &str, gene: &Feature, unmatched: bool) -> String {
+    fn gene_title(&self, locus: &str, gene: &Feature, ends: Ends) -> String {
         let mut title = String::from(locus);
         if let Some(name) = gene.name.as_deref().filter(|name| !name.is_empty()) {
             if !title.is_empty() {
@@ -448,8 +476,10 @@ impl LocusTrack {
             title.push_str(", ");
             title.push_str(strand);
         }
-        if unmatched {
-            title.push_str(", unmatched");
+        match ends {
+            Ends::Reached => {}
+            Ends::Outside => title.push_str(", matched outside the window"),
+            Ends::Unmatched => title.push_str(", unmatched"),
         }
         title
     }
@@ -664,7 +694,14 @@ impl Track for LocusTrack {
             let mut label_right = f64::NEG_INFINITY;
             for (index, gene) in locus.genes.iter().enumerate() {
                 let unmatched = orphans.contains(&index);
-                let title = self.gene_title(&locus.name, gene, unmatched);
+                let ends = if unmatched {
+                    Ends::Unmatched
+                } else if self.outside.contains(&(row, index)) {
+                    Ends::Outside
+                } else {
+                    Ends::Reached
+                };
+                let title = self.gene_title(&locus.name, gene, ends);
                 label_right = self.draw_gene(ctx, gene, top, unmatched, &title, label_right);
             }
             if self.show_names && ctx.axis.w > 0.0 {
@@ -1104,6 +1141,28 @@ mod tests {
         );
         // An empty track still has a row of height rather than none.
         assert_eq!(LocusTrack::new(Vec::new()).height(&scale()), 22.0);
+    }
+
+    /// A gene that matches one outside the window is neither joined nor said
+    /// to be missing from the other genome.
+    #[test]
+    fn a_gene_matched_outside_the_window_is_not_outlined() {
+        let track = LocusTrack::new(loci()).links(links());
+        let region = Region::new("ESX-1", 0, 3_000).unwrap();
+        let drawn = |track: &LocusTrack| Figure::new(region.clone()).push(track.clone()).to_svg();
+        let plain = drawn(&track);
+        assert!(plain.contains(", unmatched</title>"), "{plain}");
+        let told = track.matched_outside(vec![(0, 1)]);
+        assert_eq!(told.unmatched(0), Vec::<usize>::new());
+        let told = drawn(&told);
+        assert_eq!(
+            told.matches(", matched outside the window</title>").count(),
+            1
+        );
+        assert_eq!(
+            told.matches(", unmatched</title>").count() + 1,
+            plain.matches(", unmatched</title>").count()
+        );
     }
 
     #[test]

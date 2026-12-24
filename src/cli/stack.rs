@@ -9713,12 +9713,14 @@ fn built(
                 });
             }
             if found.rows.iter().all(|row| row.features.is_empty()) {
-                return Err(BuildError::Unjoined {
+                return Err(BuildError::Elsewhere {
                     track: name,
                     path: path.clone(),
-                    what: "domain",
-                    against: "the window",
-                    examples: found.proteins.iter().take(3).cloned().collect(),
+                    wanted: "domains",
+                    held: found.off_region,
+                    named: analysis.clone(),
+                    region: region.to_string(),
+                    rename: None,
                 });
             }
 
@@ -9837,6 +9839,18 @@ fn built(
                 });
             }
 
+            if !found.left_out.is_empty() {
+                let has = if found.left_out.len() == 1 {
+                    "has"
+                } else {
+                    "have"
+                };
+                files.note(&format!(
+                    "--loci {path}: {} {has} no gene in {region}, and so no row",
+                    listed_names(&found.left_out)
+                ));
+            }
+
             let links = "links";
             let (text, link_path) = fetch(links, source, files)?;
             let joined = wrap(links, &link_path, found.links(&text, spec.identity))?;
@@ -9849,8 +9863,10 @@ fn built(
             }
             // Nothing joined is the figure this whole arm exists to refuse. It
             // is not an empty plot: it is every gene in every genome outlined
-            // as having no counterpart, which reads as a discovery.
-            if joined.links.is_empty() {
+            // as having no counterpart, which reads as a discovery. Links to
+            // genes outside the window are joined, and are not that figure:
+            // the genes they reach are marked as matched there.
+            if joined.links.is_empty() && joined.off_region == 0 {
                 return Err(BuildError::Unjoined {
                     track: links,
                     path: link_path,
@@ -9861,7 +9877,23 @@ fn built(
             }
 
             let names: Vec<String> = found.loci.iter().map(|locus| locus.name.clone()).collect();
-            let mut track = LocusTrack::new(found.loci).links(joined.links);
+            // What a reader hovering a gene is told and one of a printed
+            // figure is not: a gene with neither a ribbon nor an outline.
+            if !joined.outside.is_empty() {
+                let (verb, it) = if joined.outside.len() == 1 {
+                    ("matches", "it is")
+                } else {
+                    ("match", "they are")
+                };
+                files.note(&format!(
+                    "--links {link_path}: {} {verb} one outside {region}, so {it} drawn with no \
+                     ribbon and not outlined as unmatched",
+                    many(joined.outside.len(), "gene")
+                ));
+            }
+            let mut track = LocusTrack::new(found.loci)
+                .links(joined.links)
+                .matched_outside(joined.outside);
             if spec.no_names {
                 track = track.show_names(false);
             }
@@ -16651,6 +16683,42 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
     const SHADED_LOCI: &str = "H37Rv\t100\t900\tesxA\nH37Rv\t1000\t1800\tesxB\n\
                                BCG\t150\t950\tesxA_b\nBCG\t1100\t1900\tesxB_b\n";
     const SHADED_HITS: &str = "esxA\tesxA_b\t98.5\nesxB\tesxB_b\t97.0\n";
+
+    /// A window of a comparison leaves genes out, and what they match is said
+    /// to be outside it. The figure was refused as joining nothing, or drawn
+    /// with the genes it kept outlined as unmatched.
+    #[test]
+    fn a_window_of_loci_says_what_matches_outside_it() {
+        let bed = "A\t100\t900\ta1\nA\t1000\t1900\ta2\n\
+                   B\t100\t900\tb1\nB\t5000\t5900\tb2\n";
+        let mut held = Held::new();
+        held.insert("loci.bed", bed);
+        held.insert("hits.tsv", "a1\tb1\na2\tb2\n");
+        held.insert("other.tsv", "z1\tz2\n");
+        let part = held_figure(&mut held, "x:1-3000 --loci loci.bed --links hits.tsv").unwrap();
+        assert!(
+            part.contains("A, a2, 1,001 to 1,900, matched outside the window<"),
+            "{part}"
+        );
+        assert!(!part.contains(", unmatched<"), "{part}");
+        assert_eq!(
+            held.notes,
+            [
+                "--links hits.tsv: 1 gene matches one outside x:1-3000, so it is drawn with no \
+              ribbon and not outlined as unmatched"
+            ]
+        );
+        held.notes.clear();
+        let one = held_figure(&mut held, "x:950-3000 --loci loci.bed --links hits.tsv").unwrap();
+        assert!(!one.contains(", unmatched<"), "{one}");
+        assert_eq!(
+            held.notes[0],
+            "--loci loci.bed: B has no gene in x:950-3000, and so no row"
+        );
+        // Names of no gene of the file are still what they were.
+        let error = held_figure(&mut held, "x:1-3000 --loci loci.bed --links other.tsv");
+        assert!(matches!(error, Err(BuildError::Unjoined { .. })));
+    }
 
     /// A row of --loci is drawn on the figure's axis whatever genome its
     /// first column names, and its gene is shaded where it is drawn: held to
