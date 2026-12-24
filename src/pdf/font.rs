@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::object;
+use super::path::{self, Segment, Shape};
 use super::text::Face;
 use crate::svg::num;
 
@@ -234,6 +235,103 @@ impl Font {
             return &[];
         }
         &self.data[start..end]
+    }
+
+    /// The outline of `glyph` as a path, in ems from where the pen stands and
+    /// with y down the page, or `None` for one with no outline of its own: a
+    /// space, and a glyph built from others.
+    pub(crate) fn shape(&self, glyph: u16) -> Option<Shape> {
+        let outline = self.outline(glyph);
+        let contours = usize::try_from(u16_at(outline, 0) as i16)
+            .ok()
+            .filter(|count| *count > 0 && !outline.is_empty())?;
+        let ends: Vec<usize> = (0..contours)
+            .map(|at| usize::from(u16_at(outline, 10 + 2 * at)))
+            .collect();
+        let points = ends.last()? + 1;
+        // Past the ends of the contours and the hinting program.
+        let mut at = 10 + 2 * contours;
+        at += 2 + usize::from(u16_at(outline, at));
+        // A flag for each point, one of them standing for a run where it says
+        // how many more it is for.
+        let mut flags = Vec::with_capacity(points);
+        while flags.len() < points {
+            let flag = *outline.get(at)?;
+            at += 1;
+            let mut run = 1;
+            if flag & 0x08 != 0 {
+                run += usize::from(*outline.get(at)?);
+                at += 1;
+            }
+            flags.extend(std::iter::repeat(flag).take(run));
+        }
+        // Each coordinate is a step from the one before it: a byte whose sign
+        // is in the flag, two bytes with their own, or none for no step.
+        let mut axis = |short: u8, same: u8| -> Option<Vec<f64>> {
+            let mut value = 0i32;
+            let mut values = Vec::with_capacity(points);
+            for flag in &flags[..points] {
+                if flag & short != 0 {
+                    let step = i32::from(*outline.get(at)?);
+                    value += if flag & same != 0 { step } else { -step };
+                    at += 1;
+                } else if flag & same == 0 {
+                    value += i32::from(u16_at(outline, at) as i16);
+                    at += 2;
+                }
+                values.push(f64::from(value) / f64::from(self.units_per_em));
+            }
+            Some(values)
+        };
+        let across = axis(0x02, 0x10)?;
+        let up = axis(0x04, 0x20)?;
+
+        let mut segments = Vec::new();
+        let mut first = 0;
+        for end in ends {
+            let count = (end + 1).checked_sub(first).filter(|count| *count > 0)?;
+            // The point `step` along the contour, which closes on itself, and
+            // whether the curve goes through it or is only drawn towards it.
+            let point = |step: usize| {
+                let index = first + step % count;
+                (across[index], -up[index], flags[index] & 0x01 != 0)
+            };
+            let middle = |a: (f64, f64, bool), b: (f64, f64, bool)| {
+                ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, true)
+            };
+            // From a point on the curve, or half way between two that are not.
+            let from = (0..count).find(|step| point(*step).2);
+            let start = from.map_or_else(|| middle(point(0), point(count - 1)), point);
+            let (skip, left) = from.map_or((0, count), |step| (step + 1, count - 1));
+            let mut pen = start;
+            let mut pull: Option<(f64, f64, bool)> = None;
+            segments.push(Segment::Move(pen.0, pen.1));
+            for step in skip..skip + left {
+                let next = point(step);
+                // Two points off the curve in a row have one on it half way
+                // between them, which the face leaves out.
+                let to = match (pull, next.2) {
+                    (_, true) => next,
+                    (Some(pull), false) => middle(pull, next),
+                    (None, false) => {
+                        pull = Some(next);
+                        continue;
+                    }
+                };
+                segments.push(match pull {
+                    Some(pull) => path::raise(pen.0, pen.1, pull.0, pull.1, to.0, to.1),
+                    None => Segment::Line(to.0, to.1),
+                });
+                pull = Some(next).filter(|next| !next.2);
+                pen = to;
+            }
+            if let Some(pull) = pull {
+                segments.push(path::raise(pen.0, pen.1, pull.0, pull.1, start.0, start.1));
+            }
+            segments.push(Segment::Close);
+            first = end + 1;
+        }
+        Some(Shape::Path(segments))
     }
 
     /// The glyphs a composite glyph is built from; none for a simple one.
@@ -648,6 +746,48 @@ mod tests {
             "/Flags 4 /FontBBox [-544 -303 1302 980] /ItalicAngle 0 /Ascent 905 \
              /Descent -212 /CapHeight 688 /StemV 96"
         );
+    }
+
+    /// Every glyph with an outline of its own reads as a path that fills the
+    /// box the face's own table gives it, and one with none, or built from
+    /// others, reads as no path.
+    #[test]
+    fn an_outline_reads_as_a_path_that_fills_the_glyph_s_own_box() {
+        for face in [Face::Sans, Face::SansBold, Face::Mono] {
+            let font = face.font();
+            let em = f64::from(font.units_per_em);
+            let (mut read, mut odd) = (0, Vec::new());
+            for glyph in 0..font.glyph_count {
+                let outline = font.outline(glyph);
+                let simple = outline.len() >= 10 && (u16_at(outline, 0) as i16) > 0;
+                let Some(shape) = font.shape(glyph) else {
+                    assert!(!simple, "{face:?} {glyph}");
+                    continue;
+                };
+                assert!(simple, "{face:?} {glyph}");
+                read += 1;
+                let stated = |at: usize| f64::from(u16_at(outline, at) as i16);
+                let [left, top, right, bottom] = shape.bounds().unwrap().map(|edge| edge * em);
+                let expected = [stated(2), -stated(8), stated(6), -stated(4)];
+                // The table's box is in whole units.
+                let edges = [left, top, right, bottom].into_iter().zip(expected);
+                if edges
+                    .into_iter()
+                    .any(|(edge, stated)| (edge - stated).abs() > 1.0)
+                {
+                    odd.push(glyph);
+                }
+            }
+            assert!(read > 500, "{face:?} {read}");
+            // One glyph in each face, a Serbian form of a Cyrillic letter,
+            // curves past the box its own table states, as fontTools
+            // measures it too.
+            assert_eq!(odd.len(), 1, "{face:?} {odd:?}");
+            // The letters and signs a logo stacks are all of them simple.
+            for c in ('!'..='~').filter(|c| c.is_ascii_alphanumeric() || "*-.?+".contains(*c)) {
+                assert!(font.shape(font.glyph(c).unwrap()).is_some(), "{c}");
+            }
+        }
     }
 
     /// A subset is a TrueType file any reader takes: its tables listed in the

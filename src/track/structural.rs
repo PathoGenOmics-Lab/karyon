@@ -53,6 +53,7 @@ use crate::svg::{text_width, Anchor};
 use crate::theme::{mix, Theme};
 use crate::track::axis::group_thousands;
 use crate::track::feature::span_label;
+use crate::track::legend::Legend;
 use crate::track::{DrawContext, Track};
 
 /// What a structural variant did.
@@ -75,6 +76,15 @@ pub enum SvKind {
 }
 
 impl SvKind {
+    /// Every class, in the order a key lists them.
+    const ALL: [SvKind; 5] = [
+        SvKind::Deletion,
+        SvKind::Duplication,
+        SvKind::Inversion,
+        SvKind::Translocation,
+        SvKind::Insertion,
+    ];
+
     /// The name this class goes by in a caption.
     pub fn name(self) -> &'static str {
         match self {
@@ -186,6 +196,7 @@ pub struct StructuralTrack {
     saturating_support: u32,
     show_footprints: bool,
     show_names: bool,
+    footnotes: Vec<String>,
 }
 
 impl StructuralTrack {
@@ -201,7 +212,17 @@ impl StructuralTrack {
             saturating_support: 30,
             show_footprints: true,
             show_names: true,
+            footnotes: Vec::new(),
         }
+    }
+
+    /// Adds a sentence the figure writes under the band, for what a reader of
+    /// the figure has to know to read the calls right: how many breakends
+    /// join another sequence and are not among the arcs. See
+    /// [`Track::footnotes`].
+    pub fn footnote(mut self, sentence: impl Into<String>) -> Self {
+        self.footnotes.push(sentence.into());
+        self
     }
 
     /// Sets the text shown in the left gutter.
@@ -413,6 +434,25 @@ impl Track for StructuralTrack {
         "structural variants"
     }
 
+    /// The classes in view, each a stroke of its colour: an arc says that two
+    /// places are joined, and only its colour says as what.
+    fn key(&self, region: &Region, _px_per_bp: f64, theme: &Theme) -> Option<Legend> {
+        let legend = SvKind::ALL
+            .into_iter()
+            .filter(|kind| {
+                self.of_kind(*kind)
+                    .any(|call| call.touches(region.start(), region.end()))
+            })
+            .fold(Legend::new(), |legend, kind| {
+                legend.line(kind.name(), self.color_of(kind, theme))
+            });
+        (!legend.is_empty()).then_some(legend)
+    }
+
+    fn footnotes(&self, _region: &Region, _px_per_bp: f64, _theme: &Theme) -> Vec<String> {
+        self.footnotes.clone()
+    }
+
     fn height(&self, _scale: &Scale) -> f64 {
         self.height
     }
@@ -549,6 +589,27 @@ mod tests {
 
     fn region() -> Region {
         Region::new("chr1", 0, 10_000).unwrap()
+    }
+
+    /// The key names each class with a call in the window, in the colour its
+    /// arc is drawn in, and none the window does not hold.
+    #[test]
+    fn the_key_names_the_classes_in_view() {
+        let theme = Theme::default();
+        let track = StructuralTrack::new(vec![
+            StructuralVariant::new(5_000, 5_000, SvKind::Insertion),
+            StructuralVariant::new(1_000, 2_000, SvKind::Deletion),
+            StructuralVariant::new(3_000, 3_500, SvKind::Deletion),
+            StructuralVariant::new(20_000, 21_000, SvKind::Inversion),
+        ])
+        .color(SvKind::Deletion, "#123456");
+        let key = track.key(&region(), 0.1, &theme).unwrap();
+        let expected = Legend::new()
+            .line("deletion", "#123456")
+            .line("insertion", track.color_of(SvKind::Insertion, &theme));
+        assert_eq!(key.items(), expected.items());
+        let empty = Region::new("chr1", 6_000, 7_000).unwrap();
+        assert!(track.key(&empty, 0.1, &theme).is_none());
     }
 
     fn calls() -> Vec<StructuralVariant> {

@@ -434,7 +434,7 @@ pub fn mix(a: &str, b: &str, t: f64) -> String {
 }
 
 /// Reads a `#rrggbb` string, and nothing else.
-fn parse_hex(color: &str) -> Option<(u8, u8, u8)> {
+pub(crate) fn parse_hex(color: &str) -> Option<(u8, u8, u8)> {
     let hex = color.strip_prefix('#')?;
     if hex.len() != 6 {
         return None;

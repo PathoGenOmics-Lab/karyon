@@ -54,6 +54,7 @@
 use std::cmp::Ordering;
 
 use crate::track::genotype::{placeholder, Unread};
+use crate::track::variant::stands_at;
 use crate::{Association, Genotype, GenotypeSite, Region, Variant};
 
 use super::{columns, lines, number, ReadError};
@@ -144,6 +145,13 @@ pub fn variants(text: &str, region: &Region) -> Result<Vec<Variant>, ReadError> 
             // Skipped here and not taken out of the list, so a fraction given
             // per allele stays with its allele.
             if placeholder(alt) {
+                continue;
+            }
+            // What REF spells reaches the window, and this allele may still
+            // change none of it, as `GAAA` to `GA` changes nothing past its
+            // third base. No track would draw the call, and its class would
+            // be named in the key of one.
+            if stands_at(pos, reference, alt, region).is_none() {
                 continue;
             }
             let annotated = consequence(info, alt);
@@ -692,6 +700,11 @@ pub fn genotypes(
         // Kept by the rule `variants` keeps a row by, saturating as it does.
         let spelled = pos.saturating_add(reference.len().max(1) as u64);
         if pos >= region.end() || spelled <= region.start() {
+            continue;
+        }
+        let reaches =
+            |alt: &str| !placeholder(alt) && stands_at(pos, reference, alt, region).is_some();
+        if !region.contains(pos) && !alt.split(',').any(reaches) {
             continue;
         }
 
@@ -3079,6 +3092,26 @@ locus\t0.4
             1,
             "the same rule keeps the same rows"
         );
+    }
+
+    /// A row whose REF touches the window and whose alleles differ only
+    /// before it is no call of the window, though the same row's other allele
+    /// may be.
+    #[test]
+    fn an_allele_that_changes_nothing_in_the_window_is_left_out() {
+        let rows = "chr1\t97\t.\tCTTT\tGTTT\t.\t.\tAF=0.5\tGT\t0/1\t0/0\t1/1\n";
+        let region = Region::parse("chr1:100-200").unwrap();
+        assert!(variants(&cohort(rows), &region).unwrap().is_empty());
+        let read = genotypes(&cohort(rows), &region, None).unwrap();
+        assert!(read.sites.is_empty());
+        assert_eq!(read.records, 1);
+        let two = "chr1\t97\t.\tCTTT\tGTTT,C\t.\t.\tAF=0.5,0.25\tGT\t0/1\t0/0\t2/2\n";
+        let calls = variants(&cohort(two), &region).unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].value, Some(0.25));
+        assert_eq!(calls[0].category.as_deref(), Some("deletion"));
+        let read = genotypes(&cohort(two), &region, None).unwrap();
+        assert_eq!(read.sites.len(), 1);
     }
 
     /// The largest POS a file can write is one base from the top of the

@@ -412,7 +412,7 @@ pub(crate) fn parse(d: &str) -> Vec<Segment> {
 
 /// The cubic that draws the quadratic from (`x0`, `y0`) through the control
 /// point (`qx`, `qy`) to (`x`, `y`).
-fn raise(x0: f64, y0: f64, qx: f64, qy: f64, x: f64, y: f64) -> Segment {
+pub(crate) fn raise(x0: f64, y0: f64, qx: f64, qy: f64, x: f64, y: f64) -> Segment {
     Segment::Cubic(
         x0 + 2.0 / 3.0 * (qx - x0),
         y0 + 2.0 / 3.0 * (qy - y0),

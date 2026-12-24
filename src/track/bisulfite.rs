@@ -206,7 +206,8 @@ impl BisulfiteTrack {
         self
     }
 
-    /// Draws or hides the faint line along each molecule.
+    /// Draws or hides the faint line along each molecule, from the first site
+    /// it was read at to the last.
     ///
     /// It is what makes a row a molecule rather than a scatter of circles that
     /// happen to be level with each other.
@@ -371,9 +372,6 @@ impl Track for BisulfiteTrack {
         let rule = mix(ctx.theme.surface(), &ctx.theme.rule, 0.8);
         let name_size = (ctx.theme.font_size - 2.0).min(self.row_height);
 
-        let first = self.sites.iter().copied().min().unwrap_or(0);
-        let last = self.sites.iter().copied().max().unwrap_or(0);
-
         for (row, molecule) in self.molecules.iter().take(rows).enumerate() {
             let y = band.y + (row as f64 + 0.5) * self.row_height;
 
@@ -386,9 +384,20 @@ impl Track for BisulfiteTrack {
 
             if self.show_rule {
                 // The line is what makes a row a molecule rather than a scatter
-                // of circles that happen to be level with each other.
-                ctx.svg
-                    .line(ctx.scale.x(first), y, ctx.scale.x(last), y, &rule, 0.8);
+                // of circles that happen to be level with each other. It runs
+                // between the middles of its own first and last calls: across
+                // every site, it carried a molecule on over sites it was
+                // never read at.
+                let read: Vec<u64> = molecule
+                    .calls()
+                    .filter_map(|(site, _)| self.sites.get(site).copied())
+                    .collect();
+                if let (Some(&first), Some(&last)) = (read.iter().min(), read.iter().max()) {
+                    if first < last {
+                        let (from, to) = (ctx.scale.x_center(first), ctx.scale.x_center(last));
+                        ctx.svg.line(from, y, to, y, &rule, 0.8);
+                    }
+                }
             }
 
             for (site, position) in self.sites.iter().enumerate() {
@@ -594,6 +603,45 @@ mod tests {
             .to_svg();
         assert_eq!(with.matches("<line").count(), 4);
         assert_eq!(without.matches("<line").count(), 0);
+    }
+
+    /// The line of a molecule says how far it was read, so it ends in its own
+    /// first and last circles, and one read at a single site has none. Across
+    /// all the sites a molecule read at three of five looked read at the
+    /// other two, and the last circle stood past the end of the line.
+    #[test]
+    fn a_molecule_s_line_runs_between_its_own_first_and_last_calls() {
+        let rows = vec![
+            Molecule::covering("inner", [(1, true), (2, false), (3, true)]),
+            Molecule::covering("ends", [(0, true), (4, false)]),
+            Molecule::covering("one", [(2, true)]),
+            Molecule::covering("none", []),
+        ];
+        let region = Region::new("chr1", 0, 50).unwrap();
+        let svg = Figure::new(region)
+            .show_region_label(false)
+            .push(BisulfiteTrack::new(vec![0, 9, 19, 29, 49], rows))
+            .to_svg();
+        let values = |tag: &str, name: &str| -> Vec<f64> {
+            svg.split(tag)
+                .skip(1)
+                .map(|rest| {
+                    let from = rest.find(name).unwrap() + name.len();
+                    rest[from..from + rest[from..].find('"').unwrap()]
+                        .parse()
+                        .unwrap()
+                })
+                .collect()
+        };
+        let lines: Vec<(f64, f64)> = values("<line", " x1=\"")
+            .into_iter()
+            .zip(values("<line", " x2=\""))
+            .collect();
+        let mut circles = values("<circle", " cx=\"");
+        circles.sort_by(f64::total_cmp);
+        circles.dedup();
+        assert_eq!(circles.len(), 5, "a column for each site");
+        assert_eq!(lines, [(circles[1], circles[3]), (circles[0], circles[4])]);
     }
 
     #[test]

@@ -14,7 +14,7 @@
 //! enough to read.
 
 use crate::scale::Scale;
-use crate::style::{LinePattern, Symbol};
+use crate::style::{scale_numbers, LinePattern, Symbol};
 use crate::svg::{text_exact, text_rounded, text_width, Anchor};
 use crate::theme::{mix, Theme};
 use crate::track::axis::group_thousands;
@@ -694,24 +694,17 @@ impl SelectionTrack {
             ctx.theme.tokens.hairline,
         );
         let bound = |past: bool, at: &'static str| if past { at } else { "" };
+        let [saturation] = scale_numbers([self.saturation]);
         self.axis_text(
             ctx,
             top + ctx.px(6.0),
-            &format!(
-                "ω {}{}",
-                bound(any_high, "≥ "),
-                text_rounded(self.saturation, 1)
-            ),
+            &format!("ω {}{saturation}", bound(any_high, "≥ ")),
         );
         self.axis_text(ctx, mid + ctx.px(3.0), "ω 1");
         self.axis_text(
             ctx,
             top + height,
-            &format!(
-                "{}1/{}",
-                bound(any_low, "≤ "),
-                text_rounded(self.saturation, 1)
-            ),
+            &format!("{}1/{saturation}", bound(any_low, "≤ ")),
         );
 
         for site in &self.sites {

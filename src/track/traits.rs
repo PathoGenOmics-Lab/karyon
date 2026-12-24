@@ -57,6 +57,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::read::sheet::Sheet;
+use crate::style::Precision;
 use crate::svg::{fit_text, fit_text_shrinking, Anchor};
 use crate::theme::{contrast_ink, mix, Theme};
 use crate::track::legend::Legend;
@@ -523,6 +524,13 @@ pub(crate) struct TraitDomain {
 }
 
 impl TraitDomain {
+    /// The range's two ends as a key writes them: three decimals, and more
+    /// where the two are nearer than that.
+    fn ends(&self) -> [String; 2] {
+        let precision = Precision::of(&[self.minimum, self.maximum]).at_least(3);
+        [precision.write(self.minimum), precision.write(self.maximum)]
+    }
+
     /// The same, with `levels` dealt the palette first, in that order, from
     /// its colour `first` on, each the next colour `taken` leaves.
     fn ordered<'a>(
@@ -783,13 +791,8 @@ pub(crate) fn key_entries(
             // `Legend::ramp` takes them in. They were the other way round
             // once, so the ramp was painted with `fill="2015.17"` and
             // labelled with two colour codes.
-            legend.ramp(
-                label,
-                theme.muted.clone(),
-                theme.accent.clone(),
-                crate::svg::text_rounded(domain.minimum, 3),
-                crate::svg::text_rounded(domain.maximum, 3),
-            )
+            let [low, high] = domain.ends();
+            legend.ramp(label, theme.muted.clone(), theme.accent.clone(), low, high)
         }
         (TraitScale::Categorical, TraitStyle::Symbol) => {
             domain
@@ -1411,14 +1414,11 @@ impl Traits {
     #[must_use]
     pub fn ramp_ends(&self, column: &TraitColumn) -> (String, String) {
         let domain = self.domain(column, STRIP_LEVELS);
+        let [low, high] = domain.ends();
         if domain.maximum <= domain.minimum {
-            let one = crate::svg::text_rounded(domain.minimum, 3);
-            return (one.clone(), one);
+            return (low.clone(), low);
         }
-        (
-            crate::svg::text_rounded(domain.minimum, 3),
-            crate::svg::text_rounded(domain.maximum, 3),
-        )
+        (low, high)
     }
 
     /// The levels and the range one column covers over every row named here,

@@ -29,12 +29,16 @@
 
 use std::fmt::Write as _;
 
+use crate::region::Region;
 use crate::scale::Scale;
 use crate::svg::{num, text_width, Anchor};
 use crate::theme::{mix, Theme};
 use crate::track::axis::group_thousands;
 use crate::track::feature::{span_label, strand_label};
 use crate::track::{DrawContext, Strand, Track};
+
+/// How thick a connector that runs forward along the reference is drawn.
+const FORWARD_STROKE: f64 = 1.0;
 
 /// One alignment of one read.
 ///
@@ -221,6 +225,7 @@ pub struct SplitReadTrack {
     show_names: bool,
     ramp: bool,
     color: Option<String>,
+    footnotes: Vec<String>,
 }
 
 impl SplitReadTrack {
@@ -235,7 +240,17 @@ impl SplitReadTrack {
             show_names: true,
             ramp: true,
             color: None,
+            footnotes: Vec::new(),
         }
+    }
+
+    /// Adds a sentence the figure writes under the band, for what a reader of
+    /// the figure has to know to read the molecules right: how many others
+    /// have a piece on another sequence and are not among the rows. See
+    /// [`Track::footnotes`].
+    pub fn footnote(mut self, sentence: impl Into<String>) -> Self {
+        self.footnotes.push(sentence.into());
+        self
     }
 
     /// Sets the text shown in the left gutter.
@@ -303,6 +318,37 @@ impl SplitReadTrack {
             .count()
     }
 
+    /// How far a connector's control point stands off the row it leaves.
+    ///
+    /// Two thirds of the gap between rows and a little more with the height of
+    /// the row, so the arch over one row and the dip under the one before it
+    /// share the gap without either reaching the other's bars.
+    fn reach(&self) -> f64 {
+        let reach = (self.row_gap * 0.7).min(self.row_height * 0.9);
+        reach + (reach + self.row_height / 2.0) * 0.15
+    }
+
+    /// Room kept over the first row for the arch of its forward junctions.
+    ///
+    /// Every row after it has the gap above it to arch into. The first had the
+    /// edge of the band, and the clip took the whole of the line: a figure of
+    /// one molecule showed its two segments and nothing joining them. A first
+    /// row with no junction to arch over needs no room.
+    fn headroom(&self) -> f64 {
+        let arches = self.reads.first().is_some_and(|read| {
+            read.segments
+                .windows(2)
+                .any(|pair| pair[1].entry() >= pair[0].exit())
+        });
+        if arches {
+            // A quadratic curve rises half way to its control point, and half
+            // the stroke lies past that.
+            (self.reach() / 2.0 + FORWARD_STROKE / 2.0).ceil()
+        } else {
+            0.0
+        }
+    }
+
     /// Where a segment sits along its read, from 0 at the 5' end to 1 at the 3'.
     ///
     /// Read spans are used when they were given, and the segment order stands in
@@ -333,12 +379,16 @@ impl Track for SplitReadTrack {
         "reads aligned in pieces"
     }
 
+    fn footnotes(&self, _region: &Region, _px_per_bp: f64, _theme: &Theme) -> Vec<String> {
+        self.footnotes.clone()
+    }
+
     fn height(&self, _scale: &Scale) -> f64 {
         if self.reads.is_empty() {
             return self.row_height;
         }
         let rows = self.reads.len() as f64;
-        rows * self.row_height + (rows - 1.0) * self.row_gap + 12.0
+        self.headroom() + rows * self.row_height + (rows - 1.0) * self.row_gap + 12.0
     }
 
     fn label(&self) -> Option<&str> {
@@ -373,9 +423,10 @@ impl Track for SplitReadTrack {
             .clone()
             .unwrap_or_else(|| theme.color(0).to_string());
         let pitch = self.row_height + self.row_gap;
+        let first = band.y + self.headroom();
 
         for (row, read) in self.reads.iter().enumerate() {
-            let top = band.y + row as f64 * pitch;
+            let top = first + row as f64 * pitch;
             if top > band.bottom() {
                 break;
             }
@@ -423,11 +474,10 @@ impl SplitReadTrack {
             // Forward junctions arch over the row and backward ones dip under
             // it, into the gap the row pitch reserves. The direction of travel
             // is then readable without following the colour ramp.
-            let reach = (self.row_gap * 0.7).min(h * 0.9);
-            let apex = if backwards {
-                mid + h / 2.0 + reach
+            let (edge, control) = if backwards {
+                (top + h, top + h + self.reach())
             } else {
-                top - reach
+                (top, top - self.reach())
             };
             let ink = if backwards {
                 mix(base, "#000000", 0.35)
@@ -437,14 +487,14 @@ impl SplitReadTrack {
             let d = format!(
                 "M {} {} Q {} {} {} {}",
                 num(x0),
-                num(if backwards { mid + h / 2.0 } else { top }),
+                num(edge),
                 num((x0 + x1) / 2.0),
-                num(apex + (apex - mid) * 0.15),
+                num(control),
                 num(x1),
-                num(if backwards { mid + h / 2.0 } else { top }),
+                num(edge),
             );
-            ctx.svg
-                .path_stroked(&d, &ink, if backwards { 1.4 } else { 1.0 });
+            let width = if backwards { 1.4 } else { FORWARD_STROKE };
+            ctx.svg.path_stroked(&d, &ink, width);
             let _ = index;
         }
 
@@ -586,7 +636,7 @@ fn row_rect(track: &SplitReadTrack, band: crate::track::Rect, row: usize) -> cra
     let pitch = track.row_height + track.row_gap;
     crate::track::Rect {
         x: band.x,
-        y: band.y + row as f64 * pitch,
+        y: band.y + track.headroom() + row as f64 * pitch,
         w: band.w,
         h: track.row_height,
     }
@@ -596,7 +646,6 @@ fn row_rect(track: &SplitReadTrack, band: crate::track::Rect, row: usize) -> cra
 mod tests {
     use super::*;
     use crate::figure::Figure;
-    use crate::region::Region;
 
     fn scale(start: u64, end: u64) -> Scale {
         Scale::new(&Region::new("chr", start, end).unwrap(), 0.0, 900.0)
@@ -685,6 +734,67 @@ mod tests {
             "the hop to 9 kb is out of view"
         );
         assert_eq!(track.not_in_view(&scale(500_000, 600_000)), 3);
+    }
+
+    /// The arch of the first row is inside the clip. It started at the top of
+    /// the band and rose from there, so a figure of one molecule drew its two
+    /// segments and nothing that joined them.
+    #[test]
+    fn every_connector_lies_inside_the_band() {
+        let forward = SplitRead::new(vec![
+            SplitSegment::new(100, 140, Strand::Forward),
+            SplitSegment::new(500, 560, Strand::Forward),
+        ]);
+        let backward = SplitRead::new(vec![
+            SplitSegment::new(600, 640, Strand::Forward),
+            SplitSegment::new(200, 260, Strand::Forward),
+        ]);
+        let attribute = |tag: &str, name: &str| -> f64 {
+            let (_, rest) = tag.split_once(&format!(" {name}=\"")).unwrap();
+            rest.split('"').next().unwrap().parse().unwrap()
+        };
+        for reads in [
+            vec![forward.clone()],
+            vec![backward.clone()],
+            vec![forward.clone(), forward.clone(), backward.clone()],
+            vec![backward, forward],
+        ] {
+            let molecules = reads.len();
+            for (row_height, row_gap) in [(13.0, 7.0), (4.0, 2.0), (30.0, 24.0)] {
+                let track = SplitReadTrack::new(reads.clone())
+                    .row_height(row_height)
+                    .row_gap(row_gap);
+                let svg = Figure::new(Region::new("chr1", 0, 1_000).unwrap())
+                    .push(track)
+                    .to_svg();
+                let (_, clip) = svg.split_once("<clipPath").unwrap();
+                let (_, clip) = clip.split_once("<rect").unwrap();
+                let clip = clip.split('>').next().unwrap();
+                let top = attribute(clip, "y");
+                let bottom = top + attribute(clip, "height");
+                let mut joined = 0;
+                for path in svg.split("<path d=\"M ").skip(1) {
+                    let numbers: Vec<f64> = path
+                        .split('"')
+                        .next()
+                        .unwrap()
+                        .split_whitespace()
+                        .filter_map(|word| word.parse().ok())
+                        .collect();
+                    let [_, from, _, control, _, _] = numbers[..] else {
+                        continue;
+                    };
+                    joined += 1;
+                    // As far as a quadratic curve goes, and half its stroke.
+                    let furthest = (from + control) / 2.0;
+                    assert!(
+                        furthest - 0.5 >= top && furthest + 0.7 <= bottom,
+                        "a connector reaches {furthest} of a band from {top} to {bottom}"
+                    );
+                }
+                assert_eq!(joined, molecules, "{svg}");
+            }
+        }
     }
 
     #[test]

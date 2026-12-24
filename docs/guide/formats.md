@@ -609,9 +609,10 @@ NC_045512.2  21990  .   TTTA  T    500   PASS    DP=40
       larger than 8 MB. A larger one ranks the calls in view, those of every
       panel together.
     - With `--color`, the four shapes are dealt to the consequences in view.
-- **Reach**: a call is kept when what REF spells touches the window, not only
-  its first base, since a deletion is written one base to the left of what it
-  removes.
+- **Reach**: a call is kept when it changes a base of the window, not only when
+  its `POS` is in it, since a deletion is written one base to the left of what
+  it removes. Such a call is drawn at the window's first base, and its tooltip
+  gives the `POS` it was written at.
 - **Alleles**: each call keeps REF and its own ALT, which its tooltip writes
   after its place, `761,139 C>T`, and which a figure zoomed to a letter a base
   writes beside its head where there is room.
@@ -677,7 +678,8 @@ chrA    321687  bnd_W  T    T[chrA:323457[  6     PASS    SVTYPE=BND;MATEID=bnd_
 | Ignored | 6 QUAL, 7 FILTER, 9 onwards |
 | Coordinates | `POS` is the base before the event and `END` its last base, so both pass through unchanged: the deletion above covers 321,683 to 321,887 counted from 1 |
 | With an index | read whole all the same: an arc is drawn from the lower of its two breakends, which lies outside a window the arc crosses |
-| Skipped | rows with no symbolic allele and no `SVTYPE`; classes with no glyph, such as `<CNV>`; a breakend whose mate is on another sequence, and a single breakend; the second record of a breakend pair |
+| Skipped | rows with no symbolic allele and no `SVTYPE`; the second record of a breakend pair |
+| Not drawn, and said under the band | classes with no glyph, such as `<CNV>`; a breakend whose mate is on another sequence, and a single breakend |
 | Missing | an `SVLEN` or `END` of `.`, the missing value, is no length, as a key that is not there is none |
 | Refused | fewer than 8 columns; an SVLEN and END that disagree; a symbolic call with neither; a call that covers no bases; an end before its start |
 
@@ -857,8 +859,10 @@ and quotes taken off. A table with no header names its samples by their column,
 `column 4` onwards. An empty cell, `.` and `NA` are missing, as in the matrix
 table. `--relative` divides each sample by its own median over the windows
 drawn, so 1× is its usual value, and reads it either side of 1×, a loss in one
-hue and a gain in the other; `--center` reads the values either side of a
-value of its own, as `--center 0` for a log ratio.
+hue and a gain in the other. A sample whose median is 0, as one with no reads
+over most of the windows, has no usual value to be divided by: its row is
+drawn as missing, and the figure names it under the band. `--center` reads the
+values either side of a value of its own, as `--center 0` for a log ratio.
 
 The long form, one sample of one window to a row, is read too: a sequence, a
 start and an end, then the sample and its value.
@@ -918,7 +922,7 @@ pos1     pos2     score
 | Read by | `--pairs`, and `--ld` after `--manhattan`; `read::pairs::pairs` |
 | Columns | PLINK: `BP_A` and `BP_B`, the value as `R2`, `R` or `DP`, the sequences as `CHR_A` and `CHR_B`. PLINK 2: `POS_A` and `POS_B`, the value as `UNPHASED_R2`, `PHASED_R2` or their `R`, the sequences as `CHROM_A` and `CHROM_B`, under a header behind a `#`. BEDPE: `chrom1 start1 end1 chrom2 start2 end2`, and the first number after them as the value, 1 where there is none. A table: two positions (`pos1` and `pos2`, `site_a` and `site_b`, `bp_a` and `bp_b`), a value (`r2`, `score`, `count`, `weight`, `value`) and a sequence (`chrom`) where there is one; three columns with no header are two positions and a value |
 | Coordinates | PLINK, PLINK 2 and a table: 1-based. BEDPE: 0-based, half-open |
-| Skipped | a pair with either place on another sequence |
+| Not drawn | a pair with either place on another sequence, which `--pairs` says under the band where the other place is in the window |
 | Refused | a header with no two columns of positions; a position of 0; a BEDPE row of fewer than six columns |
 
 Tabs, commas or runs of spaces separate the columns. An empty value, `.`, `NA`
@@ -1301,7 +1305,8 @@ r1  2064  chr1  3001  60  50M50S  *  0  0  *  *  SA:Z:chr1,1001,+,50M50S,60,0;
 | Read by | `--split-reads`; `read::split::reads` |
 | Columns | 1 QNAME (the row's name), 2 FLAG, 3 RNAME, 4 POS, 5 MAPQ, 6 CIGAR, and the `SA:Z:` tag: `rname,pos,strand,CIGAR,mapQ,NM` for each other piece |
 | Coordinates | 1-based, both in column 4 and inside the tag |
-| Skipped | secondary and supplementary records, whose pieces are already in the primary's tag; records with `*` for RNAME; reads in one piece; reads with a piece on another sequence; reads whose pieces disagree about the molecule's length |
+| Skipped | secondary and supplementary records, whose pieces are already in the primary's tag; records with `*` for RNAME; reads in one piece |
+| Not drawn, and said under the band | reads with a piece on another sequence; reads whose pieces disagree about the molecule's length |
 | Refused | fewer than 11 columns; a POS of 0; a MAPQ above 255; an SA entry of fewer than five fields, or with a strand other than `+` or `-`; a CIGAR that will not parse or covers no reference bases |
 
 Each molecule's pieces come from its primary line and that line's tag, so a

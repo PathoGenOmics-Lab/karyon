@@ -497,8 +497,10 @@ let depth = CoverageTrack::new(start, values).axis(axis);
 - **A pinned end is taken literally.** Pin the same `range` on figures that will
   be compared.
 - **`AxisFormat::Auto`**, the default, writes compact values with `k` and `M`
-  suffixes. `Fixed(places)` and `Percent(places)` make the unit explicit;
-  `Percent` shows a fraction as a percentage.
+  suffixes, and with the decimals the step between two ticks needs, so 0.025 is
+  not 0.03; past the fourth decimal it writes `5e-5`. `Fixed(places)` and
+  `Percent(places)` make the unit explicit; `Percent` shows a fraction as a
+  percentage.
 
 A `ReferenceLine::new(value)` starts with no label, `Emphasis::Muted` and
 `LinePattern::Dashed`. It is drawn with the stroke width of its emphasis, in the

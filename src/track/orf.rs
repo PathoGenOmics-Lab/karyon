@@ -30,6 +30,8 @@
 //! the reverse frames are the reverse frames of that region, which is what a
 //! reader assumes and what every ORF finder does.
 
+use std::collections::BTreeMap;
+
 use crate::scale::Scale;
 use crate::svg::{text_width, Anchor};
 use crate::theme::{mix, wash, Theme};
@@ -389,6 +391,31 @@ fn push_orf(orfs: &mut Vec<Orf>, start: u64, end: u64, frame: i8, min_codons: u6
     }
 }
 
+/// How many marks a pixel wide each pixel column of each lane holds, for one
+/// to be drawn in it.
+struct Columns(BTreeMap<(i64, i8), usize>);
+
+impl Columns {
+    /// The columns `marks` fall in, each an x and a frame.
+    fn of(marks: &[(f64, i8)]) -> Self {
+        let mut held = BTreeMap::new();
+        for (x, frame) in marks {
+            *held.entry((x.round() as i64, *frame)).or_insert(0) += 1;
+        }
+        Columns(held)
+    }
+
+    /// Where the mark at `x` is drawn, or `None` where its column has one
+    /// already: where it is, alone in its column, and on the column's own x
+    /// where it stands for several, since the first of each at its own
+    /// fraction of a pixel left gaps between columns that are full.
+    fn take(&mut self, x: f64, frame: i8) -> Option<f64> {
+        let column = x.round();
+        let held = self.0.remove(&(column as i64, frame))?;
+        Some(if held == 1 { x } else { column })
+    }
+}
+
 impl Track for OrfTrack {
     fn noun(&self) -> &str {
         "the six reading frames"
@@ -437,9 +464,29 @@ impl Track for OrfTrack {
 
         // Stops first, so an open frame is drawn between them rather than over
         // them: the ticks are what bound it.
-        for (position, frame) in self.stops() {
+        //
+        // One to a pixel column of a lane, as the ticks of a variant track
+        // are: a tick carries no height and no tooltip, so a second one in
+        // its column adds a line to the document and nothing to the picture.
+        // A megabase holds ninety-four thousand stops and the six lanes of
+        // eight hundred pixels have four thousand eight hundred columns, and a
+        // bacterial genome was drawn in forty-two megabytes.
+        //
+        // And none past the ends of the band, where a sequence longer than
+        // the window has the rest of its own.
+        let off = |from: f64, to: f64| to < band.x || from > band.right();
+        let stops: Vec<(f64, i8)> = self
+            .stops()
+            .into_iter()
+            .map(|(position, frame)| (ctx.scale.x_center(position.saturating_add(1)), frame))
+            .filter(|(x, _)| !off(x - 0.5, x + 0.5))
+            .collect();
+        let mut columns = Columns::of(&stops);
+        for (x, frame) in stops {
+            let Some(x) = columns.take(x, frame) else {
+                continue;
+            };
             let top = self.lane(frame, band.y);
-            let x = ctx.scale.x_center(position.saturating_add(1));
             let color = if frame < 0 { &reverse } else { &forward };
             ctx.svg.rect(
                 x - 0.5,
@@ -450,15 +497,37 @@ impl Track for OrfTrack {
             );
         }
 
-        for orf in self.orfs() {
+        // The wash and the edge around it are one open frame and answer a
+        // pointer once. Floored to a pixel from less than one it is a mark
+        // nobody can rest on, so it goes unnamed, and with no name and one
+        // width it is a tick, folded as one.
+        let pointable = |orf: &Orf| ctx.scale.x(orf.end) - ctx.scale.x(orf.start) >= 1.0;
+        let orfs: Vec<Orf> = self
+            .orfs()
+            .into_iter()
+            .filter(|orf| {
+                let x0 = ctx.scale.x(orf.start);
+                !off(x0, ctx.scale.x(orf.end).max(x0 + 1.0))
+            })
+            .collect();
+        let slivers: Vec<(f64, i8)> = orfs
+            .iter()
+            .filter(|orf| !pointable(orf))
+            .map(|orf| (ctx.scale.x(orf.start), orf.frame))
+            .collect();
+        let mut columns = Columns::of(&slivers);
+        for orf in orfs {
             let top = self.lane(orf.frame, band.y);
-            let x0 = ctx.scale.x(orf.start);
+            let pointable = pointable(&orf);
+            let mut x0 = ctx.scale.x(orf.start);
+            if !pointable {
+                let Some(x) = columns.take(x0, orf.frame) else {
+                    continue;
+                };
+                x0 = x;
+            }
             let x1 = ctx.scale.x(orf.end).max(x0 + 1.0);
             let color = if orf.is_reverse() { &reverse } else { &forward };
-            // The wash and the edge around it are one open frame and answer a
-            // pointer once. Floored to a pixel from less than one it is a mark
-            // nobody can rest on, so it goes unnamed.
-            let pointable = ctx.scale.x(orf.end) - x0 >= 1.0;
             if pointable {
                 ctx.svg.begin_titled(&orf_title(&orf));
             }
@@ -765,6 +834,19 @@ mod tests {
         }
     }
 
+    /// The mark of several stops stands on its column, and the mark of one
+    /// where the stop is.
+    #[test]
+    fn a_mark_alone_in_its_column_stays_where_it_is() {
+        let marks = [(10.4, 1), (9.7, 1), (10.4, 2), (11.6, 1)];
+        let mut columns = Columns::of(&marks);
+        let drawn: Vec<Option<f64>> = marks
+            .iter()
+            .map(|(x, frame)| columns.take(*x, *frame))
+            .collect();
+        assert_eq!(drawn, [Some(10.0), None, Some(10.4), Some(11.6)]);
+    }
+
     #[test]
     fn a_stop_tick_is_not_worth_a_tooltip() {
         // A stop is one pixel wide, there is nothing there to point at, and
@@ -785,6 +867,70 @@ mod tests {
             .to_svg();
         assert_eq!(svg.matches("<title>").count(), orfs, "{svg}");
         assert_eq!(svg.matches("<g").count(), svg.matches("</g>").count());
+    }
+
+    /// Past a pixel a codon the stops of a lane land on each other, and so do
+    /// the open frames under a pixel wide. One is drawn to a column of a lane,
+    /// every column that held one still holds one, and where the stops are
+    /// apart every one of them is drawn.
+    #[test]
+    fn marks_fold_onto_their_pixel_column() {
+        // A linear congruential sequence: every codon turns up, at random.
+        let mut state = 7u32;
+        let seq: Vec<u8> = (0..240_000)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                b"ACGT"[(state >> 24) as usize % 4]
+            })
+            .collect();
+        // Each mark's column and lane, by its left edge and its top.
+        let marks = |svg: &str, height: &str| -> Vec<(i64, String)> {
+            svg.split("<rect ")
+                .filter(|rect| rect.contains(&format!("width=\"1\" height=\"{height}\"")))
+                .map(|rect| {
+                    let value = |name: &str| {
+                        let from = rect.find(name).unwrap() + name.len();
+                        rect[from..from + rect[from..].find('"').unwrap()].to_string()
+                    };
+                    let x: f64 = value("x=\"").parse().unwrap();
+                    ((x + 0.5).round() as i64, value(" y=\""))
+                })
+                .collect()
+        };
+        let drawn = |track: OrfTrack, end: u64| {
+            Figure::new(region(end))
+                .show_region_label(false)
+                .push(track.lane_height(9.0))
+                .to_svg()
+        };
+        let track = || OrfTrack::new(0, seq.clone());
+
+        let distinct = |marks: &[(i64, String)]| {
+            let columns: std::collections::BTreeSet<_> = marks.iter().collect();
+            columns.len()
+        };
+
+        // Five stops to a column of a lane, and no open frame of the 5,000
+        // codons asked for, so the ticks are all there is.
+        let stops = track().stops();
+        let ticks = marks(&drawn(track().min_codons(5_000), 240_000), "9");
+        assert_eq!(ticks.len(), distinct(&ticks), "two ticks in one column");
+        assert!(stops.len() > 4 * ticks.len(), "{}", stops.len());
+        let last = ticks.iter().map(|(column, _)| *column).max().unwrap();
+        let first = ticks.iter().map(|(column, _)| *column).min().unwrap();
+        let room = 6 * usize::try_from(last - first + 1).unwrap();
+        assert!(ticks.len() * 100 > room * 97, "{} of {room}", ticks.len());
+
+        // Open frames of eight codons, none a pixel wide, fold the same way:
+        // a column of a lane holds one of them and one tick at the most.
+        let short = marks(&drawn(track().min_codons(8), 240_000), "9");
+        assert!(track().min_codons(8).orfs().len() > ticks.len());
+        assert!(short.len() > ticks.len() && short.len() <= 2 * distinct(&short));
+
+        // Zoomed in, each stop of the window is a tick of its own.
+        let near = marks(&drawn(track().min_codons(5_000), 300), "9");
+        let inside = stops.iter().filter(|(at, _)| at + 1 < 300).count();
+        assert_eq!(near.len(), inside);
     }
 
     #[test]

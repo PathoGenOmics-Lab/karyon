@@ -44,7 +44,10 @@
 //! made against: [`text_width`](crate::svg::text_width) is never narrower
 //! than Liberation Sans, nor the strong measure than Liberation Sans Bold,
 //! for printable ASCII and the characters beyond it karyon writes, and each
-//! label is anchored with the widths of the face that draws it. Characters
+//! label is anchored with the widths of the face that draws it. A letter
+//! stretched past six times its size, as those of a logo's flattest columns
+//! are, is painted as its outline over the same text drawn invisibly, since
+//! some readers draw nothing for text stretched that far. Characters
 //! none of the faces has are drawn as question marks and named in
 //! [`Pdf::notes`].
 //!

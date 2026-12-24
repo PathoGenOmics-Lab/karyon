@@ -2022,6 +2022,85 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of linkage was cut at its last `BP_A`. `--circular`'s refusal names the
   reach it means, and `samtools depth`'s third column, a depth, is no longer
   taken for a position.
+- The numbers of a scale and of a key say the values they stand at, with the
+  decimals the step between them needs. Every one was rounded to two, so
+  windows of nucleotide diversity up to 0.004 were read against `0`, `0` and
+  `0`, ticks at 0.025 and 0.075 were labelled `0.03` and `0.08`, a scale of 0,
+  0.005 and 0.01 said `0.01` twice, and a heatmap of Fst had a key from `0` to
+  `0`. They read `-0.004`, `0` and `0.004`, `0.025` and `0.075`, and `0` to
+  `0.004` now, and a scale under 0.0001 is written `5e-5`. The key of a matrix,
+  of pairs and of a column of traits, the cap of a selection track's ω, the
+  alert a surveillance panel names and the median a circle's key gives are
+  written the same way. A number that needed two decimals or fewer is the one
+  it was.
+- The line joining the first molecule of a split-read track to its next segment
+  is drawn. It arches over its row, and the first row sat at the very top of
+  the band, so the whole of the arch was cut off: a figure of one molecule
+  showed its two segments and nothing between them. The band is a few pixels
+  taller where the first molecule has a junction that runs forward.
+- A depth of nought all across the window, as a deleted region has or a BAM
+  with no read there, is drawn as one: the profile along the foot of its band,
+  with the `0` it stands at beside it. Such a band held nothing but the rule
+  under it, as a band where nothing was measured does, so a sample that had
+  lost the region looked like a track that had failed to draw.
+- A deletion whose first base gone is the first of the window is drawn, by
+  `VariantTrack` at that base and by `GenotypeTrack` as a cell there. A VCF
+  anchors it one base to the left, so over chr1:21-23 a call at 20 taking just
+  those three bases was read, named in the key and measured on the axis, and no
+  mark was drawn for it; a sample homozygous for it had an empty row. A call
+  whose REF reaches the window but whose own allele changes nothing in it is
+  left out of the key as well.
+- A breakend whose mate is on another sequence, a call of a class with no
+  glyph, as `<CNV>`, and a split read or a pair that reaches another sequence
+  are said under the band, as `1 breakend joined to chr2 and 1 CNV call are not
+  drawn`, and on standard error for a circle. They were left out without a
+  word, and where the window held nothing else the command refused with `no
+  structural calls in chr1:1-1000, though the file holds 2` for calls inside
+  it; the refusal now says what the window holds. `StructuralTrack`,
+  `SplitReadTrack` and `PairTrack` take a `footnote`, and
+  `read::structural::Calls` and `read::split::SplitReads` count what they leave
+  out in the window alone and name the sequences it reaches. A panel of several
+  places with no structural call or split read in it says so in its band, as
+  other tracks do, where it refused the whole figure.
+- A figure with `--structural` on the command line has a key to the classes it
+  draws, deletion, duplication, inversion, translocation and insertion, in the
+  colours of their arcs, as a circle of the same calls had: along a sequence
+  only a tooltip named them, which a PDF does not carry. `StructuralTrack`
+  answers `Track::key` with the classes in view.
+- `--dynseq` draws a soft-masked base, which a reference from UCSC or Ensembl
+  writes in lower case, as the capital it is. The letter is sized by the height
+  of a capital, so an `a` stood a quarter short of its score and a `g` hung
+  below it.
+- A missing cell of a matrix or a heatmap is a plain grey, and the key says
+  `missing` where one is in view. It was a tint of the page all but the colour
+  of a cell of 0, on the light page and the dark, so a sample that was never
+  typed read as one that was, and did not carry the allele.
+  `MatrixTrack::missing_color` still sets it.
+- `--heatmap --relative` draws a sample whose median is 0 as missing, and names
+  it under the band. It has no usual depth to be divided by, and was drawn as
+  its raw depths on the key of multiples: its zeros as full losses, a depth of
+  5 as a gain of 5×, and the key ended at `5×`, which paled every gain of the
+  other samples. A table with no other sample is refused, saying so.
+  `MatrixTrack` takes a `footnote`.
+- The PDF of a sequence logo keeps the letters of its flattest columns in every
+  reader. A letter a few pixels tall and as wide as its column was text
+  stretched twenty or thirty times, which poppler, and so Evince, Okular and
+  `pdftoppm`, draws as nothing: the column was empty, where the SVG,
+  Ghostscript and macOS drew it. Stretched past six times its size a letter is
+  painted as its outline now, and its text is still there to be searched and
+  copied. The letters of `--dynseq` are written the same way.
+- `--orfs` over a long stretch draws one stop to a pixel column of each lane,
+  and one mark for the open frames less than a pixel wide, as a track of
+  variant ticks does. Every stop was a mark of its own, nineteen of twenty of
+  them over another: a megabase came to 9.7 MB of SVG and is 1.1 MB, and a
+  genome of 4.4 megabases, 42 MB before, is 1.1 MB too. `OrfTrack` draws none
+  of what lies outside the window, either, where it is given more sequence than
+  the window holds.
+- The line along a molecule of a bisulfite track runs from the first site the
+  molecule was read at to the last, circle to circle. Every row had the same
+  line, across every site in view, so a molecule read at three sites looked as
+  long as one read at all of them, and the line stopped half a base short of
+  the last circle.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn
