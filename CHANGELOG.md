@@ -2252,6 +2252,12 @@ list of what was added.
 
 ### Fixed
 
+- The blocks of `--clades` are drawn on the rows of the taxa that carry them when
+  the track has a sample sheet. They were left where they stand without one, 52
+  pixels higher, over other taxa. Names beside narrow blocks no longer overprint
+  each other, and the ones with no room are counted.
+- The count of the sequences a genome's bar has no room to name is not written
+  over the names of the last ones.
 - The depth of a BAM over a window longer than eight million bases is pooled as
   its reads go by, so memory no longer grows with the window or the depth. A
   chromosome of 248 million bases at thirty-fold draws in 22 MB; one of fifty

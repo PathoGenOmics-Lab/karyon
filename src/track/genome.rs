@@ -106,20 +106,66 @@ impl GenomeTrack {
 
     /// How many sequence names fit at this scale, and how many did not.
     pub fn named(&self, scale: &Scale, theme: &Theme) -> (usize, usize) {
-        if !self.show_names {
-            return (0, self.genome.len());
-        }
+        let length = self.genome.spans().last().map_or(0, |(_, _, end)| *end);
+        let (written, _) = self.written(scale, theme, scale.x(length));
+        let named = written.iter().filter(|written| **written).count();
+        (named, written.len() - named)
+    }
+
+    /// Which names are written, and what is said of the others at the right
+    /// end of the bar, which ends at `right`.
+    ///
+    /// The count lies over the last blocks, so a name it would cover is left
+    /// out and counted with the rest. Where the whole sentence would cover one,
+    /// the number alone is written, over fewer.
+    fn written(&self, scale: &Scale, theme: &Theme, right: f64) -> (Vec<bool>, Option<String>) {
         let size = theme.font_size - 1.0;
-        let mut written = 0usize;
-        for (name, start, end) in self.genome.spans() {
-            let width = scale.x(end) - scale.x(start);
-            if width >= text_width(name, size) + self.min_name_width {
-                written += 1;
-            }
+        let spans = self.genome.spans();
+        if !self.show_names {
+            return (vec![false; spans.len()], None);
         }
-        (written, self.genome.len() - written)
+        // Where each name that its block has room for ends.
+        let ends: Vec<Option<f64>> = spans
+            .iter()
+            .map(|(name, start, end)| {
+                let (x0, x1) = (scale.x(*start), scale.x(*end));
+                let width = text_width(name, size);
+                (x1 - x0 >= width + self.min_name_width).then_some((x0 + x1 + width) / 2.0)
+            })
+            .collect();
+        let unnamed = ends.iter().filter(|end| end.is_none()).count();
+        if unnamed == 0 {
+            return (vec![true; ends.len()], None);
+        }
+        let clear = |note: &str| right - 2.0 * NOTE_INSET - text_width(note, size - 1.0);
+        let under = |note: &str| {
+            ends.iter()
+                .flatten()
+                .filter(|end| **end > clear(note))
+                .count()
+        };
+        let whole = format!("+{unnamed} unlabelled");
+        if under(&whole) == 0 {
+            return (ends.iter().map(Option::is_some).collect(), Some(whole));
+        }
+        // A longer number may cover one more name, which makes it no shorter.
+        let mut count = unnamed;
+        let mut note = format!("+{count}");
+        while unnamed + under(&note) > count {
+            count = unnamed + under(&note);
+            note = format!("+{count}");
+        }
+        let edge = clear(&note);
+        let written = ends
+            .iter()
+            .map(|end| end.is_some_and(|end| end <= edge))
+            .collect();
+        (written, Some(note))
     }
 }
+
+/// How far inside the end of the bar the count of unwritten names stands.
+const NOTE_INSET: f64 = 4.0;
 
 impl Track for GenomeTrack {
     fn noun(&self) -> &str {
@@ -152,6 +198,7 @@ impl Track for GenomeTrack {
         let bar = self.height.min(band.h);
         let top = band.y + (band.h - bar) / 2.0;
 
+        let (written, note) = self.written(ctx.scale, ctx.theme, band.right());
         for (index, (name, start, end)) in self.genome.spans().into_iter().enumerate() {
             let x0 = ctx.scale.x(start);
             let x1 = ctx.scale.x(end).max(x0 + 0.5);
@@ -170,7 +217,7 @@ impl Track for GenomeTrack {
             ctx.svg
                 .rect(x0, top, x1 - x0, bar, &shades[index % shades.len()]);
 
-            if self.show_names && x1 - x0 >= text_width(name, size) + self.min_name_width {
+            if written[index] {
                 ctx.svg.text(
                     (x0 + x1) / 2.0,
                     top + bar / 2.0 + size * 0.35,
@@ -185,16 +232,15 @@ impl Track for GenomeTrack {
             }
         }
 
-        let (_, unnamed) = self.named(ctx.scale, ctx.theme);
-        if unnamed > 0 && self.show_names {
+        if let Some(note) = note {
             // A bar of unlabelled blocks looks like a bar of labelled ones
             // with the labels forgotten. Saying how many is the difference.
             // Inside the bar, because the band is what the track is clipped to
             // and a line above it is a line nobody sees.
             ctx.svg.text(
-                band.right() - 4.0,
+                band.right() - NOTE_INSET,
                 top + bar / 2.0 + (size - 1.0) * 0.35,
-                &format!("+{unnamed} unlabelled"),
+                &note,
                 &ctx.theme.muted,
                 size - 1.0,
                 Anchor::End,
@@ -234,6 +280,40 @@ mod tests {
         for name in ["chr1", "chr2", "chr3"] {
             assert!(svg.contains(&format!(">{name}</text>")), "missing {name}");
         }
+    }
+
+    /// The count of the names left out lies over the last blocks, and was
+    /// written across the names of the ones that did have room.
+    #[test]
+    fn the_count_of_unnamed_sequences_covers_no_name() {
+        let theme = Theme::light();
+        let size = theme.font_size - 1.0;
+        // Room for each name but one, in the middle, at every width.
+        let genome = Genome::new((1..=12).map(|index| {
+            let length = if index == 5 { 5_000u64 } else { 100_000 };
+            (format!("chr{index}"), length)
+        }));
+        let mut short = false;
+        for width in (300..1_200).step_by(20) {
+            let right = f64::from(width);
+            let scale = Scale::new(&genome.region(), 0.0, right);
+            let track = GenomeTrack::new(genome.clone());
+            let (written, note) = track.written(&scale, &theme, right);
+            let note = note.expect("one name never fits");
+            let starts = right - NOTE_INSET - text_width(&note, size - 1.0);
+            for ((name, start, end), written) in genome.spans().into_iter().zip(&written) {
+                let ends = (scale.x(start) + scale.x(end) + text_width(name, size)) / 2.0;
+                assert!(!written || ends < starts, "{name} under {note} at {width}");
+            }
+            let unnamed = written.iter().filter(|written| !**written).count();
+            assert!(note.starts_with(&format!("+{unnamed}")), "{note}");
+            assert_eq!(track.named(&scale, &theme), (12 - unnamed, unnamed));
+            short |= !note.contains("unlabelled");
+        }
+        assert!(
+            short,
+            "the number alone is written where the sentence covers a name"
+        );
     }
 
     #[test]
