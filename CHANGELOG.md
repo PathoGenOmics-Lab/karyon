@@ -3137,6 +3137,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   hold its name has it written underneath, and nothing was kept under the last
   genome for that, so its names were cut off and only the genomes above it had
   any.
+- `Plot::save` makes the key of `Plot::add_key` again for each save. The key
+  drawn by the first was kept with the colours it had, so a stack saved light
+  and then dark named every colour of the dark figure by its light one.
 
 ### Changed
 

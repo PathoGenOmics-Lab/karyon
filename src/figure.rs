@@ -490,6 +490,11 @@ impl Figure {
         self
     }
 
+    /// Takes the last track off again.
+    pub(crate) fn pop(&mut self) {
+        self.tracks.pop();
+    }
+
     /// Puts a ruler under the last track measured against the coordinates,
     /// or at the bottom of a figure that has none.
     ///

@@ -478,7 +478,8 @@ plot("plasmid:1-2000")?
 
 A save closes the stack: it puts the pending track away and appends the ruler.
 Saving twice therefore does not draw two rulers, and a track added after a save
-sits below the ruler rather than above it.
+sits below the ruler rather than above it. The key of `add_key()` is made again
+for each save, in the colours of the theme that one is drawn in.
 
 `into_figure()` hands over the `Figure`, with the pending track and the ruler in
 place. It is the way out to anything that wants a figure: `dimensions()`,
