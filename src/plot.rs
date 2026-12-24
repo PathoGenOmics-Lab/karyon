@@ -1926,4 +1926,23 @@ mod tests {
             .into_figure();
         assert_eq!(context.track_count(), 4, "ideogram, depth, key and ruler");
     }
+
+    /// The guide says its table has every track the crate ships, and the one
+    /// added last was not in it.
+    #[test]
+    fn the_guide_lists_every_method_that_adds_a_track() {
+        const PAGE: &str = include_str!("../docs/guide/plot.md");
+        let methods: Vec<&str> = include_str!("plot.rs")
+            .split("\n    pub fn add_")
+            .skip(1)
+            .filter_map(|rest| rest.split('(').next())
+            .collect();
+        assert!(methods.len() > 40, "{methods:?}");
+        for method in methods {
+            assert!(
+                PAGE.contains(&format!("| `add_{method}(")),
+                "add_{method} is not in the table of docs/guide/plot.md"
+            );
+        }
+    }
 }

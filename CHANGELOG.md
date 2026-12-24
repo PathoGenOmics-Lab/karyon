@@ -3147,6 +3147,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   origin gap that was not a number stopped the program at the first gene, and an
   infinite diameter, margin or gap wrote an image nothing by nothing.
   `Figure::track_gap` does the same.
+- The guide's table of `add_` methods has `add_pairs`, and the example that
+  reads one gene from a BED and from a GFF3 compares what the two agree on: a
+  GFF3 says what kind of feature it is and a BED does not.
 
 ### Changed
 

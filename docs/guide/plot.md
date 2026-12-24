@@ -143,6 +143,7 @@ array, and two that take a track you built yourself.
 | `add_msa(sequences)` | [`MsaTrack`](../tracks/comparison.md#msatrack) | `Vec<MsaSequence>` |
 | `add_orfs(seq)` | [`OrfTrack`](../tracks/annotation.md#orftrack) | `Vec<u8>`, from the left edge of the region |
 | `add_orfs_at(start, seq)` | [`OrfTrack`](../tracks/annotation.md#orftrack) | `u64`, `Vec<u8>` |
+| `add_pairs(pairs)` | [`PairTrack`](../tracks/variation.md#pairtrack) | `Vec<Pair>` |
 | `add_phylodynamics(points)` | [`PhylodynamicTrack`](../tracks/evolution-surveillance.md#phylodynamictrack) | `Vec<PhylodynamicPoint>` |
 | `add_pileup(reads)` | [`PileupTrack`](../tracks/reads-molecules.md#pileuptrack) | `Vec<Read>` |
 | `add_selection(sites)` | [`SelectionTrack`](../tracks/variation.md#selectiontrack) | `Vec<SelectionSite>` |
