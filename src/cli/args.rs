@@ -52,6 +52,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::read::locus::Identity;
+use crate::region::position;
 use crate::track::tree::TreeProjection;
 use crate::track::{MsaDisplay, PairStyle, SurveillanceStyle};
 use crate::{Aggregate, CoverageStyle, Format, Region, VariantStyle, WindowStyle};
@@ -136,7 +137,7 @@ pub enum ArgError {
         /// The position, 1-based.
         position: u64,
     },
-    /// A sequence's name, a colon and what is no span: `chr1:761k-763k`,
+    /// A sequence's name, a colon and what is no span: `chr1:7610..7630`,
     /// `chr1:761000..763000`, or `chr1:` with nothing after it.
     NotASpan {
         /// The word as given.
@@ -4880,8 +4881,9 @@ pub(crate) fn unplaced(file: &str) -> String {
 }
 
 /// How a place no file names is written, where it reads as one written some
-/// other way: a span as three words, which come here together or as the first
-/// of its numbers, or several places joined by commas. `sequence` is one the
+/// other way: a span with no sequence before it, a span as three words, which
+/// come here together or as the first of its numbers, or several places joined
+/// by commas. `sequence` is one the
 /// files name, for the example.
 pub(crate) fn written_as(place: &str, sequence: Option<&str>) -> Option<String> {
     // A short number is a chromosome's name, and is left as one.
@@ -4890,6 +4892,16 @@ pub(crate) fn written_as(place: &str, sequence: Option<&str>) -> Option<String> 
             && word.chars().all(|c| c.is_ascii_digit() || c == ',')
     };
     let words: Vec<&str> = place.split_whitespace().collect();
+    // A span whose sequence was left out, which every file here may be on.
+    let ends = |word: &str| word.contains(['k', 'K', 'm', 'M', 'g', 'G']) || position(word);
+    if let Some((from, to)) = place.split_once('-') {
+        if along(place).flatten().is_some() && ends(from) && ends(to) {
+            let sequence = sequence.unwrap_or("chr1");
+            return Some(format!(
+                "A span comes after the name of its sequence, as {sequence}:{place}."
+            ));
+        }
+    }
     if matches!(words[..], [one] if position(one))
         || matches!(words[..], [_, from, to] if position(from) && position(to))
     {
@@ -4982,6 +4994,8 @@ fn shading(text: &str) -> Result<Shading, ArgError> {
         ));
     } else if place.is_empty() {
         return Err(refused("a place, as chr1:1,001-2,000 or a gene"));
+    } else if let Some(written) = nearly_a_span(place) {
+        return Err(refused(written));
     } else {
         ShadePlace::Gene(place.to_string())
     };
@@ -4992,22 +5006,33 @@ fn shading(text: &str) -> Result<Shading, ArgError> {
     })
 }
 
+/// How a shade that is a span but for how it is written is written: its name
+/// after a colon in place of an equals sign, or its two ends joined by dots or
+/// a long dash. Looked up as a gene, each was answered with the annotation to
+/// add.
+fn nearly_a_span(place: &str) -> Option<&'static str> {
+    let a_span = |word: &str| {
+        Region::parse(word).is_ok() || one_position(word).is_some() || along(word).is_some()
+    };
+    if place.rsplit_once(':').is_some_and(|(span, _)| a_span(span)) {
+        return Some("its name after an equals sign, as chr1:1,001-2,000=peak");
+    }
+    let dashed = place
+        .replace("..", "-")
+        .replace(['\u{2012}', '\u{2013}', '\u{2014}'], "-");
+    (dashed != place && a_span(&dashed))
+        .then_some("a span with a hyphen between its ends, as chr1:1,001-2,000")
+}
+
 /// A span written with no sequence, as `120-180` or `150`, 1-based and
 /// inclusive, as 0-based half-open: `None` for a word that is not written as
 /// one, and `Some(None)` for one written as one that counts from nought or
 /// ends before it starts.
 fn along(word: &str) -> Option<Option<(u64, u64)>> {
-    let number = |digits: &str| -> Option<u64> {
-        let cleaned: String = digits.chars().filter(|c| !matches!(c, ',' | '_')).collect();
-        if cleaned.is_empty() || !cleaned.chars().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
-        cleaned.parse().ok()
-    };
     let (start, end) = match word.split_once('-') {
-        Some((start, end)) => (number(start)?, number(end)?),
+        Some((start, end)) => (position(start)?, position(end)?),
         None => {
-            let at = number(word)?;
+            let at = position(word)?;
             (at, at)
         }
     };
@@ -5098,27 +5123,19 @@ const AROUND: u64 = 200;
 /// `chr1:18,350`, which is where a reader looking at one variant starts.
 pub(crate) fn one_position(word: &str) -> Option<(&str, u64)> {
     let (sequence, at) = word.rsplit_once(':')?;
-    let digits: String = at.chars().filter(|c| !matches!(c, ',' | '_')).collect();
-    if sequence.is_empty() || digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    digits
-        .parse::<u64>()
-        .ok()
-        .filter(|position| *position > 0)
-        .map(|position| (sequence, position))
+    let at = position(at).filter(|at| *at > 0)?;
+    (!sequence.is_empty()).then_some((sequence, at))
 }
 
 /// Whether a word is written the way a locus is, a name and a span, so that
 /// failing to read it as one is the error rather than a place to look up. A
-/// word whose span is written some other way, `chr1:761k-763k`, may be a
+/// word whose span is written some other way, `chr1:7610..7630`, may be a
 /// name, and is answered as [`ArgError::NotASpan`] once no file has it.
 fn written_as_a_locus(word: &str) -> bool {
     word.rsplit_once(':').is_some_and(|(_, span)| {
+        let digits = |c: char| c.is_ascii_digit() || matches!(c, ',' | '_' | '-');
         !span.is_empty()
-            && span
-                .chars()
-                .all(|c| c.is_ascii_digit() || matches!(c, ',' | '_' | '-'))
+            && (span.chars().all(digits) || span.split('-').all(|end| position(end).is_some()))
     })
 }
 
@@ -8218,6 +8235,15 @@ mod tests {
             ShadePlace::Locus(Region::new("chr1", 1_499, 1_500).unwrap())
         );
         assert_eq!(shade_of("120-180").place, ShadePlace::Along(119, 180));
+        assert_eq!(
+            shade_of("chr1:1k-1.5k").place,
+            ShadePlace::Locus(Region::new("chr1", 999, 1_500).unwrap())
+        );
+        assert_eq!(shade_of("2k").place, ShadePlace::Along(1_999, 2_000));
+        // A gene whose name has a colon or two dots in it is still one.
+        for gene in ["HLA-DRA", "orf1:a", "a..b"] {
+            assert_eq!(shade_of(gene).place, ShadePlace::Gene(gene.to_string()));
+        }
         assert_eq!(shade_of("150").place, ShadePlace::Along(149, 150));
         let gene = shade_of("katG=target");
         assert_eq!(gene.place, ShadePlace::Gene("katG".to_string()));
@@ -8249,6 +8275,15 @@ mod tests {
             );
         }
         assert!(refused("0-5").contains("counted from 1, as 120-180"));
+        // A span but for how it is written, and no gene to look up.
+        for named in ["chr1:100-200:peak", "100-200:peak", "chr1:1k-2k:peak"] {
+            let said = refused(named);
+            assert!(said.contains("as chr1:1,001-2,000=peak"), "{said}");
+        }
+        for dotted in ["chr1:100..200", "100..200", "chr1:100\u{2013}200"] {
+            let said = refused(dotted);
+            assert!(said.contains("a hyphen between its ends"), "{said}");
+        }
         assert!(refused("9-5").contains("counted from 1, as 120-180"));
         // A file is a track, and a shade reads none, the pipe included.
         for file in ["genes.bed", "regions.tsv", "peaks.bed.gz", "-"] {

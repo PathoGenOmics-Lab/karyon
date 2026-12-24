@@ -4116,7 +4116,7 @@ fn place(name: &str, invocation: &Invocation, files: &mut dyn Files) -> Result<P
 }
 
 /// A word that is a sequence a file names, a colon and no span, and that no
-/// file names itself, answered as a locus written wrong: `chr1:761k-763k`,
+/// file names itself, answered as a locus written wrong: `chr1:7610..7630`,
 /// `chr1:761000..763000` and `chr1:` were offered a `--rename` that made them
 /// the name of the sequence. One written as one position, `chr1:18,350`, is
 /// answered with a span around it, which is what a figure is drawn over.
@@ -14608,7 +14608,7 @@ chr2\t300\t.\tA\tG\t.\t.\t.
     fn a_locus_whose_span_is_written_some_other_way_is_told_how() {
         let held = [("d.bedgraph", "NC_1.3\t0\t10000\t4\n")];
         for word in [
-            "NC_1.3:761k-763k",
+            "NC_1.3:7.5-7.6",
             "NC_1.3:7610..7630",
             "NC_1.3:7610\u{2013}7630",
             "NC_1.3:7,610-7,630:+",
@@ -14626,7 +14626,7 @@ chr2\t300\t.\tA\tG\t.\t.\t.
                 )
             );
         }
-        for word in ["chr9:761k-763k", "chr9:7610"] {
+        for word in ["chr9:7610..7630", "chr9:7610"] {
             let said = drawn_from(&format!("{word} d.bedgraph"), &held)
                 .unwrap_err()
                 .to_string();
@@ -17002,7 +17002,17 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
                 said(line)
             );
         }
-        for line in ["7 genes.gff3", "rpoC genes.gff3", "rpoB, genes.gff3"] {
+        for span in ["10,000-12,000", "10k-12k"] {
+            let said = said(&format!("{span} genes.gff3"));
+            let told = format!("comes after the name of its sequence, as chr1:{span}.");
+            assert!(said.ends_with(&told), "{said}");
+        }
+        for line in [
+            "7 genes.gff3",
+            "1-2 genes.gff3",
+            "rpoC genes.gff3",
+            "rpoB, genes.gff3",
+        ] {
             let said = said(line);
             assert!(
                 !said.contains("one word") && !said.contains("space between"),

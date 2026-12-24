@@ -749,9 +749,13 @@ pub(crate) fn window_bedgraph<R: Read + Seek>(
 struct Pool {
     /// Bases to a stretch.
     size: u64,
-    /// The counts of the bases from `front` on that some read has reached.
-    open: std::collections::VecDeque<u32>,
+    /// How much the count changes at each base from `front` on that some read
+    /// has reached: one more where a read begins and one fewer where it ends,
+    /// so a read is two sums however long it is.
+    open: std::collections::VecDeque<i32>,
     front: u64,
+    /// The count of the base before `front`.
+    count: u32,
     /// The lowest, the highest and the sum of each stretch.
     stretches: Vec<(u32, u32, u64)>,
     /// Whether a read came before a base already let go.
@@ -764,13 +768,15 @@ impl Pool {
             size: size.max(1),
             open: std::collections::VecDeque::new(),
             front: 0,
+            count: 0,
             stretches: Vec::new(),
             disordered: false,
         }
     }
 
-    /// `bases` bases of one count, after the ones already let go.
-    fn close(&mut self, mut bases: u64, count: u32) {
+    /// `bases` bases of the count as it stands, after the ones already let go.
+    fn close(&mut self, mut bases: u64) {
+        let count = self.count;
         while bases > 0 {
             let at = (self.front / self.size) as usize;
             if at == self.stretches.len() {
@@ -788,23 +794,33 @@ impl Pool {
 
     /// Lets go of every base before `to`, which no read still to come covers.
     fn reach(&mut self, to: u64) {
-        while self.front < to {
+        // The bases since the count last changed, closed together.
+        let mut same = 0;
+        for _ in self.front..to {
             match self.open.pop_front() {
-                Some(count) => self.close(1, count),
-                None => self.close(to - self.front, 0),
+                Some(0) => {}
+                Some(change) => {
+                    self.close(same);
+                    same = 0;
+                    self.count = self.count.wrapping_add_signed(change);
+                }
+                None => break,
             }
+            same += 1;
         }
+        self.close(same);
+        // Past the last base a read has reached there is none.
+        self.close(to.saturating_sub(self.front));
     }
 
     /// One more over the bases from `from` up to `to`.
     fn add(&mut self, from: u64, to: u64) {
-        let (from, to) = (from - self.front, (to - self.front) as usize);
-        if self.open.len() < to {
-            self.open.resize(to, 0);
+        let (from, to) = ((from - self.front) as usize, (to - self.front) as usize);
+        if self.open.len() <= to {
+            self.open.resize(to + 1, 0);
         }
-        for count in self.open.range_mut(from as usize..to) {
-            *count += 1;
-        }
+        self.open[from] += 1;
+        self.open[to] -= 1;
     }
 
     /// Counts a read over the window from `start` to `end`.

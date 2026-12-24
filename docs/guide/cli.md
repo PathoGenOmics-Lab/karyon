@@ -34,14 +34,16 @@ Four rules cover every command:
 - **A region** is a sequence name, a colon and a span, counted from 1 with both
   ends included, as samtools and IGV write it. Commas and underscores in the
   numbers are ignored, so `NC_000962.3:761,000-762,999` and
-  `NC_000962.3:761000-762999` are the same 2,000 bases.
+  `NC_000962.3:761000-762999` are the same 2,000 bases. Thousands and millions
+  can be written with a letter, as samtools takes them:
+  `NC_000962.3:761k-763k`, `chr2:1.5M-2M`.
 - **A gene** is a name the figure's annotation gives. The figure is that gene
   with a tenth of its length either side, titled with its name.
 - **A sequence's name** is the whole sequence, which `--circular` draws as a
   circle. A name that ends as one position does, such as `ctg7:12`, is the
   sequence a file names so. One position no file names, `chr1:18,350`, is
   answered with a span around it. A
-  span written some other way, `chr1:761k-763k`, is refused with how one is
+  span written some other way, `chr1:7610..7630`, is refused with how one is
   written.
 
 A sequence no file gives the length of is drawn to the end of its files' rows,

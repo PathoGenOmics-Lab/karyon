@@ -997,6 +997,13 @@ body {
   max-width: none;
 }
 
+/* The header holds the page's title under the site's, for the theme's script to
+   swap in. With no script it is never seen, and a long one widened a phone's
+   page. */
+.no-js .md-header__topic + .md-header__topic {
+  display: none;
+}
+
 /* The box that scrolls is put round a table by the theme's script, and where
    none runs the table is its own. */
 .no-js .md-typeset table:not([class]) {

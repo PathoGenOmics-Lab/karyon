@@ -100,9 +100,11 @@ impl Region {
     /// Parses a `seq:start-end` locus string in the 1-based inclusive
     /// convention used by samtools and IGV.
     ///
-    /// Thousands separators (`,` and `_`) are accepted and ignored, and the
-    /// sequence name may itself contain colons: the split happens at the last
-    /// colon.
+    /// Thousands separators (`,` and `_`) are accepted and ignored, and so are
+    /// thousands, millions and billions of bases written with a letter, as
+    /// samtools reads them: `chr1:761k-763k` is `chr1:761,000-763,000`, and
+    /// `chr1:1.5M-2M` is `chr1:1,500,000-2,000,000`. The sequence name may
+    /// itself contain colons: the split happens at the last colon.
     ///
     /// # Errors
     ///
@@ -126,16 +128,13 @@ impl Region {
             .ok_or_else(|| invalid("expected start-end after the colon"))?;
 
         let number = |raw: &str| -> Result<u64, Error> {
-            let cleaned: String = raw
+            if raw
                 .chars()
-                .filter(|c| *c != ',' && *c != '_' && !c.is_whitespace())
-                .collect();
-            if cleaned.is_empty() {
+                .all(|c| matches!(c, ',' | '_') || c.is_whitespace())
+            {
                 return Err(invalid("missing coordinate"));
             }
-            cleaned
-                .parse::<u64>()
-                .map_err(|_| invalid("coordinates must be non-negative integers"))
+            position(raw).ok_or_else(|| invalid("coordinates must be non-negative integers"))
         };
 
         let start = number(start)?;
@@ -207,6 +206,37 @@ impl fmt::Display for Region {
     }
 }
 
+/// A position as a reader writes one: digits, with `,` and `_` between the
+/// thousands or not, and `k`, `M` or `G`, in either case and with `b` after it
+/// or not, for as many thousands, millions or billions. `None` for anything
+/// else, a part of a base among it.
+///
+/// Worked out in whole numbers: a decimal fraction such as `16.3M` is not one a
+/// float holds, and the base it names would hang on how it was rounded.
+pub(crate) fn position(raw: &str) -> Option<u64> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !matches!(c, ',' | '_') && !c.is_whitespace())
+        .collect();
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let lower = cleaned.to_ascii_lowercase();
+    let short = lower.strip_suffix('b').unwrap_or(&lower);
+    let places = match short.bytes().last()? {
+        b'k' => 3,
+        b'm' => 6,
+        b'g' => 9,
+        _ => return digits(&cleaned).then(|| cleaned.parse().ok()).flatten(),
+    };
+    let written = &short[..short.len() - 1];
+    let (whole, part) = written.split_once('.').unwrap_or((written, ""));
+    let part = part.trim_end_matches('0');
+    if whole.is_empty() || !digits(whole) || !digits(part) || part.len() > places {
+        return None;
+    }
+    // Moving the point is writing the digits after it and then the noughts.
+    format!("{whole}{part:0<places$}").parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,6 +269,37 @@ mod tests {
         assert_eq!(a, b);
         assert_eq!(a.start(), 999);
         assert_eq!(a.end(), 2000);
+    }
+
+    #[test]
+    fn parse_reads_thousands_and_millions_written_with_a_letter() {
+        for (written, start, end) in [
+            ("chr1:761k-763k", 760_999, 763_000),
+            ("chr1:1.5M-2M", 1_499_999, 2_000_000),
+            ("chr1:16.3mb-16.31Mb", 16_299_999, 16_310_000),
+            ("chr1:1-0.25K", 0, 250),
+            ("chr1:1,000k-1G", 999_999, 1_000_000_000),
+            ("chr1:7.50k-7600", 7_499, 7_600),
+        ] {
+            let region = Region::parse(written).unwrap();
+            assert_eq!((region.start(), region.end()), (start, end), "{written}");
+        }
+        // Part of a base, a point with no letter, a letter with no number, and
+        // more bases than there are numbers for.
+        for wrong in [
+            "chr1:1.0005k-2k",
+            "chr1:1.5-20",
+            "chr1:k-2k",
+            "chr1:.5k-2k",
+            "chr1:1.5.2k-2k",
+            "chr1:1kk-2k",
+            "chr1:1b-20b",
+            "chr1:1k-99999999999999G",
+            "chr1:2k-1k",
+            "chr1:+1k-2k",
+        ] {
+            assert!(Region::parse(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
