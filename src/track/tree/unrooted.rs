@@ -297,6 +297,45 @@ impl UnrootedScene {
         let (x0, y0, x1, y1) = self.bounds;
         ((x1 - x0).max(y1 - y0) / 2.0).max(1e-9)
     }
+
+    /// A circle every node lies in, as its centre and its radius in tree
+    /// units: near enough the smallest there is.
+    ///
+    /// What the rings go round is a circle, so what has to fit inside them is
+    /// one. The box was fitted instead, by half its longer side, and a tip
+    /// towards one of its corners came out as much as 1.41 times the radius
+    /// away: through the ring, and through the names outside it.
+    ///
+    /// The centre starts at the middle of the box and is walked towards the
+    /// farthest node by smaller and smaller steps, which closes in on the
+    /// smallest circle, and the best centre met is kept. Its radius is
+    /// measured to the farthest node, so all of them are inside it however
+    /// near the smallest it came.
+    fn circle(&self) -> ((f64, f64), f64) {
+        let (x0, y0, x1, y1) = self.bounds;
+        let farthest = |(cx, cy): (f64, f64)| {
+            self.positions
+                .iter()
+                .flatten()
+                .map(|&(x, y)| ((x, y), (x - cx).hypot(y - cy)))
+                .fold(
+                    ((cx, cy), 0.0f64),
+                    |far, at| if at.1 > far.1 { at } else { far },
+                )
+        };
+        let mut centre = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        let mut best = (centre, farthest(centre).1);
+        for step in 2..=64 {
+            let ((x, y), radius) = farthest(centre);
+            if radius < best.1 {
+                best = (centre, radius);
+            }
+            let share = 1.0 / f64::from(step);
+            centre.0 += (x - centre.0) * share;
+            centre.1 += (y - centre.1) * share;
+        }
+        (best.0, best.1.max(1e-9))
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -358,19 +397,25 @@ impl UnrootedGeometry {
         let half = (area.w.min(area.h) / 2.0 - 4.0).max(2.0);
         let ring_outer = (half - label_extent).max(4.0);
         let branch_radius = (ring_outer - ring_room).max(2.0);
+        // How far the point on a coloured tip would reach past the gap that
+        // follows the branches, and into the ring. The gap stops at four
+        // pixels, and a square or a theme with larger marks goes further, so
+        // the branches end that much sooner.
+        let overhang = (track.tip_reach(theme) - gap).max(0.0);
         let (mx, my) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
 
         let (x0, y0, x1, y1) = scene.bounds;
         let (span_x, span_y) = ((x1 - x0).max(1e-9), (y1 - y0).max(1e-9));
         let ring = |ringed: bool| {
-            // The tips have to land on the circle, so the fit is the box half
-            // span against the radius, and the box centre goes to the middle
-            // of the area rather than the origin, which is only whichever node
-            // the walk happened to start from.
-            let scale = branch_radius / (span_x / 2.0).max(span_y / 2.0);
+            // Every branch has to end inside the circle, so the fit is the
+            // circle round the drawing against the radius, and its centre goes
+            // to the middle of the area rather than the origin, which is only
+            // whichever node the walk happened to start from.
+            let ((x, y), reach) = scene.circle();
+            let scale = (branch_radius - overhang).max(1.0) / reach;
             UnrootedGeometry {
-                cx: mx - (x0 + x1) / 2.0 * scale,
-                cy: my - (y0 + y1) / 2.0 * scale,
+                cx: mx - x * scale,
+                cy: my - y * scale,
                 scale,
                 branch_radius,
                 ring_outer,
@@ -857,7 +902,7 @@ pub(super) fn draw_unrooted_trait_rings(
                 value,
                 &domain,
                 &title,
-                (geometry.cx, geometry.cy),
+                (geometry.mx, geometry.my),
                 inner,
                 outer,
                 angle - half,
