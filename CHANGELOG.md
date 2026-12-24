@@ -2048,6 +2048,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Ghostscript and macOS drew it. Stretched past six times its size a letter is
   painted as its outline now, and its text is still there to be searched and
   copied. The letters of `--dynseq` are written the same way.
+- `--orfs` over a long stretch draws one stop to a pixel column of each lane,
+  and one mark for the open frames less than a pixel wide, as a track of
+  variant ticks does. Every stop was a mark of its own, nineteen of twenty of
+  them over another: a megabase came to 9.7 MB of SVG and is 1.1 MB, and a
+  genome of 4.4 megabases, 42 MB before, is 1.1 MB too. `OrfTrack` draws none
+  of what lies outside the window, either, where it is given more sequence than
+  the window holds.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn
