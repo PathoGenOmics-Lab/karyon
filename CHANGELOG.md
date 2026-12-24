@@ -6,708 +6,25 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Changed
+In short, since 0.14.0:
 
-- A band of calls grows with the rows its key wraps onto, where they came out of
-  its stems. At the width of a journal's column the stems had 17 pixels left.
-- The command line guide's grammar is four short rules, with the places, several
-  places and no place at all in sections of their own, where it was one list
-  whose first item ran to a page. The pages of your data say in short lists what
-  their paragraphs did.
-- The cards that link to the pages of your data are drawn at the width of a card,
-  where they were cropped from the page's figure and showed half a gene.
-- `read::split::names` returns its count of names directly, where it returned a
-  `Result` that was never an error: it passes over a line that is not a SAM
-  record rather than refusing it, which `read::split::reads` does. Code that
-  put a `?` or an `.unwrap()` after it takes them off.
-- `Track` and `Ring` ask for `Send + Sync`, so `Figure`, `Plot` and `Rings`,
-  which hold their tracks and rings as trait objects, are `Send` and `Sync`
-  too: a figure can be built on a worker thread and drawn on another, or kept
-  by a server that draws it for several requests at once. They were neither,
-  though every track and ring the crate ships already was both. This changes
-  what a track or a ring written outside the crate may hold: not an `Rc`, a
-  `RefCell` or a `Cell`, which are neither. Share data with an `Arc`, and keep
-  a cache behind a `Mutex` or in an atomic, as `FeatureTrack` keeps the rows it
-  packed. `CircleRefusal`, `CodonRefusal` and `ShadeRefusal`, the reasons a
-  `BuildError` gives for refusing a circle, a ruler of codons or a shade,
-  implement `std::error::Error`, and `ShadeRefusal` implements `Display`,
-  saying the reason alone; every message the command line prints is the one it
-  printed before.
-- The API reference carries karyon's logo and icon, the ones the guide's site
-  serves, since docs.rs builds it from the package and the package does not
-  carry the site. Its front page names the binary formats `read` takes a window
-  of at a time through their indexes, BAM, BCF, bigWig, bigBed, 2bit, `.hic`
-  and bgzipped text, where it said every format was lines of text; it names
-  `Tree::parse`, which reads Newick and NEXUS and keeps their annotations,
-  where it named `Tree::parse_newick`; and it names `cli::stack::Disk`, which
-  the program reads its files through, beside `open_from_disk` as what reads a
-  path, where it called `open_from_disk` the one function that does.
-- Every public type implements `Debug`, so a caller can print one in a test
-  that failed or a line of a log: `Figure`, `Rings` and `Panels` show each
-  track, ring or panel by its name rather than all they hold, `Map`,
-  `PhyloMap`, `DrawContext`, `RingContext` and the command line's `Built` show
-  their fields, and `read::bgzf::Bgzf` shows where it is in the file whatever
-  it reads from. `SplitSegment` and `VisualTokens`, which hold nothing but
-  numbers, are `Copy`. Every track, `Panels`, `Map`, `PhyloMap` and the values
-  they are built from are `Send` and `Sync`, and `Error`, `ReadError`,
-  `ArgError` and `BuildError` are as well and implement `std::error::Error`, so
-  `?` takes any of them into a `Box<dyn Error + Send + Sync>`; a test holds all
-  of that, so a change that loses it fails to compile.
-- Every public function that returns a `Result` says what makes it fail in an
-  `# Errors` section of its documentation, where thirty-five did not, among
-  them most of the readers in `read`: `read::point::variants` names the row
-  that has fewer than eight columns, a `POS` of nought or an `AF` with the
-  wrong count of values, and `read::signal::spans` the line that is none of its
-  three shapes. `Genome::region`, `plot_tree`, `plot_alignment`,
-  `SignalRing::from_spans` and `cli::stack::build_sheet` each built a region
-  from nought to at least one with `Region::new` and an `expect` that could
-  never fire, which made them functions that may panic with no word on when;
-  they build it now in a way that cannot fail, so none of them can panic.
-- The enums expected to grow are `#[non_exhaustive]`: `Error`, the command
-  line's `ArgError` and `BuildError` and its refusals, `Request`, and the
-  kinds, styles, scores, projections and keys a track or a figure is told to
-  use, as `LegendItem`, `Marker`, `SvKind`, `CoverageStyle`, `LogoScore` and
-  `GeoProjection`. A variant added to one of them broke every `match` on it in
-  code using the crate; such a `match` now ends in a `_` arm, and a variant
-  added later breaks nothing. The closed sets stay exhaustive, so a match on
-  one still has to name every case: `Strand`, `Anchor`, `GenotypeState`,
-  `Identity`, `Palette`, `RowCap`, `Shell`, `TangleLabels`, `NodeGlyphTarget`,
-  `RadialDirection` and `TimeDirection`. The structs a caller reads and only
-  the crate fills in are `#[non_exhaustive]` too: every reader's result and
-  `ReadError`, `Pdf`, `DashFit`, `Join`, `Found`, a tree's layout, the parsed
-  command line, and the `DrawContext` and `RingContext` a track or a ring draws
-  with. So are the values a caller builds that have a constructor, as
-  `Feature`, `Variant`, `Read`, `Window` and `Theme`, so that a field can be
-  added to one without breaking anything: build them with `Feature::new`,
-  `Window::new` or `Theme::light` and set what you need. `Margin`, `Rect`,
-  `BaseColors`, `TextStyle`, `TreeStyle`, `Beside` and `plot::Empty` stay as
-  they were, as struct literals with no constructor to stand in for them, or
-  with the literal in the guide. This changes what code using the crate may
-  write: an exhaustive `match` on a marked enum, a struct literal of a marked
-  struct and a pattern that takes one apart without `..` no longer compile
-  outside the crate.
-- The builders and the values they build are `#[must_use]`: every track,
-  `Figure`, `Rings` and its rings, `Panels`, `Map`, `PhyloMap`, `Theme`,
-  `Shade`, `Legend`, a tree's layers, and the values a track is built from that
-  have builder methods of their own, as `Feature`, `Variant` and `Read`. A
-  builder method takes the value and hands back the changed one, so a call
-  whose result was dropped, `track.label("depth");` on a line of its own,
-  changed nothing and dropped the track with it, and nothing said so; now the
-  compiler does, and says what was lost: a track draws nothing until it is
-  pushed into a figure. `Plot` carries the attribute on each method that builds
-  it rather than on the type, because `Plot::save` hands the plot back and a
-  chain that ends in `.save(path)?;` drops it on purpose. A function whose only
-  work is the value it returns is `#[must_use]` as well: `to_svg`, `to_pdf` and
-  `Pdf::from_svg`, the constructors of values with no builder methods, as
-  `Window::new` and `Scale::new`, and the free functions that compute a value
-  and do nothing else, as `svg::escape` and `theme::mix`. A getter is left
-  alone, since dropping what it returns loses nothing. This changes what code
-  using the crate may write: a builder call, a render or a constructor whose
-  result is dropped is a warning, and an error under `-D warnings`. Assign it
-  or hand it on, or write `let _ =` where dropping it is what was meant.
-- The crate carries what builds, documents and shows the library and the
-  program at work, named in an `include` list in `Cargo.toml`: the sources, the
-  Liberation faces in `fonts/`, the examples, the README, the licence and this
-  changelog. It carried everything but `assets/` and `.github/`, so the website
-  came with it, `docs/` with its figures and data, `mkdocs.yml` and the files
-  MkDocs builds the site from, more than half of a package of 482 files and
-  4.08 MB; it is 187 files and 2.15 MB now. The tests stay in the repository,
-  with the fixtures under `src/read/` the readers are checked against, since
-  that is where the suite runs: some unit tests read pages of the guide with
-  `include_str!`, which a build never compiles and a test run from the package
-  could not find. The examples build and run from the package as they do from
-  a checkout.
-- A pull request's build of the site no longer queues with the publish of
-  main. It shared the one group the publish waits in, and a group keeps only
-  the newest run waiting, so a pull request rebased onto a fresh merge could
-  cancel that merge's publish and leave the site a version behind. Pull
-  requests now build in a group each, where a newer push cancels the stale
-  build, and only main and a manual run queue to publish.
-- The sweep that marks and closes issues nobody has touched runs when someone
-  starts it, from the Actions tab or with `gh workflow run stale.yml`, and no
-  longer every Monday at 06:00 UTC, so no workflow in the repository runs on a
-  timer.
-- The crate's homepage is the guide, https://pathogenomics-lab.github.io/karyon/,
-  where it was the repository, which `repository` names already. Its
-  categories are `science::bioinformatics`, which crates.io has as a
-  subcategory of science, `visualization`, and `command-line-utilities` for
-  the program, and `visualization` takes the place of `sequence` among its
-  keywords: `sequence` is too general a word to find it by, and
-  `visualization` is one its description does not say. `documentation` is
-  left unset, so crates.io links the API reference on docs.rs.
-- A PDF embeds the faces its text is set in. It named Helvetica, Courier and
-  Symbol and embedded none, so `pdffonts` showed `no` under `emb` for every face
-  and a journal's preflight flagged the file or turned it away, and the guide
-  and `-o`'s help offered a Ghostscript line to embed them, which neither offers
-  now. Text is now set in Liberation Sans, Liberation Sans Bold and Liberation
-  Mono 2.00.1, which the crate carries in `fonts/` under the SIL Open Font
-  License, each written as a subset of the glyphs the figure draws, with its
-  widths and a map back to the text, so `pdffonts` shows `yes` under `emb`,
-  `sub` and `uni` and the text still copies and searches. The crate's licence is
-  `MIT AND OFL-1.1`, since it carries them. Liberation is drawn to the widths of
-  Helvetica, Arial and Courier, and a test holds every character karyon measures
-  to Adobe's: three differ, the middle dot at 333 thousandths where Helvetica's
-  is 278, and ω and → at 781, 845 bold, and 1000, where Symbol's were 686 and
-  987, and the layout already measured each at least that wide, so nothing is
-  laid out afresh and no committed figure changes. A label anchored at its end
-  or middle that holds one of the three is set from a little further left, 0.74
-  px for an ω at 7.82 px, so it still sits where the SVG puts it. ω, ≤, ≥, ≈ and
-  → come from the label's own face, bold in a bold label, rather than from
-  Symbol; Cyrillic, and Latin letters beyond Western Europe's such as Polish ł
-  or Vietnamese ạ, are drawn where they were question marks; and a character
-  Liberation does not have is a question mark named in `Pdf::notes`, as Chinese,
-  Arabic and Hebrew were, the last now because a PDF would draw it backwards,
-  and so are 37 of the signs Symbol drew, such as ∈, ⇒ and ∀, none of which
-  karyon writes. A serif stack and a bold monospaced one, which karyon never
-  writes, are set in Liberation Sans and Liberation Mono with a note. A figure
-  grows by 4 to 30 kilobytes for each face it uses, about 28 kilobytes for most
-  of the examples; the playground's wasm does not carry the fonts and is 13
-  bytes larger.
-- A gene on a ring of `FeatureRing` wider than three degrees ends in a point
-  at its 3' end, the end of its span on the forward strand and its start on
-  the reverse, as a band of features draws its arrows: the point narrows to
-  the middle of the gene's half of the ring over one and three quarter times
-  that half's width, never more than a third of the arc, and across the
-  origin the gene is one shape. A gene showed its strand only by its colour and a few pixels
-  of radius. What the annotation calls something other than a gene, an
-  origin of replication or of transfer, a repeat, a mobile element, is an arc
-  with no point in the muted ink, with its kind in its tooltip, and the
-  command line keys it by that kind and keys the strands by the genes alone:
-  an `origin_of_transfer` was drawn and keyed as a forward gene. From the
-  command line a ring of annotation is named for what it holds, `genes`, or
-  the one kind it holds, rather than after its file, so a plasmid's GFF3
-  named after the plasmid no longer keys its ring as the sequence named in
-  the middle of the circle; a BED keeps its file's name, and `--label` says
-  what it says. A circle of no annotation, or of genes too short for a
-  point, as a chromosome's, is drawn as it was.
-- A scan coloured by its linkage with a lead, `--ld` or
-  `ManhattanTrack::linkage`, is drawn in LocusZoom's five bins of r² and its
-  colours, under 0.2 navy, to 0.4 light blue, to 0.6 green, to 0.8 orange
-  and from 0.8 red, keyed as five swatches titled `r² with` the lead's name;
-  the lead is LocusZoom's purple diamond with its name over it in the ink of
-  the text, and a variant with no r² a neutral grey, keyed `no r²` with its
-  count. One ramp from grey to the accent put an r² of 0.6 and one of 0.91 a
-  shade apart, where a reader of a regional plot looks for orange and red.
-  The five stand at 4:1 or more against the dark page as they are, so
-  neither theme changes them; on the white page the light blue, the green
-  and the orange stand at 2.1 to 2.5, as they do in LocusZoom.
-  `ManhattanTrack::linkage_colors(LinkageColors::Ramp)` keeps the ramp, its
-  open rings and its lead in the palette's second colour.
-- The branches, the strips and the tips one figure colours by its sheet are
-  dealt the palette in that order, each after the first from the colours the
-  ones before it left, where its values fit in them, from where its own
-  stretch starts. Each column of words took a stretch by its place in the
-  sheet, a third of six colours where the sheet has three such columns, so
-  four lineages ran past theirs into the next column's and a lineage and a
-  host were one colour while two of the six painted nothing. A column that
-  does not fit in what is left is dealt its stretch as before, and the tree
-  says which two values share a colour, now between its branches, its strips
-  and its tips alike. A column given its first colour by hand keeps it, and a
-  value given a colour of its own takes none of the palette's. Strips beside
-  a matrix, an alignment or a cohort are dealt the same way.
-- A copy number track given no `--ploidy` takes where balanced sits from its
-  file, where the file says it, and says so on standard error: `tumour.cns:
-  balanced taken as 2 copies, one of each of the two alleles its calls are
-  split between; --ploidy N to change`. A table whose calls are split between
-  two alleles, CNVkit's `cn1` and `cn2` or ASCAT's `nMajor` and `nMinor`, is
-  balanced at two; one of totals alone at the whole number of copies most of
-  the genome carries, weighed by length, which is one for a haploid genome and
-  three for a triploid line. `karyon tumour.bedgraph tumour.cns` was refused
-  for want of `--ploidy`, though the file wrote whole copies and both alleles.
-  A table of log ratios alone, as a `.seg` is, does not say, and is refused as
-  before, now naming the file; so is one where two numbers of copies carry as
-  much of it. `read::segments::balanced` reads it and `Balanced` says which,
-  `BuildError::MissingPloidy` names the file and why, and
-  `ArgError::MissingPloidy` is gone, since the line alone cannot tell.
-  `CopyNumberTrack::at_ploidy` takes the number it is handed, as before. No
-  committed figure moves: each names its `--ploidy`.
-- A heatmap's table of windows named with no place is drawn across the whole
-  genome, as a bedGraph is: every sequence it names end to end, in the order
-  chromosomes are counted, with `--relative`, `--max`, its sheet's strips and
-  key and its tree as over a place. `karyon --heatmap depths.tsv --max 150`
-  was refused asking for a place, and the refusal's list of the tracks drawn
-  with none left `--heatmap` out, though its table has a bedGraph's first
-  three columns. A table of one sequence draws it as that sequence written
-  for the place does, to its last window, which is its end where it is cut
-  short of the others. `read::table::genome_windows` reads every window of
-  every sequence, wide or long, into a `GenomeWindows`. No committed figure
-  moves.
-- Calls are named by the consequence Ensembl VEP writes in its `CSQ`, as they
-  are by snpEff's `ANN` and bcftools' `BCSQ`: a VCF straight out of VEP was
-  drawn with every call named by its shape. Its fields are found by the names
-  the header's `Format: Allele|Consequence|...` gives them, as `--fields`
-  orders them, or in VEP's own order where no header line says. VEP writes an
-  entry per transcript in no order of damage, so of the entries naming the
-  allele, as the row spells it or as VEP does once the base an indel's alleles
-  share is off, `-` for `CA>C`, the most damaging is read, which is what the
-  first of snpEff's sorted `ANN` is; consequences joined with `&` are kept
-  whole, as they are from `ANN`. No committed figure moves.
-- An estimate over time names what it draws on its axis and in its key, as its
-  table's header names it, under the track's name, which stays its file's:
-  `R` for EpiEstim's `Mean(R)`, `Ne` or `Rt` for a column so called, and the
-  estimate's own header, `mean`, where it names only a statistic, since the
-  table then does not say a mean of what and a quantity put there would be a
-  guess. The key names the line by its statistic and the ribbon by its
-  columns, `lower to upper`, `95% HPD` or `2.5% to 97.5%`, where it said
-  `estimate` and `interval`, which did not say which interval. `karyon
-  --phylodynamics reproduction.tsv` was titled only with its file's name.
-  `PhylodynamicTrack::axis_title`, `estimate_name` and `interval_name` are
-  new, and `read::series::estimate_names` reads the names; a column called
-  `Rt` or `Re` is read as an estimate. A surveillance track drawing counts
-  titles its axis `count`, where its ticks were bare numbers under its file's
-  name; a frequency's ticks say `50%`. A selection scan's axis already says
-  `-log10 p`, a recombination rate's `cM/Mb`, and a bedGraph of windows does
-  not say what it holds. `time.svg` and `time-dark.svg` on the site change.
-- Bold and semibold text is measured at least as wide as Helvetica-Bold draws
-  it, which is the face Arial sets a bold label in and the one a PDF sets it
-  in. Nine characters, `& ? B K L ^ i j l`, were measured at Inter's narrower
-  widths, and a bold "Bill" ran a twentieth past its room, a "?" nearly a
-  tenth. The ten characters karyon writes beyond ASCII, the ellipsis, the en
-  dash, ², ×, the middle dot, ω, ≤, ≥, ≈ and →, are measured as the widest of
-  Inter, Arial and the face a PDF sets each in, with Inter's measured in a
-  browser as the ASCII widths were. Each was given six tenths of an em, and
-  Helvetica and Arial draw an ellipsis a whole em wide, so a label cut short
-  could run four tenths of an em past its room. 22 of the 47 example figures
-  and their copies on the site, and 20 of the 32 start figures, move: a track
-  name holding one of the nine letters widens the label gutter by 0.05 to
-  0.51 px, which shifts what is drawn beside it and bins a coverage profile or
-  a row of bars afresh; a legend with ω, ×, ≤ or → in it spreads by up to
-  4.2 px; a key after an r² sits 1.7 px closer, since a superscript two is
-  measured at Inter's 442 thousandths rather than 600; the visual-system sheet
-  is 0.25 px wider; and one label in the evidence tree is cut a character
-  sooner, as `embB-M30…`.
-- A `.hic` is drawn rather than refused with the `hic2cool` and `cooler dump`
-  commands that wrote it as BEDPE. Handed to a track other than `--pairs`, or
-  named for a file a track reads as text, such as the linkage `--ld` gives a
-  scan, it is refused naming `--pairs`, as a bigWig on the wrong track is;
-  piped in, asking for its name, since it is read out of order; and
-  compressed with gzip, with the `gunzip -k` that gives it back. cooler's
-  `.cool` and `.mcool` are still answered with the `cooler dump` that writes
-  their BEDPE: they are HDF5, which h5py writes in either of two families of
-  its structures, and reading it without a dependency is an HDF5 reader of the
-  crate's own. `Files::sequences` answers for a `.hic` from its header.
-- `FeatureRing` paints a feature in its own `Feature::color` before the ring's
-  colours and the strand's, the order `FeatureTrack` takes them in, so one
-  annotation is painted alike drawn round or along.
-- A chord's end narrower than 0.3 degrees is drawn that wide, centred on its
-  span. A breakend's single base was held open by a hair of 1e-4 radians, and
-  a chord between two of them was 0.03 px across at each end, which nobody
-  could see or point at. The tooltip still says the base, and says a one-base
-  end once, `source 40,001`, where it said `source 40,001 to 40,001`.
-- The example annotation, `docs/data/genes.gff3`, writes a CDS row under each
-  gene, as NCBI writes a gene with no introns, naming table 11, so the
-  documentation's own files draw `--codons`, and `examples.zip` holds it.
-  Every figure drawn from it is the same byte for byte, since a CDS from one
-  end of a gene to the other is drawn as the gene alone was.
-- A BAM or a CRAM with no place is refused as `ArgError::GenomeWideReads`,
-  saying that its depth across a whole genome is every read it holds and
-  giving the `mosdepth --by 100000` that counts it in windows, which are drawn
-  there: `karyon reads.bam` was told what the first argument is. A track drawn
-  over a place beside files that would be drawn across the genome is named as
-  `ArgError::NotGenomeWide`, as `--features genes.gff3 is drawn over a place,
-  and with none a figure is drawn across the whole genome, which --coverage,
-  --copy-number, --windows and --manhattan tracks alone are`, where the line
-  was answered with what the first argument is. A scan read with `--ld` or
-  `--with-recombination`, or a signal with `--format values`, is named with
-  the option that keeps it over a place, as `--manhattan gwas.assoc is drawn
-  over a place with --ld, since the linkage to a lead is read over one stretch
-  of one sequence`, rather than beside a list that holds its own flag. That
-  answer now names the four tracks drawn across the genome, worked out from
-  the tracks.
-- A `--shade` on a figure across the whole genome is refused, as a bare span
-  or a gene, saying a figure across the genome rather than a scan, and one
-  past the end of its sequence says it is past the furthest any file reaches
-  there rather than the furthest marker.
-- An index named on its own, a `.tbi`, `.csi`, `.bai`, `.crai`, `.fai` or
-  `.gzi`, is refused before anything is read, naming the file it indexes, as
-  `ArgError::IndexNamed`: `calls.vcf.gz.tbi is an index, and karyon reads it
-  from beside the file it indexes; name calls.vcf.gz instead`. It was looked
-  for as a gene or a sequence of that name, and refused as neither.
-- A bigWig, a bigBed or a 2bit handed to a track that does not draw what it
-  holds is refused naming the tracks that do, as `BuildError::OtherTrack`:
-  `--pileup signal.bw` was answered with the `bigWigToBedGraph` command that
-  writes bedGraph, which `--pileup` would have refused next. A `--format`
-  given with one is refused the same way, since the file says what it holds,
-  and one piped into standard input is refused asking for its name, since it
-  is read out of order. A bigWig with no place after `--dynseq` is refused
-  saying it needs one, as `ArgError::PlacelessBigWig`, where it was told what
-  the first argument is; after `--coverage` and `--windows` it is drawn
-  across the whole genome.
-- `Files::sequences` answers for a bigWig, a bigBed and a 2bit from the index
-  each holds, as it does for a BAM from its header, so a sequence any of them
-  names is a place drawn whole, as long as the file says.
-- `read::bam::Bgzf` lives in `read::bgzf`, and `read::bam` still names it.
-  `Bgzf::tell` says the end of a block as the next block at offset nought,
-  as htslib writes that place into an index, so a stretch an index says ends
-  on a block boundary is no longer read one record past. `Bgzf::fill` and
-  `Bgzf::line` read bytes and lines from wherever `Bgzf::seek` went.
-  `read::bam::Index` is `read::index::Index`, and `read::bam::index` still
-  reads a `.bai` alone.
-- The questions `Files` asks about a BAM (its depth and its reads over a
-  window, its sequences, one read by its name) are answered from
-  `Files::seekable` and `Files::beside` unless a type answers them itself, so
-  `Disk` and `Held` share one reader of a BAM where each had its own, and a
-  type wrapping another `Files` passes on two questions for every reader that
-  does not read a file whole. `Held` holds each file once and hands it out
-  without a copy.
-- A tree that says under it that a column of its sheet ran out of colours,
-  drawn in shapes as well, two strips painting two values one colour, or
-  branches of two values sharing one, says how to part them when drawn from
-  the command line: `; --colors gives them colours of their own`. Branches
-  coloured by an annotation of the Newick are out of reach of `--colors`, and
-  their line is as it was. Where a colour `--colors` chose made the clash,
-  given to two values or the one the palette deals another, the line names
-  the two values and the colour instead, as `lineage: L1 and L2 are both
-  #aa0000, so each is a shape as well`, and leaves `--colors` out of it.
-  `docs/assets/start/tree.svg` and its dark copy change.
-- `--color` refuses a value holding `=`, which is `--colors` with a letter
-  lost, and names `--colors`; taken as a paint, `country=Peru:#e7298a` went
-  into the fill as written, which is no colour at all.
-- A name ending in `.png`, `.eps` or another format is still refused by
-  `-o`, and the message now names the file karyon would write instead and a
-  tool that makes the format asked for from it: `rpoB.png names a PNG file,
-  and karyon writes SVG and PDF: write rpoB.pdf and convert it with pdftoppm,
-  or rpoB.svg with rsvg-convert, Inkscape or a browser`. An EPS is answered
-  with `pdftops -eps`, an EMF with Inkscape and a `.svgz` with gzip, since
-  pdftoppm writes none of them. `--pdf` is answered with `-o figure.pdf`, and
-  `--png`, `--jpg` and `--dpi` with the tools that make an image from either.
-- `Plot::save` writes PDF when the name it is given ends in `.pdf`, where it
-  wrote SVG into a file of that name, which no PDF reader opens.
-- A Windows build answers a file that is not text with the command piped
-  into `-`, as `pipe what samtools view -h aln.cram chr1:1-5000 writes into
-  karyon, with - where its name is`, where it offered `<(samtools view -h
-  aln.cram chr1:1-5000)`: cmd and
-  PowerShell have no such thing, and Git Bash's hands over a path to a pipe
-  that a Windows program cannot open. Linux, macOS, WSL and the playground
-  keep the `<(...)`.
-- The Windows release archive's `karyon.exe` carries its own C runtime
-  (`+crt-static`), as the musl build carries its libc. Linked the default way
-  it imported `VCRUNTIME140.dll`, which Windows does not ship, and the release
-  notes said each archive needs nothing installed alongside it. The release
-  workflow reads the binary's import table and fails if the runtime is back.
-- CI tests on Windows as well as Linux and macOS, every step of the check
-  job, and draws the reads figure of Start here from full paths in each
-  system's own spelling, compared byte for byte with the committed file. A
-  file that is not an index, put beside a copy of the BAM, has to be refused,
-  since a figure drawn without the index is the same figure. `.gitattributes`
-  checks every text file out with LF line endings, so `docs/data/draw.sh`,
-  which stopped at its `set -e` in a Windows checkout, runs there.
+- **A command line.** `karyon rpoB reads.bam genes.gff3 -o figure.svg` draws a
+  figure from files named on their own, each as the track its kind of file is.
+- **The files as they are.** BAM, BCF, bigWig, bigBed, 2bit and `.hic` are read
+  directly, and gzip files too, through their index where they have one, with no
+  dependency.
+- **Any place.** A locus, a gene by its name, several places side by side, the
+  whole genome, or a plasmid drawn as a circle.
+- **Samples and trees.** A phylogeny, a sample sheet and the calls of a cohort
+  are drawn row against row, from Newick or NEXUS, a table and a VCF.
+- **PDF.** `-o figure.pdf` writes the figure as a page a journal takes.
+- **Answers in place of empty figures.** A window that holds nothing, a sequence
+  under another name or a mistyped option is said, with what to write instead.
+- **A site to work from.** A page for each kind of data, a playground that opens
+  your own files in the browser and sends them nowhere, and a tree viewer.
 
-- A gene from a GFF3 or GTF is drawn as a gene model: its exons over a line
-  through its introns, with arrows along the line, and the untranslated ends
-  of the exons at half height. It was a solid bar from end to end, which for a
-  gene with introns says the opposite of the annotation about most of it. A
-  gene with several transcripts is drawn once with every exon any of them
-  uses, and its tooltip says how many it merged. A gene over its own CDS, as
-  in a bacterial annotation, is the arrow it was, so no committed figure
-  changes.
-- The depth of two samples on the "A whole sequence" page is drawn on one
-  scale (`--same-scale`): each on its own made the second sample, sequenced
-  deeper, look as deep as the first. `docs/assets/start/genome.svg` and its
-  dark copy change.
-- A GTF of exons alone, as a table browser writes one, draws a gene once with
-  its exons, where each exon was drawn as a gene of its own; StringTie's
-  transcripts with no gene row are one gene of two transcripts, each with
-  `--isoforms`.
-
-- A second place on the command line is a panel of its own, where it was
-  refused as "one region per figure"; `ArgError::ExtraRegion` is gone.
-- The message for a figure with no place names every track that goes
-  without one, worked out from the tracks: it named five, and four more had
-  gone without one since the tables over time and over sites came in.
-
-- `Traits::spread` is `Traits::strips`, which says what it draws; to an R
-  user `spread` read as tidyr's pivot.
-- A column's stretch of the palette, and whether it is drawn as shapes, are
-  decided in the theme it is drawn in: a theme of more colours keeps a column
-  of seven values a strip, where `spread` chose shapes against the six colours
-  the crate ships whatever theme came after, and an explicit
-  `TraitStyle::Strip` was overridden the same way.
-- Branches coloured by a column of the joined sheet take the colours a strip
-  of it takes, drawn or not. With no strip they dealt the palette in the order
-  the tree meets the values, so L1 was blue in one figure of a set and ochre
-  in the next.
-- A clade folded by a value is named by it, as `L4 (16 tips)`, where it read
-  `S26 +15 more`, a sample named for a lineage, and its wedge is filled at half
-  strength in the colour of its branches and edged in it: at 0.28 with no edge
-  a pale wedge read as nothing. The wedges of `example-phylogenetics.svg` and
-  `example-phylo-layouts.svg` change.
-- One ring around a circle or a cloud is named by the key rather than by a
-  swatch across the top, which read as a key to a colour drawn nowhere; two or
-  more are still named. `example-evolutionary-surveillance.svg` is 22 pixels
-  shorter, and one panel of `example-phylo-layouts.svg` loses its swatch.
-
-- A panel of variable sites whose columns would be narrower than a pixel and
-  a half is drawn a pixel at a time: each pixel of a row is shaded by the
-  share of the sites under it that differ from the reference, in eight steps,
-  and the key says so. A pixel with any difference in it takes at least the
-  first step. A cell per site made thirty thousand sites of forty samples an
-  SVG of 124 MB, which no viewer opens, and it is now 1.2 MB. A panel with
-  room for its cells is drawn as it was.
-- A panel whose columns are too narrow for their position labels holds no
-  strip for them under it: it held a hundred pixels of nothing under a panel
-  of thirty thousand sites. A note on rows left out keeps a line of its own.
-- `Molecule` keeps only the sites a molecule covered. `Molecule::covering`
-  builds one from those alone, `call(site)` reads one back, `calls()` walks
-  them in order and `uncover(site)` leaves one out; `calls` is no longer a
-  public field. Twenty thousand long reads over thirty thousand sites peaked
-  at 707 MB and take 56, with the same figure.
-- `CoverageTrack` keeps its values as runs of bases holding one value, where
-  it kept one per base. A bedGraph of windows over 200 Mb took 1.6 GB and
-  1.9 seconds and takes 4 MB and a few milliseconds, with the same figure. A
-  per-base depth file costs what it did.
-
-- A Manhattan plot draws its hits after every miss, and every hit's ring
-  before any hit: a tower of hits is one solid shape in the hit colour with
-  one ring round it, where each ring cut into the hit beneath it and a dense
-  tower read as hatched in the colour of the page. A hit at the threshold is
-  no longer under a miss the file listed after it. `example-association.svg`,
-  `example-genomewide.svg`, the gallery and the scan page figures change.
-- `SurveillanceTrack::minimum_total` breaks the line, and leaves the stack
-  open, at a time whose every row is under the floor. The line ran straight
-  across it, drawing a trend through the very time the floor had left out.
-- `plot()` puts its ruler under the last track laid on the coordinates, where
-  it put it at the bottom: a tree, a panel of sites or a key stacked below a
-  coverage profile sits under the ruler, which numbers what is above it, and
-  not over it. The command line's ruler of columns, weeks, sites or samples
-  does the same. In `example-cluster.svg` and `example-structural.svg` the
-  ruler moves above the key.
-- The gallery is titled `What karyon draws`, where it claimed every
-  representation on a sheet that leaves seven track types to other examples,
-  and gains a twenty-third panel for `PairTrack`, which had none: linkage
-  between variants as a triangle under their gene.
-
-- The pictures drawn in advance for Start here and the Your data pages are
-  drawn with `--background` on the page's colour, where the white of the
-  figure was replaced afterwards: the shades mixed from the ground, the pill
-  behind the locus and the greys of the ruler, were mixed from white and are
-  now mixed from the page. Twenty-two of the twenty-four change, only there.
-
-- `--relative` draws a heatmap either side of 1×, a loss in the theme's first
-  colour and a gain in its second, with the usual depth pale, where one hue
-  drew a lost stretch nearly as pale as the page. The page figures of the
-  heatmap change.
-- A surveillance alert is a triangle in its lineage's colour, and a chip
-  after the lineages' own says what the triangles flag, as `≥ 50% or up 15
-  points`. Every alert was drawn in the second lineage's colour, with nothing
-  to say what it was. `example-evolutionary-surveillance.svg` changes.
-- A file on disk is read again when a figure needs it twice, rather than kept:
-  kept, every file was held twice while its track was built, and a 176 MB
-  depth file took 435 MB to draw where it now takes 259. A pipe the shell
-  names is kept, as it cannot be read again.
-- `LegendItem::Ramp` has a `through` field, the colour and the number a scale
-  with a middle passes through; a match on it by its fields needs `..`.
-
-- The command line and the playground read every tree with `Tree::parse`, so a
-  NEXUS file from BEAST, MrBayes or FigTree is drawn where it was refused as
-  Newick with `more than one root`, and the playground keeps a tree's
-  annotations, which it dropped. A file of several trees draws its first and
-  says so. A file ending `.nex`, `.nexus`, `.nxs` or `.trees` named on its own
-  is a tree.
-- An internal label in quotes is a name, as `'100'`, where it was read as
-  support, and one of several numbers parted by `/`, as IQ-TREE writes
-  `95.3/88`, is support, the last drawn and each kept as `support_1`,
-  `support_2` and so on, where it was read as a name.
-- `Error::InvalidNewick` has an `at` field, the character a tree breaks at,
-  and says it: `invalid Newick tree at character 1204: branch length is not
-  a number`. A match on it by its fields needs `..`.
-- A tree's time axis reads a date written as text, as `2020-03-15`, where it
-  drew the tree by branch length, and the warning for a tip with no time says
-  `no number or date`.
-
-- A tree's `time_unit` is the time axis's title, on a line under the numbers
-  of a phylogram and at the inner end of a circle's rings, where it was
-  written on the latest number: `2005 year` read a calendar year as a
-  quantity of years. `example-phylogenetics.svg` grows a line, and the time
-  guides of `example-phylo-layouts.svg` and `example-phylo-map.svg` move
-  their unit.
-- A node glyph, a pie, a donut or a bubble, takes the colours no strip and
-  no branch was dealt before the ones they were: it took the palette from its
-  start, so a pie's first key was drawn in the first lineage's colour beside
-  it. A tree with glyphs alone is drawn as it was.
-- `collapse`, `reroot` and `CladeHighlight::new` take a `NodeRef`, and an
-  index or a name is one, so every call that compiled still does.
-- `TraitLevel` has a `symbol` field, the shape a level of a column drawn as
-  shapes takes; a struct literal of one needs it.
-
-- The playground's controls sit under the figure rather than at the foot of
-  its pane, where a short figure left them a pane's height below what they
-  change. The command box wraps and grows with the command, since a control
-  that lengthened it wrote its flag past the edge of the box. On a phone the
-  page starts stacked, command over figure, and grows with what it holds: side
-  by side, each pane was a strip a hundred and fifty pixels wide and the
-  figure a few pixels tall. A place counted in weeks, sites or samples says
-  so, where it said bases.
-- Unticking `--relative` in the playground took the word after it out of the
-  command too, `--with-tree` among them: the page's list of flags that take no
-  value lacked it, and `--no-legend` and `--no-scale-bar`. A test holds the
-  list to the parser.
-
-- A time is written as the ruler writes it: a surveillance panel's and a
-  phylodynamic trajectory's tooltips call time 0 `time 1`, as a base 0 is base
-  1, where they called week 12 week 11 over a ruler that said 12.
-- A phylodynamic trajectory keys what it draws, `estimate`, `interval` where
-  there is a ribbon and `log scale` where the scale is one, in place of
-  `trajectory · linear`. The words on its reference line sit at the left, over
-  the line and over the points, as a scan's threshold does: at the right they
-  sat on the latest estimate.
-- A selection track keys its colours as `ω < 1`, `ω ≈ 1`, `ω > 1` and
-  `p ≤ 0.05`, where it wrote `omega<1` and `p<=0.05` under a title reading
-  `selection atlas` over every figure of one. Its axis says `ω 8` and `ω 1`.
-- The committed figures `example-selection-atlas.svg` and
-  `example-evolutionary-surveillance.svg` change with these, and the page
-  figure of an alignment gains a ruler of columns.
-
-- `Tree::reroot`, `reroot_outgroup`, `reroot_midpoint`, `rotate` and
-  `collapse` are `#[must_use]`: each leaves the tree as it was when it cannot
-  do what it was asked, and its result is the one thing that says so. A call
-  that throws the result away now gets a compiler warning.
-- A figure's description names every track it counts, each by its label or,
-  where it has none, by what it is: `with 4 tracks, drawn top to bottom: reads
-  depth, genes, calls and a ruler`. It counted the ruler and the key and named
-  neither, so four tracks were three names long, which a screen reader read
-  out as a count its own list did not match. `Track::noun` says
-  what a track is, and every track of the crate says it; one that does not is
-  `a track`. Every committed figure's description changes.
-- The key names a column's levels as a reader looks them up, `L1`, `L2`,
-  `L4`, `L10`, each in the colour it was dealt, where it named them in the
-  order the sheet dealt them their colours: `L4`, `L2`, `L1`, which looked out
-  of order. The colours are dealt as they were, so no strip
-  and no branch changes colour.
-- A phylogram draws its branch-length scale bar by default, since its widths
-  measured nothing a reader could name without one; `--no-scale-bar` and
-  `TreeTrack::show_scale_bar(false)` leave it out, and `--scale-bar` is gone,
-  answered with the new default. A cladogram, a time-scaled tree and a tree
-  with no branch lengths draw none, and hold no room for one. Five committed
-  figures gain a bar: `example-phylo-annotations.svg`,
-  `example-phylo-faces.svg`, `example-phylo-dnds.svg`,
-  `example-evolutionary-surveillance.svg` and `example-selection-atlas.svg`.
-- What a value axis measures is written under the track's name, `-log10 p`
-  under a scan and `AF` under the calls, where it was words after the top
-  tick: `10 -log10 p` read as ten minus something, and nothing named the
-  calls' axis at all. `Track::axis_title` says it, `ManhattanTrack` and
-  `VariantTrack` take one, and the command line sets both. A unit written as a
-  symbol, the `x` of `50x`, stays on the tick. The scan's axis was read wrong,
-  and the calls' axis did not say what it measured.
-- The significance line says where it is: `p = 5e-8` for
-  `genome_wide_threshold`, `p = 1e-5` for the new `p_value_threshold(1e-5)`,
-  and the value itself for `threshold`, over the line, or under it where the
-  line runs along the top of the band. `threshold_label` says something else,
-  or nothing.
-- A call's tooltip names its value as its axis does, `AF 0.48`, where it said
-  `value 0.48`, and `value` still where the axis has no title.
-- A VCF call with no `AF` has no value, where it had 1. It still stands full
-  height, but an axis beside it said it was a fraction of one, and a file with
-  no `AF` at all drew a scale of 0 to 1 that measured nothing.
-- Eight committed figures change with these: `example.svg`,
-  `example-dark.svg`, `example-zoom.svg`, `example-ideogram.svg`,
-  `example-pileup.svg`, `example-association.svg`, `example-genomewide.svg`
-  and `gallery.svg`.
-- Every column of words in a sample sheet deals its own stretch of the
-  palette, by its place in the sheet: two columns take three colours each and
-  three take two. They all dealt it from the first colour, so a lineage and a
-  country were one colour side by side, `L4` and `Kenya` the same blue, as
-  though the two were one thing. The stretch goes by the sheet rather
-  than by what is drawn or how many levels come first, so neither `--columns`
-  nor an appended sample repaints anything. A tree coloured by a column starts
-  where the column does. `TraitColumn::first_color` sets it by hand.
-  `example-snps.svg` changes: its resistance strip no longer shares the
-  lineage strip's colours.
-- The command line names the bases' colours in the key under the figure while
-  they are blocks too narrow for their letters, in the reference and in a
-  pileup's mismatches, and says nothing of them once each is lettered.
-  Nothing said which colour was which base. `Track::key` is what
-  a track needs explained at a zoom, `Figure::key` gathers every track's at
-  the zoom the figure draws at, `BaseColors::legend` is the key to the four
-  colours, and `Legend::and` joins two keys without saying a colour twice. No
-  committed figure changes: the library adds no key a caller did not ask for.
-
-- `karyon help <track>` gives what that track does with an option several
-  tracks share, where it gave every track's: the tree's help ran to seventy
-  lines, through what a scan does with `--threshold` and a pileup with
-  `--max-rows`, and is now fifty-seven. `karyon help all` keeps every word.
-- `karyon --help` fits on one screen: three examples, the grammar, every track
-  grouped by what it draws, the figure options, and where to ask for more. It
-  printed the whole of the help, some two hundred lines, which `karyon help
-  all` still does, and `karyon` with nothing after it prints the short help
-  rather than an error.
-
-- The site's figures are part of the page rather than pictures laid on it: each
-  is drawn on exactly the colour behind it, the page or the card it sits in,
-  with no plate, frame or shadow, in the page's light or dark. None keeps a
-  theme of its own any more: the visual-system sheet takes the one it is given
-  like every other figure, and the pages that showed the dark example beside the
-  light one show one figure and say to switch the page to see the other. While
-  the program arrives a figure keeps its room and shows nothing rather than the
-  file, which is light on white, and the file shows only if the program never
-  does. The home page's and the playground's figures, which the command line
-  draws, leave their page transparent for the same reason.
-- An annotation with no value to show is marked `n/a`, where it was an em-dash:
-  in a trait strip, a ring and a tooltip, and wherever an annotation that is not
-  a number is written out. A dash in a column of numbers reads as a minus sign
-  or a range, and `NA` is a value a column of places can hold, North America or
-  Namibia. `example-phylogenetics.svg` and `example-phylo-layouts.svg` change in
-  those three cells, and no committed file holds an em-dash any more.
-- Every figure is drawn in a new visual system, the one karyon's mark and its
-  site are drawn in. The palettes are indigo, pink, teal, ochre, plum and
-  orange, measured so that the closest pair stays 10.7 apart in OKLab hundredths
-  on a white page and 14.4 on the dark one under simulated protanopia,
-  deuteranopia and tritanopia; the Okabe-Ito set they replace came to 6.7, and
-  the previous dark set to 1.6, two of its colours one colour to a reader with
-  deuteranopia. A test holds both to their numbers. The two themes hand out the
-  same hues in the same order, so a figure keeps the names of its colours when
-  it changes page, and the dark page is the deep indigo the site draws on. Text
-  is set in Inter with coordinates in JetBrains Mono, both falling back to fonts
-  every system has, and measured as the wider of Inter and Helvetica, so a label
-  never overruns its room in either. Track names are semibold in the quieter ink
-  and keep the case they were given; the locus sits in a pill beside the title;
-  a title too long for its line is set smaller before it is cut short; the ruler
-  is drawn in the quiet inks; the hairline between tracks is gone; and a
-  coverage area fades from its line to the baseline rather than wearing a flat
-  wash. The dark ink `contrast_ink` hands out is the new foreground, `#1a1233`.
-  Every committed figure changes.
-- A structural variant's arc is measured against the widest call in view, not
-  the widest in the track. One translocation reaching 1.2 Mb away used to set
-  the scale for everything, and a 10 kb deletion in view arched to a tenth of
-  the band. The widest call lying wholly inside the view now reaches the top,
-  anything wider reaches it too, and when every call in view crosses an edge
-  each counts as no wider than the view. The top keeps room for the heaviest
-  stroke and, when one would be drawn there, the name over the tallest arc; a
-  band too short for that name drops it rather than cutting it.
-  `StructuralTrack::widest_in` and `arch_in` say what a given region draws;
-  `widest` and `arch` answer for a view that holds every call, as a fraction
-  of the band less that room.
-- Value axes tick at round values. Every track with a quantitative axis used to
-  label the ends of whatever range the data came to, so a depth peaking at
-  71.46 read 35.73 and 71.46, a population size read 2167.255 and a dated tree
-  read 2022.965. Ticks now fall on multiples of 1, 2, 2.5 or 5 times a power of
-  ten, a free end is rounded out to one of them, the unit is written once on
-  the highest tick, and a band too short for every label keeps a regular subset
-  of them, so labels no longer overlap or lose their first characters to the
-  clip. A pinned range is still taken literally.
-- A gene, a strand-coloured read and a lettered alignment cell take a wash of
-  their colour with the full colour on the edge, as the genes of a locus
-  already did, so the small marks over them keep the attention. Track names are
-  set in the foreground ink with a hairline between named tracks, the title is
-  16 px rather than 18, the name in the middle of a circular plot keeps a halo
-  of the page when a chord crosses it, and a category too long for its strip is
-  set a size smaller before it is cut short.
-
-- `read::signal::dense` is `read::signal::spans` and hands back half-open
-  `(start, end, value)` spans rather than one entry per base. A bedGraph row is
-  one row however many bases it covers, and expanding it on the way in made the
-  cost the width of the window rather than the size of the file: a forty byte
-  row across a chromosome asked for 5.5 GB, and fifty tiled rows, a kilobyte of
-  input, asked for 6.0 GB. Both now take 2.15 GB, which is `CoverageTrack`'s own
-  buffer of one value per base and the honest cost of what it holds. Every
-  committed figure is byte for byte what it was.
-- `CoverageTrack::from_spans` lays those down, and `from_pairs` calls it, so
-  scattered points still arrive the way they did. `CoverageTrack::at` reads one
-  value back out.
-- `read::signal::windows` and `read::point` were checked for the same pattern
-  and do not have it, measured rather than read: the same forty byte file takes
-  2.1 MB through `--windows`, and two hundred thousand calls take 125 MB through
-  `--variants`. Both already keep one entry per row.
+Code written for 0.14.0 should read Changed and Removed, which come after the
+list of what was added.
 
 ### Added
 
@@ -1873,6 +1190,1056 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the committed file byte for byte, and a test holds it to that. The literal
   colours in the examples are entries of the theme's palette, so a dark figure
   gets the dark palette; `example-dark.svg` keeps the one it has always drawn.
+- A branch-wise dN/dS visual grammar for `TreeTrack`. `dnds` uses a
+  colour-vision-safe logarithmic scale centred on ω = 1 instead of stretching
+  the observed minimum and maximum across a generic ramp. Values are direct
+  branch annotations and never inherited; missing or invalid fits are dotted.
+  `dnds_significance` can use a p- or q-value to carry evidence through stroke
+  weight while colour continues to carry effect size. Rectangular, circular,
+  unrooted and cladogram examples share one explicit legend and exact SVG
+  tooltips.
+- The generated figures now reach all thirty-three track types, not sixteen, and
+  build the tree ones through their whole builder rather than their
+  constructor. The fourteen original gaps had never been given a hostile input and eleven
+  numeric setters had never been given a hostile number; four bugs came out of
+  it, each one now pinned by a test that was watched failing first.
+- A property over every reader at once: the same interval written as BED,
+  GFF3, cytoBand, SAM, bedGraph, `samtools depth`, VCF, an association table
+  and a genotype matrix has to come back as the same two 0-based numbers. The
+  audit beside the readers already pins every format to one known base; this
+  asks the same question without picking the base, because a reader can be
+  right at position 100 and wrong at 0, and because two readers disagreeing is
+  what an off-by-one becomes once a figure stacks them. Every one of the six
+  places the crate converts from 1-based was shifted on purpose to confirm the
+  property notices. It also checks that naming a format and letting the reader
+  work it out give the same answer, which is where these readers went wrong in
+  practice rather than in the arithmetic.
+- Twelve properties over phylogenies and maps, the two subsystems the suite
+  had never covered, and each one checked by breaking the library on purpose
+  to confirm it notices. Trees: every node placed exactly once with the tips
+  filling the rows, a parent between its children, the rows identical whether
+  depth is measured or counted, a cladogram depth equal to the number of
+  branches, and a parser that decides rather than panics on a file that is not
+  a tree. Rerooting is held to the only thing it must not do, by an oracle
+  that walks the undirected edges itself: every tip-to-tip distance survives
+  rooting on an internal node, on an outgroup and at the midpoint, and a
+  refused rerooting leaves the tree untouched. Maps: a valid document, the
+  same document twice, no location dropped without the notice saying how many,
+  coordinates kept rather than clamped, and nothing projected off the page.
+  The last of those covers path data as well as attributes, since that is
+  where a projection actually lands.
+- Row-major `Panels` grids for balanced comparison sheets, plus quieter clade
+  fields, halo-separated node compositions, compact annotation legend chips,
+  aligned-tree dividers and washed domain architectures.
+- Node-attached bubbles, pies, donuts and stacked bars from exact numeric
+  annotations; clade highlights that become rectangular bands, radial sectors
+  or unrooted fields; tree-aligned MSA rows; and a new `DomainTrack` for domain,
+  motif, exon or repeat architectures ordered by phylogenetic descent.
+- Crossing-aware tanglegram untangling, equal-angle unrooted trees and layered
+  iTOL-style annotation strips, bars, binary markers and symbols.
+- Projection-independent branch evidence for phylograms: support can use scaled
+  symbols, exact labels and a threshold in either common convention;
+  branch-specific annotations can follow their edge without ancestral
+  inheritance; and automatic or exact scale bars retain evolutionary units in
+  rectangular, circular and unrooted coordinates.
+- Validated rerooting around an internal node, a strictly monophyletic outgroup
+  or the weighted midpoint. Tip distances and edge support are preserved,
+  invalid requests do not mutate the tree, and rooted projections can mark the
+  selected root explicitly without leaking that marker into unrooted views.
+- A visual plot catalogue for the documentation, separating discovery from the
+  exhaustive track reference. Eight category pages group all thirty-three
+  tracks and the three standalone drawings by biological question, data shape
+  and coordinate system, with responsive image-led cards, shorter section-only
+  tables of contents and direct routes to the exact API contract.
+- Every figure now says what it is. The document carries a `<title>`, a `<desc>`,
+  `role="img"` and `aria-labelledby`, so a screen reader is given a sentence
+  instead of several thousand unnamed rectangles, and a reader whose image did
+  not load is given the alt text. `Figure::description` sets that text; without
+  it the description is composed only from what the figure knows for certain,
+  the region and the labels of its tracks in order, which says what is there
+  without claiming anything about what it shows.
+- `SvgWriter::begin_titled` and `SvgWriter::describe`, and a tooltip on every
+  glyph worth pointing at: a gene gives its name, span and strand, a variant its
+  position, consequence and allele fraction, a read its span and CIGAR. A
+  `<title>` as the first child of a group is SVG 1.1, so this needs no script,
+  fetches nothing, and survives Inkscape and Illustrator.
+- What gets named follows the rule the crate already binned by: the thing that
+  decides whether a datum is drawn on its own decides whether it is named. A
+  coverage bin is the resolution of the output rather than of the input and gets
+  nothing; a dense row-major track names the row and not the cell; a glyph under
+  a pixel is nothing a pointer can rest on. The worst a figure grew was a third,
+  and the genome-wide figure did not grow at all.
+- `SvgWriter::begin_titled_inert` for decoration drawn over data. The ideogram's
+  region marker is a translucent rectangle written after the bands, so its own
+  tooltip took every hover inside the highlighted span and the bands it points
+  at were the one part of the chromosome a reader could not interrogate.
+- `plot` and `Plot`, a short way to write a figure down. `Figure` takes
+  tracks that already exist, which is right when a track is built elsewhere and
+  wrong for the ordinary case: a handful of tracks written out once, in place.
+  There the plumbing was most of the code. A `Region` to unwrap, a `use` line
+  naming every track type, a `push` around each one, an `AxisTrack` to remember,
+  and the window start repeated on every track that takes one even though the
+  figure already knew it. `plot("NC_000962.3:761,000-763,000")?` starts a stack
+  and one `add_` call per track fills it, in the order they stack.
+- `Plot` holds the track added last in its type parameter, so `Plot::label`
+  names it and `Plot::adjust` hands it to a closure that sees the concrete type.
+  Every builder method on the track is therefore in reach, and a name that does
+  not exist on it is a compile error rather than a call that goes nowhere. This
+  is the reason the type has a parameter at all.
+- Two things a plot fills in, both of which can be undone. An `AxisTrack` goes
+  on the bottom, since a figure without coordinates along it is rarely what
+  anyone meant; `Plot::add_axis` puts it elsewhere and `Plot::remove_axis`
+  leaves it out. Tracks carrying an array rather than coordinates start at the
+  left edge of the region, with an `_at` form for the ones that do not.
+- `Plot::done`, which puts the pending track away without adding another. A
+  stack built in a loop or behind a condition needs every arm to have one type,
+  and the type parameter that makes `adjust` work is what takes that away.
+- `Plot::add_track` and `Plot::add_boxed`, for a track that is already built:
+  one an alternative constructor made, one read back before it is drawn, or one
+  from outside the crate. This is not a fallback but the ordinary way to write
+  a heavily configured track, since the builder chain says it in one line and
+  `adjust` would wrap the same calls in a closure.
+- A command line front end, `karyon`, in its own binary target. The library
+  still reads no files and still has no dependencies: everything the command
+  reads is line based text, and the reading lives in `src/bin/karyon/`. The
+  grammar is the facade with spaces instead of dots, because `argv` is already
+  an ordered list whose later words describe the earlier ones: each `--<track>`
+  flag starts a track and the flags after it describe that one, so the order of
+  the flags is the order of the stack.
+- Twelve tracks have a standard text format to read and are the ones the
+  command has. BED, bedGraph, cytoBand, GFF3, VCF, SAM, FASTA, Newick and two
+  tables. BAM, CRAM and BCF are not read at all and are not meant to be: they
+  come in through a pipe, since `samtools depth`, `samtools view` and
+  `bcftools view` already write what these readers take.
+- Coordinates are read as each format defines them, which is the one thing in
+  the command that would fail silently. BED, bedGraph and cytoBand are 0-based
+  half-open; GFF3, VCF, SAM and `samtools depth` are 1-based. Every reader has
+  a test that pins a known base through the conversion, and the end coordinate
+  is pinned separately from the start.
+- `Tree`, `Clade` and `Placement` at the crate root. `TreeTrack`, `CladeTrack`
+  and `TanglegramTrack` were re-exported there and all three take a `Tree`,
+  which was not.
+- Typed phylogenetic annotations through `parse_annotated_newick` and
+  `parse_nexus`, including BEAST, NHX, rootedness markers and Nexus translation
+  tables. `Tree` now exposes MRCA, ancestor and descendant queries, rotation,
+  ladderising, internal-node rerooting, subtree extraction and collapse.
+- Dated `TreeTrack` layouts, metadata-driven branch colours, visible internal
+  nodes, non-destructive clade triangles and categorical or continuous trait
+  columns aligned to the terminal taxa. The synthetic surveillance example is
+  a committed visual regression target for the complete composition.
+- Circular `TreeTrack` projections with complete or partial sweeps, controllable
+  start angle and central gap, outward or inward branch direction, concentric
+  time guides, annular categorical or continuous trait rings and
+  non-destructive collapsed-clade wedges. The four-view radial gallery is a
+  committed visual regression target.
+- `Map`, `GeoLocation`, `GeoFlow` and three explicit geographic projections.
+  Locations carry exact coordinates, counts and categories; categories use
+  shape as well as colour, weighted links retain direction, and invalid,
+  ambiguous or hidden inputs are counted rather than clamped or dropped. The
+  Natural Earth 1:110m land geometry is public-domain data compiled into the
+  crate, so rendering stays offline and deterministic.
+- `PhyloMap` and `PhyloConnector`, composing an inward circular time tree,
+  phylogram or cladogram around a central map. Terminal annotations match a
+  unique supplied coordinate table, with aggregated, individual or absent
+  connectors; the renderer does not infer coordinates, ancestral states or
+  migration. A two-view circular phylogeography gallery pins the composition
+  as a visual regression target.
+- `From<Error> for std::io::Error`. A program that draws figures spends its
+  errors on writing files, so its functions return `io::Result`, and the one
+  call that parses a region was the only thing in such a function that could
+  not use `?`. That is a poor reason to reach for `unwrap`, and it was the
+  second line of all fourteen chains in the examples.
+- `Empty`, `Slot` and `Named`, the plumbing that gives `Plot` its type
+  parameter, under `karyon::plot` rather than at the crate root. `Empty` is
+  deliberately not a `Track`, so `label` and `adjust` before any track has been
+  added are compile errors rather than calls that go nowhere, and a figure
+  cannot be asked to draw the empty slot. `Slot` and `Named` are sealed.
+- `CodonTrack`, a ruler in codons. A variant in a coding sequence is named by
+  residue (BRAF V600E, TP53 R175H, rpoB S450L) and the crate could only speak
+  bases, so no figure could be pointed at with the name its result has. It
+  partitions a coding sequence into codons, numbers them, and translates them
+  where a letter fits. The partition is itself the claim: two changes in one
+  codon are competing alleles at one residue, not a double mutant. On the
+  reverse strand codon 1 sits at the highest coordinate, which is the whole
+  reason this is a track and not a division by three: roughly half the coding
+  sequences in any annotation run backwards, and getting their numbering wrong
+  is silent.
+- `CodonTrack::genetic_code`, since the translation table was hard-coded to NCBI
+  table 1. Table 11 gives the same residues so bacteria, archaea and plastids
+  were fine, but a mitochondrial or ciliate sequence was quietly translated into
+  a plausible protein that was wrong.
+- `SplitReadTrack`, `SplitRead` and `SplitSegment`, reads that align in pieces.
+  A `PileupTrack` read is one start, one CIGAR and one strand, so a molecule
+  that visits three places cannot be written down in it, and a `StructuralTrack`
+  arc starts from a finished call, so by the time there is an arc the evidence
+  has been summarised away. This is the evidence: one row per molecule, one bar
+  per alignment, connectors saying in what order and orientation it went. A
+  backward hop dips under the row and a forward one arches over, so a read
+  crossing an inversion is a different picture from one crossing a deletion. A
+  transposition is three segments and not an arc.
+- `CladeTrack` and `CladeBlock`, genomic intervals painted onto a phylogeny. A
+  `MatrixTrack` cell is one base wide and cells never merge, so a matrix can
+  only say that six samples each carry something here, which is six
+  observations. A block whose height covers a clade says one. The track can lie
+  in exactly one way and refuses to: rows inside a block that do not carry it
+  are cut out, so a paraphyletic set can never pass for a clade.
+- `TranscriptionUnitTrack`, `TranscriptionUnit` and `Terminator`. Nothing in the
+  crate touched transcription. The span from the bent arrow to the hairpin is
+  one RNA molecule, so the genes under it are co-transcribed and a promoter
+  mutation upstream changes all of them at once. The 5' leader is drawn hollow,
+  which makes its length a distance to measure rather than a number in a
+  caption, and a leaderless transcript is a different picture rather than a
+  different label.
+- `examples/reading.rs` and four assets, plus gallery panels S to V. The sheet is
+  twenty-two panels.
+- The README track table now lists all thirty-three track types. It had stopped
+  at `AxisTrack`.
+- `tests/properties.rs`, which asserts invariants rather than examples. A test
+  written beside the code inherits the blind spot of whoever wrote it, because
+  the person writing the assertion is the person who believed the code: a
+  reverse-strand span was wrong here from the first commit and every test of it
+  agreed with it. An invariant can be checked without knowing the right answer,
+  which is the only way to find something nobody thought of. Seven of them so
+  far: every generated figure renders a valid document, rendering is
+  deterministic, the reported dimensions are the ones in the document, a locus
+  string survives a round trip, the scale never goes backwards, changing the
+  theme changes no geometry, and a track added below never shortens the figure.
+- The figures are generated by a seeded LCG rather than by a property testing
+  crate, so the dependency count stays at zero even for the tests, and a
+  failure is reproducible from the seed in the message. What it feeds in is the
+  point: not plausible depths but `NaN`, both infinities, `f64::MAX`,
+  `u64::MAX`, empty vectors, one-base regions and names carrying markup. Ten
+  thousand figures take about three seconds.
+
+### Changed
+
+- A band of calls grows with the rows its key wraps onto, where they came out of
+  its stems. At the width of a journal's column the stems had 17 pixels left.
+- The command line guide's grammar is four short rules, with the places, several
+  places and no place at all in sections of their own, where it was one list
+  whose first item ran to a page. The pages of your data say in short lists what
+  their paragraphs did.
+- The cards that link to the pages of your data are drawn at the width of a card,
+  where they were cropped from the page's figure and showed half a gene.
+- `read::split::names` returns its count of names directly, where it returned a
+  `Result` that was never an error: it passes over a line that is not a SAM
+  record rather than refusing it, which `read::split::reads` does. Code that
+  put a `?` or an `.unwrap()` after it takes them off.
+- `Track` and `Ring` ask for `Send + Sync`, so `Figure`, `Plot` and `Rings`,
+  which hold their tracks and rings as trait objects, are `Send` and `Sync`
+  too: a figure can be built on a worker thread and drawn on another, or kept
+  by a server that draws it for several requests at once. They were neither,
+  though every track and ring the crate ships already was both. This changes
+  what a track or a ring written outside the crate may hold: not an `Rc`, a
+  `RefCell` or a `Cell`, which are neither. Share data with an `Arc`, and keep
+  a cache behind a `Mutex` or in an atomic, as `FeatureTrack` keeps the rows it
+  packed. `CircleRefusal`, `CodonRefusal` and `ShadeRefusal`, the reasons a
+  `BuildError` gives for refusing a circle, a ruler of codons or a shade,
+  implement `std::error::Error`, and `ShadeRefusal` implements `Display`,
+  saying the reason alone; every message the command line prints is the one it
+  printed before.
+- The API reference carries karyon's logo and icon, the ones the guide's site
+  serves, since docs.rs builds it from the package and the package does not
+  carry the site. Its front page names the binary formats `read` takes a window
+  of at a time through their indexes, BAM, BCF, bigWig, bigBed, 2bit, `.hic`
+  and bgzipped text, where it said every format was lines of text; it names
+  `Tree::parse`, which reads Newick and NEXUS and keeps their annotations,
+  where it named `Tree::parse_newick`; and it names `cli::stack::Disk`, which
+  the program reads its files through, beside `open_from_disk` as what reads a
+  path, where it called `open_from_disk` the one function that does.
+- Every public type implements `Debug`, so a caller can print one in a test
+  that failed or a line of a log: `Figure`, `Rings` and `Panels` show each
+  track, ring or panel by its name rather than all they hold, `Map`,
+  `PhyloMap`, `DrawContext`, `RingContext` and the command line's `Built` show
+  their fields, and `read::bgzf::Bgzf` shows where it is in the file whatever
+  it reads from. `SplitSegment` and `VisualTokens`, which hold nothing but
+  numbers, are `Copy`. Every track, `Panels`, `Map`, `PhyloMap` and the values
+  they are built from are `Send` and `Sync`, and `Error`, `ReadError`,
+  `ArgError` and `BuildError` are as well and implement `std::error::Error`, so
+  `?` takes any of them into a `Box<dyn Error + Send + Sync>`; a test holds all
+  of that, so a change that loses it fails to compile.
+- Every public function that returns a `Result` says what makes it fail in an
+  `# Errors` section of its documentation, where thirty-five did not, among
+  them most of the readers in `read`: `read::point::variants` names the row
+  that has fewer than eight columns, a `POS` of nought or an `AF` with the
+  wrong count of values, and `read::signal::spans` the line that is none of its
+  three shapes. `Genome::region`, `plot_tree`, `plot_alignment`,
+  `SignalRing::from_spans` and `cli::stack::build_sheet` each built a region
+  from nought to at least one with `Region::new` and an `expect` that could
+  never fire, which made them functions that may panic with no word on when;
+  they build it now in a way that cannot fail, so none of them can panic.
+- The enums expected to grow are `#[non_exhaustive]`: `Error`, the command
+  line's `ArgError` and `BuildError` and its refusals, `Request`, and the
+  kinds, styles, scores, projections and keys a track or a figure is told to
+  use, as `LegendItem`, `Marker`, `SvKind`, `CoverageStyle`, `LogoScore` and
+  `GeoProjection`. A variant added to one of them broke every `match` on it in
+  code using the crate; such a `match` now ends in a `_` arm, and a variant
+  added later breaks nothing. The closed sets stay exhaustive, so a match on
+  one still has to name every case: `Strand`, `Anchor`, `GenotypeState`,
+  `Identity`, `Palette`, `RowCap`, `Shell`, `TangleLabels`, `NodeGlyphTarget`,
+  `RadialDirection` and `TimeDirection`. The structs a caller reads and only
+  the crate fills in are `#[non_exhaustive]` too: every reader's result and
+  `ReadError`, `Pdf`, `DashFit`, `Join`, `Found`, a tree's layout, the parsed
+  command line, and the `DrawContext` and `RingContext` a track or a ring draws
+  with. So are the values a caller builds that have a constructor, as
+  `Feature`, `Variant`, `Read`, `Window` and `Theme`, so that a field can be
+  added to one without breaking anything: build them with `Feature::new`,
+  `Window::new` or `Theme::light` and set what you need. `Margin`, `Rect`,
+  `BaseColors`, `TextStyle`, `TreeStyle`, `Beside` and `plot::Empty` stay as
+  they were, as struct literals with no constructor to stand in for them, or
+  with the literal in the guide. This changes what code using the crate may
+  write: an exhaustive `match` on a marked enum, a struct literal of a marked
+  struct and a pattern that takes one apart without `..` no longer compile
+  outside the crate.
+- The builders and the values they build are `#[must_use]`: every track,
+  `Figure`, `Rings` and its rings, `Panels`, `Map`, `PhyloMap`, `Theme`,
+  `Shade`, `Legend`, a tree's layers, and the values a track is built from that
+  have builder methods of their own, as `Feature`, `Variant` and `Read`. A
+  builder method takes the value and hands back the changed one, so a call
+  whose result was dropped, `track.label("depth");` on a line of its own,
+  changed nothing and dropped the track with it, and nothing said so; now the
+  compiler does, and says what was lost: a track draws nothing until it is
+  pushed into a figure. `Plot` carries the attribute on each method that builds
+  it rather than on the type, because `Plot::save` hands the plot back and a
+  chain that ends in `.save(path)?;` drops it on purpose. A function whose only
+  work is the value it returns is `#[must_use]` as well: `to_svg`, `to_pdf` and
+  `Pdf::from_svg`, the constructors of values with no builder methods, as
+  `Window::new` and `Scale::new`, and the free functions that compute a value
+  and do nothing else, as `svg::escape` and `theme::mix`. A getter is left
+  alone, since dropping what it returns loses nothing. This changes what code
+  using the crate may write: a builder call, a render or a constructor whose
+  result is dropped is a warning, and an error under `-D warnings`. Assign it
+  or hand it on, or write `let _ =` where dropping it is what was meant.
+- The crate carries what builds, documents and shows the library and the
+  program at work, named in an `include` list in `Cargo.toml`: the sources, the
+  Liberation faces in `fonts/`, the examples, the README, the licence and this
+  changelog. It carried everything but `assets/` and `.github/`, so the website
+  came with it, `docs/` with its figures and data, `mkdocs.yml` and the files
+  MkDocs builds the site from, more than half of a package of 482 files and
+  4.08 MB; it is 187 files and 2.15 MB now. The tests stay in the repository,
+  with the fixtures under `src/read/` the readers are checked against, since
+  that is where the suite runs: some unit tests read pages of the guide with
+  `include_str!`, which a build never compiles and a test run from the package
+  could not find. The examples build and run from the package as they do from
+  a checkout.
+- A pull request's build of the site no longer queues with the publish of
+  main. It shared the one group the publish waits in, and a group keeps only
+  the newest run waiting, so a pull request rebased onto a fresh merge could
+  cancel that merge's publish and leave the site a version behind. Pull
+  requests now build in a group each, where a newer push cancels the stale
+  build, and only main and a manual run queue to publish.
+- The sweep that marks and closes issues nobody has touched runs when someone
+  starts it, from the Actions tab or with `gh workflow run stale.yml`, and no
+  longer every Monday at 06:00 UTC, so no workflow in the repository runs on a
+  timer.
+- The crate's homepage is the guide, https://pathogenomics-lab.github.io/karyon/,
+  where it was the repository, which `repository` names already. Its
+  categories are `science::bioinformatics`, which crates.io has as a
+  subcategory of science, `visualization`, and `command-line-utilities` for
+  the program, and `visualization` takes the place of `sequence` among its
+  keywords: `sequence` is too general a word to find it by, and
+  `visualization` is one its description does not say. `documentation` is
+  left unset, so crates.io links the API reference on docs.rs.
+- A PDF embeds the faces its text is set in. It named Helvetica, Courier and
+  Symbol and embedded none, so `pdffonts` showed `no` under `emb` for every face
+  and a journal's preflight flagged the file or turned it away, and the guide
+  and `-o`'s help offered a Ghostscript line to embed them, which neither offers
+  now. Text is now set in Liberation Sans, Liberation Sans Bold and Liberation
+  Mono 2.00.1, which the crate carries in `fonts/` under the SIL Open Font
+  License, each written as a subset of the glyphs the figure draws, with its
+  widths and a map back to the text, so `pdffonts` shows `yes` under `emb`,
+  `sub` and `uni` and the text still copies and searches. The crate's licence is
+  `MIT AND OFL-1.1`, since it carries them. Liberation is drawn to the widths of
+  Helvetica, Arial and Courier, and a test holds every character karyon measures
+  to Adobe's: three differ, the middle dot at 333 thousandths where Helvetica's
+  is 278, and ω and → at 781, 845 bold, and 1000, where Symbol's were 686 and
+  987, and the layout already measured each at least that wide, so nothing is
+  laid out afresh and no committed figure changes. A label anchored at its end
+  or middle that holds one of the three is set from a little further left, 0.74
+  px for an ω at 7.82 px, so it still sits where the SVG puts it. ω, ≤, ≥, ≈ and
+  → come from the label's own face, bold in a bold label, rather than from
+  Symbol; Cyrillic, and Latin letters beyond Western Europe's such as Polish ł
+  or Vietnamese ạ, are drawn where they were question marks; and a character
+  Liberation does not have is a question mark named in `Pdf::notes`, as Chinese,
+  Arabic and Hebrew were, the last now because a PDF would draw it backwards,
+  and so are 37 of the signs Symbol drew, such as ∈, ⇒ and ∀, none of which
+  karyon writes. A serif stack and a bold monospaced one, which karyon never
+  writes, are set in Liberation Sans and Liberation Mono with a note. A figure
+  grows by 4 to 30 kilobytes for each face it uses, about 28 kilobytes for most
+  of the examples; the playground's wasm does not carry the fonts and is 13
+  bytes larger.
+- A gene on a ring of `FeatureRing` wider than three degrees ends in a point
+  at its 3' end, the end of its span on the forward strand and its start on
+  the reverse, as a band of features draws its arrows: the point narrows to
+  the middle of the gene's half of the ring over one and three quarter times
+  that half's width, never more than a third of the arc, and across the
+  origin the gene is one shape. A gene showed its strand only by its colour and a few pixels
+  of radius. What the annotation calls something other than a gene, an
+  origin of replication or of transfer, a repeat, a mobile element, is an arc
+  with no point in the muted ink, with its kind in its tooltip, and the
+  command line keys it by that kind and keys the strands by the genes alone:
+  an `origin_of_transfer` was drawn and keyed as a forward gene. From the
+  command line a ring of annotation is named for what it holds, `genes`, or
+  the one kind it holds, rather than after its file, so a plasmid's GFF3
+  named after the plasmid no longer keys its ring as the sequence named in
+  the middle of the circle; a BED keeps its file's name, and `--label` says
+  what it says. A circle of no annotation, or of genes too short for a
+  point, as a chromosome's, is drawn as it was.
+- A scan coloured by its linkage with a lead, `--ld` or
+  `ManhattanTrack::linkage`, is drawn in LocusZoom's five bins of r² and its
+  colours, under 0.2 navy, to 0.4 light blue, to 0.6 green, to 0.8 orange
+  and from 0.8 red, keyed as five swatches titled `r² with` the lead's name;
+  the lead is LocusZoom's purple diamond with its name over it in the ink of
+  the text, and a variant with no r² a neutral grey, keyed `no r²` with its
+  count. One ramp from grey to the accent put an r² of 0.6 and one of 0.91 a
+  shade apart, where a reader of a regional plot looks for orange and red.
+  The five stand at 4:1 or more against the dark page as they are, so
+  neither theme changes them; on the white page the light blue, the green
+  and the orange stand at 2.1 to 2.5, as they do in LocusZoom.
+  `ManhattanTrack::linkage_colors(LinkageColors::Ramp)` keeps the ramp, its
+  open rings and its lead in the palette's second colour.
+- The branches, the strips and the tips one figure colours by its sheet are
+  dealt the palette in that order, each after the first from the colours the
+  ones before it left, where its values fit in them, from where its own
+  stretch starts. Each column of words took a stretch by its place in the
+  sheet, a third of six colours where the sheet has three such columns, so
+  four lineages ran past theirs into the next column's and a lineage and a
+  host were one colour while two of the six painted nothing. A column that
+  does not fit in what is left is dealt its stretch as before, and the tree
+  says which two values share a colour, now between its branches, its strips
+  and its tips alike. A column given its first colour by hand keeps it, and a
+  value given a colour of its own takes none of the palette's. Strips beside
+  a matrix, an alignment or a cohort are dealt the same way.
+- A copy number track given no `--ploidy` takes where balanced sits from its
+  file, where the file says it, and says so on standard error: `tumour.cns:
+  balanced taken as 2 copies, one of each of the two alleles its calls are
+  split between; --ploidy N to change`. A table whose calls are split between
+  two alleles, CNVkit's `cn1` and `cn2` or ASCAT's `nMajor` and `nMinor`, is
+  balanced at two; one of totals alone at the whole number of copies most of
+  the genome carries, weighed by length, which is one for a haploid genome and
+  three for a triploid line. `karyon tumour.bedgraph tumour.cns` was refused
+  for want of `--ploidy`, though the file wrote whole copies and both alleles.
+  A table of log ratios alone, as a `.seg` is, does not say, and is refused as
+  before, now naming the file; so is one where two numbers of copies carry as
+  much of it. `read::segments::balanced` reads it and `Balanced` says which,
+  `BuildError::MissingPloidy` names the file and why, and
+  `ArgError::MissingPloidy` is gone, since the line alone cannot tell.
+  `CopyNumberTrack::at_ploidy` takes the number it is handed, as before. No
+  committed figure moves: each names its `--ploidy`.
+- A heatmap's table of windows named with no place is drawn across the whole
+  genome, as a bedGraph is: every sequence it names end to end, in the order
+  chromosomes are counted, with `--relative`, `--max`, its sheet's strips and
+  key and its tree as over a place. `karyon --heatmap depths.tsv --max 150`
+  was refused asking for a place, and the refusal's list of the tracks drawn
+  with none left `--heatmap` out, though its table has a bedGraph's first
+  three columns. A table of one sequence draws it as that sequence written
+  for the place does, to its last window, which is its end where it is cut
+  short of the others. `read::table::genome_windows` reads every window of
+  every sequence, wide or long, into a `GenomeWindows`. No committed figure
+  moves.
+- Calls are named by the consequence Ensembl VEP writes in its `CSQ`, as they
+  are by snpEff's `ANN` and bcftools' `BCSQ`: a VCF straight out of VEP was
+  drawn with every call named by its shape. Its fields are found by the names
+  the header's `Format: Allele|Consequence|...` gives them, as `--fields`
+  orders them, or in VEP's own order where no header line says. VEP writes an
+  entry per transcript in no order of damage, so of the entries naming the
+  allele, as the row spells it or as VEP does once the base an indel's alleles
+  share is off, `-` for `CA>C`, the most damaging is read, which is what the
+  first of snpEff's sorted `ANN` is; consequences joined with `&` are kept
+  whole, as they are from `ANN`. No committed figure moves.
+- An estimate over time names what it draws on its axis and in its key, as its
+  table's header names it, under the track's name, which stays its file's:
+  `R` for EpiEstim's `Mean(R)`, `Ne` or `Rt` for a column so called, and the
+  estimate's own header, `mean`, where it names only a statistic, since the
+  table then does not say a mean of what and a quantity put there would be a
+  guess. The key names the line by its statistic and the ribbon by its
+  columns, `lower to upper`, `95% HPD` or `2.5% to 97.5%`, where it said
+  `estimate` and `interval`, which did not say which interval. `karyon
+  --phylodynamics reproduction.tsv` was titled only with its file's name.
+  `PhylodynamicTrack::axis_title`, `estimate_name` and `interval_name` are
+  new, and `read::series::estimate_names` reads the names; a column called
+  `Rt` or `Re` is read as an estimate. A surveillance track drawing counts
+  titles its axis `count`, where its ticks were bare numbers under its file's
+  name; a frequency's ticks say `50%`. A selection scan's axis already says
+  `-log10 p`, a recombination rate's `cM/Mb`, and a bedGraph of windows does
+  not say what it holds. `time.svg` and `time-dark.svg` on the site change.
+- Bold and semibold text is measured at least as wide as Helvetica-Bold draws
+  it, which is the face Arial sets a bold label in and the one a PDF sets it
+  in. Nine characters, `& ? B K L ^ i j l`, were measured at Inter's narrower
+  widths, and a bold "Bill" ran a twentieth past its room, a "?" nearly a
+  tenth. The ten characters karyon writes beyond ASCII, the ellipsis, the en
+  dash, ², ×, the middle dot, ω, ≤, ≥, ≈ and →, are measured as the widest of
+  Inter, Arial and the face a PDF sets each in, with Inter's measured in a
+  browser as the ASCII widths were. Each was given six tenths of an em, and
+  Helvetica and Arial draw an ellipsis a whole em wide, so a label cut short
+  could run four tenths of an em past its room. 22 of the 47 example figures
+  and their copies on the site, and 20 of the 32 start figures, move: a track
+  name holding one of the nine letters widens the label gutter by 0.05 to
+  0.51 px, which shifts what is drawn beside it and bins a coverage profile or
+  a row of bars afresh; a legend with ω, ×, ≤ or → in it spreads by up to
+  4.2 px; a key after an r² sits 1.7 px closer, since a superscript two is
+  measured at Inter's 442 thousandths rather than 600; the visual-system sheet
+  is 0.25 px wider; and one label in the evidence tree is cut a character
+  sooner, as `embB-M30…`.
+- A `.hic` is drawn rather than refused with the `hic2cool` and `cooler dump`
+  commands that wrote it as BEDPE. Handed to a track other than `--pairs`, or
+  named for a file a track reads as text, such as the linkage `--ld` gives a
+  scan, it is refused naming `--pairs`, as a bigWig on the wrong track is;
+  piped in, asking for its name, since it is read out of order; and
+  compressed with gzip, with the `gunzip -k` that gives it back. cooler's
+  `.cool` and `.mcool` are still answered with the `cooler dump` that writes
+  their BEDPE: they are HDF5, which h5py writes in either of two families of
+  its structures, and reading it without a dependency is an HDF5 reader of the
+  crate's own. `Files::sequences` answers for a `.hic` from its header.
+- `FeatureRing` paints a feature in its own `Feature::color` before the ring's
+  colours and the strand's, the order `FeatureTrack` takes them in, so one
+  annotation is painted alike drawn round or along.
+- A chord's end narrower than 0.3 degrees is drawn that wide, centred on its
+  span. A breakend's single base was held open by a hair of 1e-4 radians, and
+  a chord between two of them was 0.03 px across at each end, which nobody
+  could see or point at. The tooltip still says the base, and says a one-base
+  end once, `source 40,001`, where it said `source 40,001 to 40,001`.
+- The example annotation, `docs/data/genes.gff3`, writes a CDS row under each
+  gene, as NCBI writes a gene with no introns, naming table 11, so the
+  documentation's own files draw `--codons`, and `examples.zip` holds it.
+  Every figure drawn from it is the same byte for byte, since a CDS from one
+  end of a gene to the other is drawn as the gene alone was.
+- A BAM or a CRAM with no place is refused as `ArgError::GenomeWideReads`,
+  saying that its depth across a whole genome is every read it holds and
+  giving the `mosdepth --by 100000` that counts it in windows, which are drawn
+  there: `karyon reads.bam` was told what the first argument is. A track drawn
+  over a place beside files that would be drawn across the genome is named as
+  `ArgError::NotGenomeWide`, as `--features genes.gff3 is drawn over a place,
+  and with none a figure is drawn across the whole genome, which --coverage,
+  --copy-number, --windows and --manhattan tracks alone are`, where the line
+  was answered with what the first argument is. A scan read with `--ld` or
+  `--with-recombination`, or a signal with `--format values`, is named with
+  the option that keeps it over a place, as `--manhattan gwas.assoc is drawn
+  over a place with --ld, since the linkage to a lead is read over one stretch
+  of one sequence`, rather than beside a list that holds its own flag. That
+  answer now names the four tracks drawn across the genome, worked out from
+  the tracks.
+- A `--shade` on a figure across the whole genome is refused, as a bare span
+  or a gene, saying a figure across the genome rather than a scan, and one
+  past the end of its sequence says it is past the furthest any file reaches
+  there rather than the furthest marker.
+- An index named on its own, a `.tbi`, `.csi`, `.bai`, `.crai`, `.fai` or
+  `.gzi`, is refused before anything is read, naming the file it indexes, as
+  `ArgError::IndexNamed`: `calls.vcf.gz.tbi is an index, and karyon reads it
+  from beside the file it indexes; name calls.vcf.gz instead`. It was looked
+  for as a gene or a sequence of that name, and refused as neither.
+- A bigWig, a bigBed or a 2bit handed to a track that does not draw what it
+  holds is refused naming the tracks that do, as `BuildError::OtherTrack`:
+  `--pileup signal.bw` was answered with the `bigWigToBedGraph` command that
+  writes bedGraph, which `--pileup` would have refused next. A `--format`
+  given with one is refused the same way, since the file says what it holds,
+  and one piped into standard input is refused asking for its name, since it
+  is read out of order. A bigWig with no place after `--dynseq` is refused
+  saying it needs one, as `ArgError::PlacelessBigWig`, where it was told what
+  the first argument is; after `--coverage` and `--windows` it is drawn
+  across the whole genome.
+- `Files::sequences` answers for a bigWig, a bigBed and a 2bit from the index
+  each holds, as it does for a BAM from its header, so a sequence any of them
+  names is a place drawn whole, as long as the file says.
+- `read::bam::Bgzf` lives in `read::bgzf`, and `read::bam` still names it.
+  `Bgzf::tell` says the end of a block as the next block at offset nought,
+  as htslib writes that place into an index, so a stretch an index says ends
+  on a block boundary is no longer read one record past. `Bgzf::fill` and
+  `Bgzf::line` read bytes and lines from wherever `Bgzf::seek` went.
+  `read::bam::Index` is `read::index::Index`, and `read::bam::index` still
+  reads a `.bai` alone.
+- The questions `Files` asks about a BAM (its depth and its reads over a
+  window, its sequences, one read by its name) are answered from
+  `Files::seekable` and `Files::beside` unless a type answers them itself, so
+  `Disk` and `Held` share one reader of a BAM where each had its own, and a
+  type wrapping another `Files` passes on two questions for every reader that
+  does not read a file whole. `Held` holds each file once and hands it out
+  without a copy.
+- A tree that says under it that a column of its sheet ran out of colours,
+  drawn in shapes as well, two strips painting two values one colour, or
+  branches of two values sharing one, says how to part them when drawn from
+  the command line: `; --colors gives them colours of their own`. Branches
+  coloured by an annotation of the Newick are out of reach of `--colors`, and
+  their line is as it was. Where a colour `--colors` chose made the clash,
+  given to two values or the one the palette deals another, the line names
+  the two values and the colour instead, as `lineage: L1 and L2 are both
+  #aa0000, so each is a shape as well`, and leaves `--colors` out of it.
+  `docs/assets/start/tree.svg` and its dark copy change.
+- `--color` refuses a value holding `=`, which is `--colors` with a letter
+  lost, and names `--colors`; taken as a paint, `country=Peru:#e7298a` went
+  into the fill as written, which is no colour at all.
+- A name ending in `.png`, `.eps` or another format is still refused by
+  `-o`, and the message now names the file karyon would write instead and a
+  tool that makes the format asked for from it: `rpoB.png names a PNG file,
+  and karyon writes SVG and PDF: write rpoB.pdf and convert it with pdftoppm,
+  or rpoB.svg with rsvg-convert, Inkscape or a browser`. An EPS is answered
+  with `pdftops -eps`, an EMF with Inkscape and a `.svgz` with gzip, since
+  pdftoppm writes none of them. `--pdf` is answered with `-o figure.pdf`, and
+  `--png`, `--jpg` and `--dpi` with the tools that make an image from either.
+- `Plot::save` writes PDF when the name it is given ends in `.pdf`, where it
+  wrote SVG into a file of that name, which no PDF reader opens.
+- A Windows build answers a file that is not text with the command piped
+  into `-`, as `pipe what samtools view -h aln.cram chr1:1-5000 writes into
+  karyon, with - where its name is`, where it offered `<(samtools view -h
+  aln.cram chr1:1-5000)`: cmd and
+  PowerShell have no such thing, and Git Bash's hands over a path to a pipe
+  that a Windows program cannot open. Linux, macOS, WSL and the playground
+  keep the `<(...)`.
+- The Windows release archive's `karyon.exe` carries its own C runtime
+  (`+crt-static`), as the musl build carries its libc. Linked the default way
+  it imported `VCRUNTIME140.dll`, which Windows does not ship, and the release
+  notes said each archive needs nothing installed alongside it. The release
+  workflow reads the binary's import table and fails if the runtime is back.
+- CI tests on Windows as well as Linux and macOS, every step of the check
+  job, and draws the reads figure of Start here from full paths in each
+  system's own spelling, compared byte for byte with the committed file. A
+  file that is not an index, put beside a copy of the BAM, has to be refused,
+  since a figure drawn without the index is the same figure. `.gitattributes`
+  checks every text file out with LF line endings, so `docs/data/draw.sh`,
+  which stopped at its `set -e` in a Windows checkout, runs there.
+
+- A gene from a GFF3 or GTF is drawn as a gene model: its exons over a line
+  through its introns, with arrows along the line, and the untranslated ends
+  of the exons at half height. It was a solid bar from end to end, which for a
+  gene with introns says the opposite of the annotation about most of it. A
+  gene with several transcripts is drawn once with every exon any of them
+  uses, and its tooltip says how many it merged. A gene over its own CDS, as
+  in a bacterial annotation, is the arrow it was, so no committed figure
+  changes.
+- The depth of two samples on the "A whole sequence" page is drawn on one
+  scale (`--same-scale`): each on its own made the second sample, sequenced
+  deeper, look as deep as the first. `docs/assets/start/genome.svg` and its
+  dark copy change.
+- A GTF of exons alone, as a table browser writes one, draws a gene once with
+  its exons, where each exon was drawn as a gene of its own; StringTie's
+  transcripts with no gene row are one gene of two transcripts, each with
+  `--isoforms`.
+
+- A second place on the command line is a panel of its own, where it was
+  refused as "one region per figure"; `ArgError::ExtraRegion` is gone.
+- The message for a figure with no place names every track that goes
+  without one, worked out from the tracks: it named five, and four more had
+  gone without one since the tables over time and over sites came in.
+
+- `Traits::spread` is `Traits::strips`, which says what it draws; to an R
+  user `spread` read as tidyr's pivot.
+- A column's stretch of the palette, and whether it is drawn as shapes, are
+  decided in the theme it is drawn in: a theme of more colours keeps a column
+  of seven values a strip, where `spread` chose shapes against the six colours
+  the crate ships whatever theme came after, and an explicit
+  `TraitStyle::Strip` was overridden the same way.
+- Branches coloured by a column of the joined sheet take the colours a strip
+  of it takes, drawn or not. With no strip they dealt the palette in the order
+  the tree meets the values, so L1 was blue in one figure of a set and ochre
+  in the next.
+- A clade folded by a value is named by it, as `L4 (16 tips)`, where it read
+  `S26 +15 more`, a sample named for a lineage, and its wedge is filled at half
+  strength in the colour of its branches and edged in it: at 0.28 with no edge
+  a pale wedge read as nothing. The wedges of `example-phylogenetics.svg` and
+  `example-phylo-layouts.svg` change.
+- One ring around a circle or a cloud is named by the key rather than by a
+  swatch across the top, which read as a key to a colour drawn nowhere; two or
+  more are still named. `example-evolutionary-surveillance.svg` is 22 pixels
+  shorter, and one panel of `example-phylo-layouts.svg` loses its swatch.
+
+- A panel of variable sites whose columns would be narrower than a pixel and
+  a half is drawn a pixel at a time: each pixel of a row is shaded by the
+  share of the sites under it that differ from the reference, in eight steps,
+  and the key says so. A pixel with any difference in it takes at least the
+  first step. A cell per site made thirty thousand sites of forty samples an
+  SVG of 124 MB, which no viewer opens, and it is now 1.2 MB. A panel with
+  room for its cells is drawn as it was.
+- A panel whose columns are too narrow for their position labels holds no
+  strip for them under it: it held a hundred pixels of nothing under a panel
+  of thirty thousand sites. A note on rows left out keeps a line of its own.
+- `Molecule` keeps only the sites a molecule covered. `Molecule::covering`
+  builds one from those alone, `call(site)` reads one back, `calls()` walks
+  them in order and `uncover(site)` leaves one out; `calls` is no longer a
+  public field. Twenty thousand long reads over thirty thousand sites peaked
+  at 707 MB and take 56, with the same figure.
+- `CoverageTrack` keeps its values as runs of bases holding one value, where
+  it kept one per base. A bedGraph of windows over 200 Mb took 1.6 GB and
+  1.9 seconds and takes 4 MB and a few milliseconds, with the same figure. A
+  per-base depth file costs what it did.
+
+- A Manhattan plot draws its hits after every miss, and every hit's ring
+  before any hit: a tower of hits is one solid shape in the hit colour with
+  one ring round it, where each ring cut into the hit beneath it and a dense
+  tower read as hatched in the colour of the page. A hit at the threshold is
+  no longer under a miss the file listed after it. `example-association.svg`,
+  `example-genomewide.svg`, the gallery and the scan page figures change.
+- `SurveillanceTrack::minimum_total` breaks the line, and leaves the stack
+  open, at a time whose every row is under the floor. The line ran straight
+  across it, drawing a trend through the very time the floor had left out.
+- `plot()` puts its ruler under the last track laid on the coordinates, where
+  it put it at the bottom: a tree, a panel of sites or a key stacked below a
+  coverage profile sits under the ruler, which numbers what is above it, and
+  not over it. The command line's ruler of columns, weeks, sites or samples
+  does the same. In `example-cluster.svg` and `example-structural.svg` the
+  ruler moves above the key.
+- The gallery is titled `What karyon draws`, where it claimed every
+  representation on a sheet that leaves seven track types to other examples,
+  and gains a twenty-third panel for `PairTrack`, which had none: linkage
+  between variants as a triangle under their gene.
+
+- The pictures drawn in advance for Start here and the Your data pages are
+  drawn with `--background` on the page's colour, where the white of the
+  figure was replaced afterwards: the shades mixed from the ground, the pill
+  behind the locus and the greys of the ruler, were mixed from white and are
+  now mixed from the page. Twenty-two of the twenty-four change, only there.
+
+- `--relative` draws a heatmap either side of 1×, a loss in the theme's first
+  colour and a gain in its second, with the usual depth pale, where one hue
+  drew a lost stretch nearly as pale as the page. The page figures of the
+  heatmap change.
+- A surveillance alert is a triangle in its lineage's colour, and a chip
+  after the lineages' own says what the triangles flag, as `≥ 50% or up 15
+  points`. Every alert was drawn in the second lineage's colour, with nothing
+  to say what it was. `example-evolutionary-surveillance.svg` changes.
+- A file on disk is read again when a figure needs it twice, rather than kept:
+  kept, every file was held twice while its track was built, and a 176 MB
+  depth file took 435 MB to draw where it now takes 259. A pipe the shell
+  names is kept, as it cannot be read again.
+- `LegendItem::Ramp` has a `through` field, the colour and the number a scale
+  with a middle passes through; a match on it by its fields needs `..`.
+
+- The command line and the playground read every tree with `Tree::parse`, so a
+  NEXUS file from BEAST, MrBayes or FigTree is drawn where it was refused as
+  Newick with `more than one root`, and the playground keeps a tree's
+  annotations, which it dropped. A file of several trees draws its first and
+  says so. A file ending `.nex`, `.nexus`, `.nxs` or `.trees` named on its own
+  is a tree.
+- An internal label in quotes is a name, as `'100'`, where it was read as
+  support, and one of several numbers parted by `/`, as IQ-TREE writes
+  `95.3/88`, is support, the last drawn and each kept as `support_1`,
+  `support_2` and so on, where it was read as a name.
+- `Error::InvalidNewick` has an `at` field, the character a tree breaks at,
+  and says it: `invalid Newick tree at character 1204: branch length is not
+  a number`. A match on it by its fields needs `..`.
+- A tree's time axis reads a date written as text, as `2020-03-15`, where it
+  drew the tree by branch length, and the warning for a tip with no time says
+  `no number or date`.
+
+- A tree's `time_unit` is the time axis's title, on a line under the numbers
+  of a phylogram and at the inner end of a circle's rings, where it was
+  written on the latest number: `2005 year` read a calendar year as a
+  quantity of years. `example-phylogenetics.svg` grows a line, and the time
+  guides of `example-phylo-layouts.svg` and `example-phylo-map.svg` move
+  their unit.
+- A node glyph, a pie, a donut or a bubble, takes the colours no strip and
+  no branch was dealt before the ones they were: it took the palette from its
+  start, so a pie's first key was drawn in the first lineage's colour beside
+  it. A tree with glyphs alone is drawn as it was.
+- `collapse`, `reroot` and `CladeHighlight::new` take a `NodeRef`, and an
+  index or a name is one, so every call that compiled still does.
+- `TraitLevel` has a `symbol` field, the shape a level of a column drawn as
+  shapes takes; a struct literal of one needs it.
+
+- The playground's controls sit under the figure rather than at the foot of
+  its pane, where a short figure left them a pane's height below what they
+  change. The command box wraps and grows with the command, since a control
+  that lengthened it wrote its flag past the edge of the box. On a phone the
+  page starts stacked, command over figure, and grows with what it holds: side
+  by side, each pane was a strip a hundred and fifty pixels wide and the
+  figure a few pixels tall. A place counted in weeks, sites or samples says
+  so, where it said bases.
+- Unticking `--relative` in the playground took the word after it out of the
+  command too, `--with-tree` among them: the page's list of flags that take no
+  value lacked it, and `--no-legend` and `--no-scale-bar`. A test holds the
+  list to the parser.
+
+- A time is written as the ruler writes it: a surveillance panel's and a
+  phylodynamic trajectory's tooltips call time 0 `time 1`, as a base 0 is base
+  1, where they called week 12 week 11 over a ruler that said 12.
+- A phylodynamic trajectory keys what it draws, `estimate`, `interval` where
+  there is a ribbon and `log scale` where the scale is one, in place of
+  `trajectory · linear`. The words on its reference line sit at the left, over
+  the line and over the points, as a scan's threshold does: at the right they
+  sat on the latest estimate.
+- A selection track keys its colours as `ω < 1`, `ω ≈ 1`, `ω > 1` and
+  `p ≤ 0.05`, where it wrote `omega<1` and `p<=0.05` under a title reading
+  `selection atlas` over every figure of one. Its axis says `ω 8` and `ω 1`.
+- The committed figures `example-selection-atlas.svg` and
+  `example-evolutionary-surveillance.svg` change with these, and the page
+  figure of an alignment gains a ruler of columns.
+
+- `Tree::reroot`, `reroot_outgroup`, `reroot_midpoint`, `rotate` and
+  `collapse` are `#[must_use]`: each leaves the tree as it was when it cannot
+  do what it was asked, and its result is the one thing that says so. A call
+  that throws the result away now gets a compiler warning.
+- A figure's description names every track it counts, each by its label or,
+  where it has none, by what it is: `with 4 tracks, drawn top to bottom: reads
+  depth, genes, calls and a ruler`. It counted the ruler and the key and named
+  neither, so four tracks were three names long, which a screen reader read
+  out as a count its own list did not match. `Track::noun` says
+  what a track is, and every track of the crate says it; one that does not is
+  `a track`. Every committed figure's description changes.
+- The key names a column's levels as a reader looks them up, `L1`, `L2`,
+  `L4`, `L10`, each in the colour it was dealt, where it named them in the
+  order the sheet dealt them their colours: `L4`, `L2`, `L1`, which looked out
+  of order. The colours are dealt as they were, so no strip
+  and no branch changes colour.
+- A phylogram draws its branch-length scale bar by default, since its widths
+  measured nothing a reader could name without one; `--no-scale-bar` and
+  `TreeTrack::show_scale_bar(false)` leave it out, and `--scale-bar` is gone,
+  answered with the new default. A cladogram, a time-scaled tree and a tree
+  with no branch lengths draw none, and hold no room for one. Five committed
+  figures gain a bar: `example-phylo-annotations.svg`,
+  `example-phylo-faces.svg`, `example-phylo-dnds.svg`,
+  `example-evolutionary-surveillance.svg` and `example-selection-atlas.svg`.
+- What a value axis measures is written under the track's name, `-log10 p`
+  under a scan and `AF` under the calls, where it was words after the top
+  tick: `10 -log10 p` read as ten minus something, and nothing named the
+  calls' axis at all. `Track::axis_title` says it, `ManhattanTrack` and
+  `VariantTrack` take one, and the command line sets both. A unit written as a
+  symbol, the `x` of `50x`, stays on the tick. The scan's axis was read wrong,
+  and the calls' axis did not say what it measured.
+- The significance line says where it is: `p = 5e-8` for
+  `genome_wide_threshold`, `p = 1e-5` for the new `p_value_threshold(1e-5)`,
+  and the value itself for `threshold`, over the line, or under it where the
+  line runs along the top of the band. `threshold_label` says something else,
+  or nothing.
+- A call's tooltip names its value as its axis does, `AF 0.48`, where it said
+  `value 0.48`, and `value` still where the axis has no title.
+- A VCF call with no `AF` has no value, where it had 1. It still stands full
+  height, but an axis beside it said it was a fraction of one, and a file with
+  no `AF` at all drew a scale of 0 to 1 that measured nothing.
+- Eight committed figures change with these: `example.svg`,
+  `example-dark.svg`, `example-zoom.svg`, `example-ideogram.svg`,
+  `example-pileup.svg`, `example-association.svg`, `example-genomewide.svg`
+  and `gallery.svg`.
+- Every column of words in a sample sheet deals its own stretch of the
+  palette, by its place in the sheet: two columns take three colours each and
+  three take two. They all dealt it from the first colour, so a lineage and a
+  country were one colour side by side, `L4` and `Kenya` the same blue, as
+  though the two were one thing. The stretch goes by the sheet rather
+  than by what is drawn or how many levels come first, so neither `--columns`
+  nor an appended sample repaints anything. A tree coloured by a column starts
+  where the column does. `TraitColumn::first_color` sets it by hand.
+  `example-snps.svg` changes: its resistance strip no longer shares the
+  lineage strip's colours.
+- The command line names the bases' colours in the key under the figure while
+  they are blocks too narrow for their letters, in the reference and in a
+  pileup's mismatches, and says nothing of them once each is lettered.
+  Nothing said which colour was which base. `Track::key` is what
+  a track needs explained at a zoom, `Figure::key` gathers every track's at
+  the zoom the figure draws at, `BaseColors::legend` is the key to the four
+  colours, and `Legend::and` joins two keys without saying a colour twice. No
+  committed figure changes: the library adds no key a caller did not ask for.
+
+- `karyon help <track>` gives what that track does with an option several
+  tracks share, where it gave every track's: the tree's help ran to seventy
+  lines, through what a scan does with `--threshold` and a pileup with
+  `--max-rows`, and is now fifty-seven. `karyon help all` keeps every word.
+- `karyon --help` fits on one screen: three examples, the grammar, every track
+  grouped by what it draws, the figure options, and where to ask for more. It
+  printed the whole of the help, some two hundred lines, which `karyon help
+  all` still does, and `karyon` with nothing after it prints the short help
+  rather than an error.
+
+- The site's figures are part of the page rather than pictures laid on it: each
+  is drawn on exactly the colour behind it, the page or the card it sits in,
+  with no plate, frame or shadow, in the page's light or dark. None keeps a
+  theme of its own any more: the visual-system sheet takes the one it is given
+  like every other figure, and the pages that showed the dark example beside the
+  light one show one figure and say to switch the page to see the other. While
+  the program arrives a figure keeps its room and shows nothing rather than the
+  file, which is light on white, and the file shows only if the program never
+  does. The home page's and the playground's figures, which the command line
+  draws, leave their page transparent for the same reason.
+- An annotation with no value to show is marked `n/a`, where it was an em-dash:
+  in a trait strip, a ring and a tooltip, and wherever an annotation that is not
+  a number is written out. A dash in a column of numbers reads as a minus sign
+  or a range, and `NA` is a value a column of places can hold, North America or
+  Namibia. `example-phylogenetics.svg` and `example-phylo-layouts.svg` change in
+  those three cells, and no committed file holds an em-dash any more.
+- Every figure is drawn in a new visual system, the one karyon's mark and its
+  site are drawn in. The palettes are indigo, pink, teal, ochre, plum and
+  orange, measured so that the closest pair stays 10.7 apart in OKLab hundredths
+  on a white page and 14.4 on the dark one under simulated protanopia,
+  deuteranopia and tritanopia; the Okabe-Ito set they replace came to 6.7, and
+  the previous dark set to 1.6, two of its colours one colour to a reader with
+  deuteranopia. A test holds both to their numbers. The two themes hand out the
+  same hues in the same order, so a figure keeps the names of its colours when
+  it changes page, and the dark page is the deep indigo the site draws on. Text
+  is set in Inter with coordinates in JetBrains Mono, both falling back to fonts
+  every system has, and measured as the wider of Inter and Helvetica, so a label
+  never overruns its room in either. Track names are semibold in the quieter ink
+  and keep the case they were given; the locus sits in a pill beside the title;
+  a title too long for its line is set smaller before it is cut short; the ruler
+  is drawn in the quiet inks; the hairline between tracks is gone; and a
+  coverage area fades from its line to the baseline rather than wearing a flat
+  wash. The dark ink `contrast_ink` hands out is the new foreground, `#1a1233`.
+  Every committed figure changes.
+- A structural variant's arc is measured against the widest call in view, not
+  the widest in the track. One translocation reaching 1.2 Mb away used to set
+  the scale for everything, and a 10 kb deletion in view arched to a tenth of
+  the band. The widest call lying wholly inside the view now reaches the top,
+  anything wider reaches it too, and when every call in view crosses an edge
+  each counts as no wider than the view. The top keeps room for the heaviest
+  stroke and, when one would be drawn there, the name over the tallest arc; a
+  band too short for that name drops it rather than cutting it.
+  `StructuralTrack::widest_in` and `arch_in` say what a given region draws;
+  `widest` and `arch` answer for a view that holds every call, as a fraction
+  of the band less that room.
+- Value axes tick at round values. Every track with a quantitative axis used to
+  label the ends of whatever range the data came to, so a depth peaking at
+  71.46 read 35.73 and 71.46, a population size read 2167.255 and a dated tree
+  read 2022.965. Ticks now fall on multiples of 1, 2, 2.5 or 5 times a power of
+  ten, a free end is rounded out to one of them, the unit is written once on
+  the highest tick, and a band too short for every label keeps a regular subset
+  of them, so labels no longer overlap or lose their first characters to the
+  clip. A pinned range is still taken literally.
+- A gene, a strand-coloured read and a lettered alignment cell take a wash of
+  their colour with the full colour on the edge, as the genes of a locus
+  already did, so the small marks over them keep the attention. Track names are
+  set in the foreground ink with a hairline between named tracks, the title is
+  16 px rather than 18, the name in the middle of a circular plot keeps a halo
+  of the page when a chord crosses it, and a category too long for its strip is
+  set a size smaller before it is cut short.
+
+- `read::signal::dense` is `read::signal::spans` and hands back half-open
+  `(start, end, value)` spans rather than one entry per base. A bedGraph row is
+  one row however many bases it covers, and expanding it on the way in made the
+  cost the width of the window rather than the size of the file: a forty byte
+  row across a chromosome asked for 5.5 GB, and fifty tiled rows, a kilobyte of
+  input, asked for 6.0 GB. Both now take 2.15 GB, which is `CoverageTrack`'s own
+  buffer of one value per base and the honest cost of what it holds. Every
+  committed figure is byte for byte what it was.
+- `CoverageTrack::from_spans` lays those down, and `from_pairs` calls it, so
+  scattered points still arrive the way they did. `CoverageTrack::at` reads one
+  value back out.
+- `read::signal::windows` and `read::point` were checked for the same pattern
+  and do not have it, measured rather than read: the same forty byte file takes
+  2.1 MB through `--windows`, and two hundred thousand calls take 125 MB through
+  `--variants`. Both already keep one entry per row.
+- The quadratic both arc-drawing tracks spring from a baseline lives in one
+  place now, `track::arc_path`, and the structural variants call it. Verified by
+  re-rendering every committed figure: byte for byte what they were.
+- `TraitColumn`, `TraitScale` and `TraitStyle` moved from `track::tree` to
+  `track::traits`, unchanged, and are still exported from `karyon`,
+  `karyon::track` and `karyon::track::tree`. They stopped being a phylogeny's
+  business when six other tracks started drawing them, and the tree now draws
+  its own through the same function the others do, so a lineage cannot be one
+  colour beside a tree and another beside the matrix under it. Every committed
+  figure is byte for byte what it was.
+- Two counts in the prose were wrong before this and are fixed with it: the
+  command line reaches twenty-five track types, not eighteen, and `--help`
+  prints twenty-four track flags and the ruler, not twelve.
+- Release builds now check arithmetic for overflow. A wrapped add is a figure
+  that is quietly wrong, which is the one thing this crate is not allowed to
+  be: `Genome` added lengths without saturating, and a release build turned
+  that into boundaries running backwards and every point drawn on the wrong
+  sequence, with nothing said. A branch per arithmetic operation is nothing in
+  a crate whose work is string formatting, and it converts the whole class from
+  silent to loud. A hundred and fifty thousand generated figures and every
+  example render clean under it.
+- Nine functions turned an `f64` into text; there are now three, and the two
+  that remain outside `svg` are four-line wrappers over them. Two of the copies
+  were literally identical and a third was the same plus a check for `NaN` that
+  the others never received, which is what a copy costs: a fix reaches the copy
+  the bug was found in and stops there. The same mistake had by then appeared
+  three times in three modules. `svg::text_rounded` and `svg::text_exact` are
+  the two ways a number reaches a reader, and both carry the guards; `svg::num`
+  is unchanged and remains the way a number reaches an attribute.
+  `svg::text_number`, added earlier in this same unreleased version, is gone in
+  favour of `text_rounded`.
+- `svg::finite_within` replaces the two private helpers, one in the tree track
+  and one in the map, that differed only in whether the upper end was named.
+  Almost every setting a drawing takes is a length, an angle or a fraction and
+  none of them has a reading for `NaN`, so there is now one answer to what
+  happens then. Four pixel thresholds that had no answer at all, in
+  `LogoTrack`, `PileupTrack` and `SequenceTrack`, use it.
+- The three largest files became directory modules, split along what they
+  actually do rather than at a line count. `src/track/tree.rs` was 4,884 lines,
+  two and a half times the next largest, and is now seven files: the three
+  projections apart (`rectangular`, `radial`, `unrooted`), the layout they all
+  read (`scene`), what is drawn on top of any of them (`decorate`), the two
+  ways a branch length is given a unit (`scale`), and the type and its
+  vocabulary in `mod.rs`. `src/map.rs` became the plain map, `phylo`, the
+  marks both compositions share (`draw`) and the projection maths (`project`),
+  which is worth its own file because every function in it can answer that it
+  will not place a point. `src/tree.rs` gave up its Newick, annotated Newick
+  and NEXUS parsing to `tree::parse`, which is where all the format's ambiguity
+  lives. Nothing else moved: the remaining files are one subject each, and
+  splitting a coherent module into thirds makes it harder to read, not easier.
+  Every public path is unchanged, and all forty-one committed figures render
+  byte for byte the same, which is what makes this a move rather than an edit.
+- The format readers moved from the command line binary into the library, as
+  `karyon::read`. Four thousand lines that parse BED, bedGraph, GFF3, VCF, SAM,
+  cytoBand, `samtools depth`, FASTA and Newick were reachable only by running
+  the command, so writing Rust against this crate meant writing a VCF parser
+  first, which is the opposite of what a crate that ships twelve file-backed
+  tracks should ask for. The rule that made them live there is unchanged and
+  now says something sharper: every reader takes a `&str`, so nothing in the
+  library opens a path, and the binary keeps the one part that is genuinely
+  the command line's. `Format` moved with them, since it names file formats
+  rather than flags.
+- Every module doc is at one level. The crate had been written by many hands
+  and read like two crates: eighteen modules carried a single line of `//!`,
+  among them `figure.rs` at 462 lines of code, `theme.rs`, `codon.rs` and all
+  four command line readers, while `bisulfite.rs` carried three named sections
+  and the crate root carried eight. A module doc now opens with one summary
+  line and an orienting paragraph, and takes named sections in twos or more,
+  since exactly one heading is worse than none. Headings state a claim or ask a
+  question, the way "The frames are not the strands" does, rather than saying
+  Overview or Usage. The spread went from 1 to 106 lines to 17 to 105, with the
+  middle half of the crate between 28 and 35.
+- A module doc states the decision and the item doc keeps the reasoning, which
+  is a rule the levelling pass broke before it held it: seven modules ended up
+  restating their own `///` docs, and in two of them the same sentence stood in
+  three places counting the documentation site. Those are back to one place
+  each.
+- The documentation site is one shape too. Every page title is a noun phrase,
+  which matters because the title is the navigation label, and thirteen of the
+  fifteen pages now close with the `## Next` block the other tools in the lab
+  use. The two that do not are the home page, which has the card grid, and the
+  changelog, which is an include.
+- The examples are no longer all one organism, and three of them were showing
+  an assay the organism does not have. The bisulfite panel drew a CpG island on
+  a genome whose methylome is 6mA and which has no 5mC at all; it is now the
+  human H19/IGF2 imprinting control region, which is where a per-molecule
+  bisulfite plot with two populations comes from. The per-strand methylation
+  panel claimed Dam and GATC in a genome with no `dam`; it is now *E. coli*
+  K-12 at oriC, with the eleven real GATC sites SeqA holds hemimethylated. The
+  pangenome matrix drew an accessory genome with gained and lost islands in a
+  species that has neither, and is now *Klebsiella pneumoniae*. The clade panel
+  needed a block that was lost more than once, which a clonal organism does not
+  supply, so it is SARS-CoV-2 lineage-defining deletions with the nsp6 SGF
+  deletion as the recurrent one.
+- Coordinates in the remaining figures now match the annotation they name.
+  `rpoB` was drawn 1,050 bases long instead of 3,519 with an invented
+  neighbouring gene beside it; the RRDR box sat on codons 525 to 572 rather
+  than 426 to 452, contradicting the frame `CodonTrack` pins in its own
+  doctest; `RD1` was drawn at 8 kb, on top of *gyrA* and *gyrB*, rather than at
+  4.35 Mb; `eccCa1` was drawn on the reverse strand when its locus tag has no
+  `c` suffix. The split-read panel asserted an empty donor site and twice the
+  depth over that same donor, which no single sample can show, and put the
+  element in two orientations for one insertion event.
+- Documentation throughout now states the general case rather than the bacterial
+  or tuberculosis one. Twenty-three sentences across the API docs and the README
+  said what the library is for in terms of one clade: circular plotting existed
+  because "a bacterial chromosome has no ends", protein coordinates because of
+  what is "clinically interesting about a bacterial genome", split reads for
+  `IS6110`. The crate is organism-agnostic and the prose now reads that way.
+  Example and doctest data are untouched, since a figure has to be of something
+  and rpoB at H37Rv coordinates is as good as anything.
+
+### Removed
+
+- `AccumulationTrack`, `AccumulationCurve`, `DistanceTrack`, `FrequencyTrack`
+  and `Frequency`, with their examples, assets and gallery panels. All three
+  tracks failed the only entry test this crate has: none of their `draw`
+  methods ever reads `ctx.scale`. Their x axis was a count of genomes, a count
+  of genomes and a list of sample names, so what they actually drew was a bar
+  chart, a line chart with a quantile ribbon and a clustered heatmap. A general
+  plotting library draws those better, and `src/track/distance.rs` had said so
+  in its own header since the day it landed: "Nothing genomic. Both axes of
+  this track are the sample list, so it does not use the figure's shared
+  coordinate system."
+- Breaking, as the names were public re-exports. The analyses they carried are
+  worth keeping somewhere, but a rarefaction over a presence matrix is a
+  statistic, not a plot type, and it does not need a `Track` to compute it.
 
 ### Fixed
 
@@ -3308,74 +3675,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   sequence. Each was looked up as the name of a gene or a sequence and answered
   with a `--rename` that would have called `chr1` by the whole of it, which no
   word with a colon in it is offered now.
-
-### Changed
-
-- The quadratic both arc-drawing tracks spring from a baseline lives in one
-  place now, `track::arc_path`, and the structural variants call it. Verified by
-  re-rendering every committed figure: byte for byte what they were.
-- `TraitColumn`, `TraitScale` and `TraitStyle` moved from `track::tree` to
-  `track::traits`, unchanged, and are still exported from `karyon`,
-  `karyon::track` and `karyon::track::tree`. They stopped being a phylogeny's
-  business when six other tracks started drawing them, and the tree now draws
-  its own through the same function the others do, so a lineage cannot be one
-  colour beside a tree and another beside the matrix under it. Every committed
-  figure is byte for byte what it was.
-- Two counts in the prose were wrong before this and are fixed with it: the
-  command line reaches twenty-five track types, not eighteen, and `--help`
-  prints twenty-four track flags and the ruler, not twelve.
-- Release builds now check arithmetic for overflow. A wrapped add is a figure
-  that is quietly wrong, which is the one thing this crate is not allowed to
-  be: `Genome` added lengths without saturating, and a release build turned
-  that into boundaries running backwards and every point drawn on the wrong
-  sequence, with nothing said. A branch per arithmetic operation is nothing in
-  a crate whose work is string formatting, and it converts the whole class from
-  silent to loud. A hundred and fifty thousand generated figures and every
-  example render clean under it.
-- Nine functions turned an `f64` into text; there are now three, and the two
-  that remain outside `svg` are four-line wrappers over them. Two of the copies
-  were literally identical and a third was the same plus a check for `NaN` that
-  the others never received, which is what a copy costs: a fix reaches the copy
-  the bug was found in and stops there. The same mistake had by then appeared
-  three times in three modules. `svg::text_rounded` and `svg::text_exact` are
-  the two ways a number reaches a reader, and both carry the guards; `svg::num`
-  is unchanged and remains the way a number reaches an attribute.
-  `svg::text_number`, added earlier in this same unreleased version, is gone in
-  favour of `text_rounded`.
-- `svg::finite_within` replaces the two private helpers, one in the tree track
-  and one in the map, that differed only in whether the upper end was named.
-  Almost every setting a drawing takes is a length, an angle or a fraction and
-  none of them has a reading for `NaN`, so there is now one answer to what
-  happens then. Four pixel thresholds that had no answer at all, in
-  `LogoTrack`, `PileupTrack` and `SequenceTrack`, use it.
-- The three largest files became directory modules, split along what they
-  actually do rather than at a line count. `src/track/tree.rs` was 4,884 lines,
-  two and a half times the next largest, and is now seven files: the three
-  projections apart (`rectangular`, `radial`, `unrooted`), the layout they all
-  read (`scene`), what is drawn on top of any of them (`decorate`), the two
-  ways a branch length is given a unit (`scale`), and the type and its
-  vocabulary in `mod.rs`. `src/map.rs` became the plain map, `phylo`, the
-  marks both compositions share (`draw`) and the projection maths (`project`),
-  which is worth its own file because every function in it can answer that it
-  will not place a point. `src/tree.rs` gave up its Newick, annotated Newick
-  and NEXUS parsing to `tree::parse`, which is where all the format's ambiguity
-  lives. Nothing else moved: the remaining files are one subject each, and
-  splitting a coherent module into thirds makes it harder to read, not easier.
-  Every public path is unchanged, and all forty-one committed figures render
-  byte for byte the same, which is what makes this a move rather than an edit.
-- The format readers moved from the command line binary into the library, as
-  `karyon::read`. Four thousand lines that parse BED, bedGraph, GFF3, VCF, SAM,
-  cytoBand, `samtools depth`, FASTA and Newick were reachable only by running
-  the command, so writing Rust against this crate meant writing a VCF parser
-  first, which is the opposite of what a crate that ships twelve file-backed
-  tracks should ask for. The rule that made them live there is unchanged and
-  now says something sharper: every reader takes a `&str`, so nothing in the
-  library opens a path, and the binary keeps the one part that is genuinely
-  the command line's. `Format` moved with them, since it names file formats
-  rather than flags.
-
-### Fixed
-
 - A modifier set from a control was appended to the end of the command, so it
   landed on whichever track happened to be last: `--aggregate` set on a figure
   whose last track was variants was refused, correctly, as meaning nothing to
@@ -3546,235 +3845,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The staleness gate could not have caught that last one, because `git diff`
   compares against the index and a file that was never added is not stale to
   it, it is invisible; the gate now stages the renders first.
-
-### Added
-
-- A branch-wise dN/dS visual grammar for `TreeTrack`. `dnds` uses a
-  colour-vision-safe logarithmic scale centred on ω = 1 instead of stretching
-  the observed minimum and maximum across a generic ramp. Values are direct
-  branch annotations and never inherited; missing or invalid fits are dotted.
-  `dnds_significance` can use a p- or q-value to carry evidence through stroke
-  weight while colour continues to carry effect size. Rectangular, circular,
-  unrooted and cladogram examples share one explicit legend and exact SVG
-  tooltips.
-- The generated figures now reach all thirty-three track types, not sixteen, and
-  build the tree ones through their whole builder rather than their
-  constructor. The fourteen original gaps had never been given a hostile input and eleven
-  numeric setters had never been given a hostile number; four bugs came out of
-  it, each one now pinned by a test that was watched failing first.
-- A property over every reader at once: the same interval written as BED,
-  GFF3, cytoBand, SAM, bedGraph, `samtools depth`, VCF, an association table
-  and a genotype matrix has to come back as the same two 0-based numbers. The
-  audit beside the readers already pins every format to one known base; this
-  asks the same question without picking the base, because a reader can be
-  right at position 100 and wrong at 0, and because two readers disagreeing is
-  what an off-by-one becomes once a figure stacks them. Every one of the six
-  places the crate converts from 1-based was shifted on purpose to confirm the
-  property notices. It also checks that naming a format and letting the reader
-  work it out give the same answer, which is where these readers went wrong in
-  practice rather than in the arithmetic.
-- Twelve properties over phylogenies and maps, the two subsystems the suite
-  had never covered, and each one checked by breaking the library on purpose
-  to confirm it notices. Trees: every node placed exactly once with the tips
-  filling the rows, a parent between its children, the rows identical whether
-  depth is measured or counted, a cladogram depth equal to the number of
-  branches, and a parser that decides rather than panics on a file that is not
-  a tree. Rerooting is held to the only thing it must not do, by an oracle
-  that walks the undirected edges itself: every tip-to-tip distance survives
-  rooting on an internal node, on an outgroup and at the midpoint, and a
-  refused rerooting leaves the tree untouched. Maps: a valid document, the
-  same document twice, no location dropped without the notice saying how many,
-  coordinates kept rather than clamped, and nothing projected off the page.
-  The last of those covers path data as well as attributes, since that is
-  where a projection actually lands.
-- Row-major `Panels` grids for balanced comparison sheets, plus quieter clade
-  fields, halo-separated node compositions, compact annotation legend chips,
-  aligned-tree dividers and washed domain architectures.
-- Node-attached bubbles, pies, donuts and stacked bars from exact numeric
-  annotations; clade highlights that become rectangular bands, radial sectors
-  or unrooted fields; tree-aligned MSA rows; and a new `DomainTrack` for domain,
-  motif, exon or repeat architectures ordered by phylogenetic descent.
-- Crossing-aware tanglegram untangling, equal-angle unrooted trees and layered
-  iTOL-style annotation strips, bars, binary markers and symbols.
-- Projection-independent branch evidence for phylograms: support can use scaled
-  symbols, exact labels and a threshold in either common convention;
-  branch-specific annotations can follow their edge without ancestral
-  inheritance; and automatic or exact scale bars retain evolutionary units in
-  rectangular, circular and unrooted coordinates.
-- Validated rerooting around an internal node, a strictly monophyletic outgroup
-  or the weighted midpoint. Tip distances and edge support are preserved,
-  invalid requests do not mutate the tree, and rooted projections can mark the
-  selected root explicitly without leaking that marker into unrooted views.
-- A visual plot catalogue for the documentation, separating discovery from the
-  exhaustive track reference. Eight category pages group all thirty-three
-  tracks and the three standalone drawings by biological question, data shape
-  and coordinate system, with responsive image-led cards, shorter section-only
-  tables of contents and direct routes to the exact API contract.
-- Every figure now says what it is. The document carries a `<title>`, a `<desc>`,
-  `role="img"` and `aria-labelledby`, so a screen reader is given a sentence
-  instead of several thousand unnamed rectangles, and a reader whose image did
-  not load is given the alt text. `Figure::description` sets that text; without
-  it the description is composed only from what the figure knows for certain,
-  the region and the labels of its tracks in order, which says what is there
-  without claiming anything about what it shows.
-- `SvgWriter::begin_titled` and `SvgWriter::describe`, and a tooltip on every
-  glyph worth pointing at: a gene gives its name, span and strand, a variant its
-  position, consequence and allele fraction, a read its span and CIGAR. A
-  `<title>` as the first child of a group is SVG 1.1, so this needs no script,
-  fetches nothing, and survives Inkscape and Illustrator.
-- What gets named follows the rule the crate already binned by: the thing that
-  decides whether a datum is drawn on its own decides whether it is named. A
-  coverage bin is the resolution of the output rather than of the input and gets
-  nothing; a dense row-major track names the row and not the cell; a glyph under
-  a pixel is nothing a pointer can rest on. The worst a figure grew was a third,
-  and the genome-wide figure did not grow at all.
-- `SvgWriter::begin_titled_inert` for decoration drawn over data. The ideogram's
-  region marker is a translucent rectangle written after the bands, so its own
-  tooltip took every hover inside the highlighted span and the bands it points
-  at were the one part of the chromosome a reader could not interrogate.
-- `plot` and `Plot`, a short way to write a figure down. `Figure` takes
-  tracks that already exist, which is right when a track is built elsewhere and
-  wrong for the ordinary case: a handful of tracks written out once, in place.
-  There the plumbing was most of the code. A `Region` to unwrap, a `use` line
-  naming every track type, a `push` around each one, an `AxisTrack` to remember,
-  and the window start repeated on every track that takes one even though the
-  figure already knew it. `plot("NC_000962.3:761,000-763,000")?` starts a stack
-  and one `add_` call per track fills it, in the order they stack.
-- `Plot` holds the track added last in its type parameter, so `Plot::label`
-  names it and `Plot::adjust` hands it to a closure that sees the concrete type.
-  Every builder method on the track is therefore in reach, and a name that does
-  not exist on it is a compile error rather than a call that goes nowhere. This
-  is the reason the type has a parameter at all.
-- Two things a plot fills in, both of which can be undone. An `AxisTrack` goes
-  on the bottom, since a figure without coordinates along it is rarely what
-  anyone meant; `Plot::add_axis` puts it elsewhere and `Plot::remove_axis`
-  leaves it out. Tracks carrying an array rather than coordinates start at the
-  left edge of the region, with an `_at` form for the ones that do not.
-- `Plot::done`, which puts the pending track away without adding another. A
-  stack built in a loop or behind a condition needs every arm to have one type,
-  and the type parameter that makes `adjust` work is what takes that away.
-- `Plot::add_track` and `Plot::add_boxed`, for a track that is already built:
-  one an alternative constructor made, one read back before it is drawn, or one
-  from outside the crate. This is not a fallback but the ordinary way to write
-  a heavily configured track, since the builder chain says it in one line and
-  `adjust` would wrap the same calls in a closure.
-- A command line front end, `karyon`, in its own binary target. The library
-  still reads no files and still has no dependencies: everything the command
-  reads is line based text, and the reading lives in `src/bin/karyon/`. The
-  grammar is the facade with spaces instead of dots, because `argv` is already
-  an ordered list whose later words describe the earlier ones: each `--<track>`
-  flag starts a track and the flags after it describe that one, so the order of
-  the flags is the order of the stack.
-- Twelve tracks have a standard text format to read and are the ones the
-  command has. BED, bedGraph, cytoBand, GFF3, VCF, SAM, FASTA, Newick and two
-  tables. BAM, CRAM and BCF are not read at all and are not meant to be: they
-  come in through a pipe, since `samtools depth`, `samtools view` and
-  `bcftools view` already write what these readers take.
-- Coordinates are read as each format defines them, which is the one thing in
-  the command that would fail silently. BED, bedGraph and cytoBand are 0-based
-  half-open; GFF3, VCF, SAM and `samtools depth` are 1-based. Every reader has
-  a test that pins a known base through the conversion, and the end coordinate
-  is pinned separately from the start.
-- `Tree`, `Clade` and `Placement` at the crate root. `TreeTrack`, `CladeTrack`
-  and `TanglegramTrack` were re-exported there and all three take a `Tree`,
-  which was not.
-- Typed phylogenetic annotations through `parse_annotated_newick` and
-  `parse_nexus`, including BEAST, NHX, rootedness markers and Nexus translation
-  tables. `Tree` now exposes MRCA, ancestor and descendant queries, rotation,
-  ladderising, internal-node rerooting, subtree extraction and collapse.
-- Dated `TreeTrack` layouts, metadata-driven branch colours, visible internal
-  nodes, non-destructive clade triangles and categorical or continuous trait
-  columns aligned to the terminal taxa. The synthetic surveillance example is
-  a committed visual regression target for the complete composition.
-- Circular `TreeTrack` projections with complete or partial sweeps, controllable
-  start angle and central gap, outward or inward branch direction, concentric
-  time guides, annular categorical or continuous trait rings and
-  non-destructive collapsed-clade wedges. The four-view radial gallery is a
-  committed visual regression target.
-- `Map`, `GeoLocation`, `GeoFlow` and three explicit geographic projections.
-  Locations carry exact coordinates, counts and categories; categories use
-  shape as well as colour, weighted links retain direction, and invalid,
-  ambiguous or hidden inputs are counted rather than clamped or dropped. The
-  Natural Earth 1:110m land geometry is public-domain data compiled into the
-  crate, so rendering stays offline and deterministic.
-- `PhyloMap` and `PhyloConnector`, composing an inward circular time tree,
-  phylogram or cladogram around a central map. Terminal annotations match a
-  unique supplied coordinate table, with aggregated, individual or absent
-  connectors; the renderer does not infer coordinates, ancestral states or
-  migration. A two-view circular phylogeography gallery pins the composition
-  as a visual regression target.
-- `From<Error> for std::io::Error`. A program that draws figures spends its
-  errors on writing files, so its functions return `io::Result`, and the one
-  call that parses a region was the only thing in such a function that could
-  not use `?`. That is a poor reason to reach for `unwrap`, and it was the
-  second line of all fourteen chains in the examples.
-- `Empty`, `Slot` and `Named`, the plumbing that gives `Plot` its type
-  parameter, under `karyon::plot` rather than at the crate root. `Empty` is
-  deliberately not a `Track`, so `label` and `adjust` before any track has been
-  added are compile errors rather than calls that go nowhere, and a figure
-  cannot be asked to draw the empty slot. `Slot` and `Named` are sealed.
-- `CodonTrack`, a ruler in codons. A variant in a coding sequence is named by
-  residue (BRAF V600E, TP53 R175H, rpoB S450L) and the crate could only speak
-  bases, so no figure could be pointed at with the name its result has. It
-  partitions a coding sequence into codons, numbers them, and translates them
-  where a letter fits. The partition is itself the claim: two changes in one
-  codon are competing alleles at one residue, not a double mutant. On the
-  reverse strand codon 1 sits at the highest coordinate, which is the whole
-  reason this is a track and not a division by three: roughly half the coding
-  sequences in any annotation run backwards, and getting their numbering wrong
-  is silent.
-- `CodonTrack::genetic_code`, since the translation table was hard-coded to NCBI
-  table 1. Table 11 gives the same residues so bacteria, archaea and plastids
-  were fine, but a mitochondrial or ciliate sequence was quietly translated into
-  a plausible protein that was wrong.
-- `SplitReadTrack`, `SplitRead` and `SplitSegment`, reads that align in pieces.
-  A `PileupTrack` read is one start, one CIGAR and one strand, so a molecule
-  that visits three places cannot be written down in it, and a `StructuralTrack`
-  arc starts from a finished call, so by the time there is an arc the evidence
-  has been summarised away. This is the evidence: one row per molecule, one bar
-  per alignment, connectors saying in what order and orientation it went. A
-  backward hop dips under the row and a forward one arches over, so a read
-  crossing an inversion is a different picture from one crossing a deletion. A
-  transposition is three segments and not an arc.
-- `CladeTrack` and `CladeBlock`, genomic intervals painted onto a phylogeny. A
-  `MatrixTrack` cell is one base wide and cells never merge, so a matrix can
-  only say that six samples each carry something here, which is six
-  observations. A block whose height covers a clade says one. The track can lie
-  in exactly one way and refuses to: rows inside a block that do not carry it
-  are cut out, so a paraphyletic set can never pass for a clade.
-- `TranscriptionUnitTrack`, `TranscriptionUnit` and `Terminator`. Nothing in the
-  crate touched transcription. The span from the bent arrow to the hairpin is
-  one RNA molecule, so the genes under it are co-transcribed and a promoter
-  mutation upstream changes all of them at once. The 5' leader is drawn hollow,
-  which makes its length a distance to measure rather than a number in a
-  caption, and a leaderless transcript is a different picture rather than a
-  different label.
-- `examples/reading.rs` and four assets, plus gallery panels S to V. The sheet is
-  twenty-two panels.
-- The README track table now lists all thirty-three track types. It had stopped
-  at `AxisTrack`.
-
-### Added
-
-- `tests/properties.rs`, which asserts invariants rather than examples. A test
-  written beside the code inherits the blind spot of whoever wrote it, because
-  the person writing the assertion is the person who believed the code: a
-  reverse-strand span was wrong here from the first commit and every test of it
-  agreed with it. An invariant can be checked without knowing the right answer,
-  which is the only way to find something nobody thought of. Seven of them so
-  far: every generated figure renders a valid document, rendering is
-  deterministic, the reported dimensions are the ones in the document, a locus
-  string survives a round trip, the scale never goes backwards, changing the
-  theme changes no geometry, and a track added below never shortens the figure.
-- The figures are generated by a seeded LCG rather than by a property testing
-  crate, so the dependency count stays at zero even for the tests, and a
-  failure is reproducible from the seed in the message. What it feeds in is the
-  point: not plausible depths but `NaN`, both infinities, `f64::MAX`,
-  `u64::MAX`, empty vectors, one-base regions and names carrying markup. Ten
-  thousand figures take about three seconds.
-
-### Fixed
-
 - A variant tooltip printed `f64::MAX` as three hundred and ten digits. The
   guard against that existed and its fallback expanded the number anyway, and
   its threshold was above the point where the precision it was protecting had
@@ -3899,77 +3969,6 @@ the documentation site serves. It renders all sixteen now and checks both.
   which dropped the guard on a degenerate interval, so a zero-length span came
   out backwards: a clade block at 100 to 100 read `101 to 100`. There is one
   span formatter in the crate now and all of them call it.
-
-### Changed
-
-- Every module doc is at one level. The crate had been written by many hands
-  and read like two crates: eighteen modules carried a single line of `//!`,
-  among them `figure.rs` at 462 lines of code, `theme.rs`, `codon.rs` and all
-  four command line readers, while `bisulfite.rs` carried three named sections
-  and the crate root carried eight. A module doc now opens with one summary
-  line and an orienting paragraph, and takes named sections in twos or more,
-  since exactly one heading is worse than none. Headings state a claim or ask a
-  question, the way "The frames are not the strands" does, rather than saying
-  Overview or Usage. The spread went from 1 to 106 lines to 17 to 105, with the
-  middle half of the crate between 28 and 35.
-- A module doc states the decision and the item doc keeps the reasoning, which
-  is a rule the levelling pass broke before it held it: seven modules ended up
-  restating their own `///` docs, and in two of them the same sentence stood in
-  three places counting the documentation site. Those are back to one place
-  each.
-- The documentation site is one shape too. Every page title is a noun phrase,
-  which matters because the title is the navigation label, and thirteen of the
-  fifteen pages now close with the `## Next` block the other tools in the lab
-  use. The two that do not are the home page, which has the card grid, and the
-  changelog, which is an include.
-- The examples are no longer all one organism, and three of them were showing
-  an assay the organism does not have. The bisulfite panel drew a CpG island on
-  a genome whose methylome is 6mA and which has no 5mC at all; it is now the
-  human H19/IGF2 imprinting control region, which is where a per-molecule
-  bisulfite plot with two populations comes from. The per-strand methylation
-  panel claimed Dam and GATC in a genome with no `dam`; it is now *E. coli*
-  K-12 at oriC, with the eleven real GATC sites SeqA holds hemimethylated. The
-  pangenome matrix drew an accessory genome with gained and lost islands in a
-  species that has neither, and is now *Klebsiella pneumoniae*. The clade panel
-  needed a block that was lost more than once, which a clonal organism does not
-  supply, so it is SARS-CoV-2 lineage-defining deletions with the nsp6 SGF
-  deletion as the recurrent one.
-- Coordinates in the remaining figures now match the annotation they name.
-  `rpoB` was drawn 1,050 bases long instead of 3,519 with an invented
-  neighbouring gene beside it; the RRDR box sat on codons 525 to 572 rather
-  than 426 to 452, contradicting the frame `CodonTrack` pins in its own
-  doctest; `RD1` was drawn at 8 kb, on top of *gyrA* and *gyrB*, rather than at
-  4.35 Mb; `eccCa1` was drawn on the reverse strand when its locus tag has no
-  `c` suffix. The split-read panel asserted an empty donor site and twice the
-  depth over that same donor, which no single sample can show, and put the
-  element in two orientations for one insertion event.
-- Documentation throughout now states the general case rather than the bacterial
-  or tuberculosis one. Twenty-three sentences across the API docs and the README
-  said what the library is for in terms of one clade: circular plotting existed
-  because "a bacterial chromosome has no ends", protein coordinates because of
-  what is "clinically interesting about a bacterial genome", split reads for
-  `IS6110`. The crate is organism-agnostic and the prose now reads that way.
-  Example and doctest data are untouched, since a figure has to be of something
-  and rpoB at H37Rv coordinates is as good as anything.
-
-### Removed
-
-- `AccumulationTrack`, `AccumulationCurve`, `DistanceTrack`, `FrequencyTrack`
-  and `Frequency`, with their examples, assets and gallery panels. All three
-  tracks failed the only entry test this crate has: none of their `draw`
-  methods ever reads `ctx.scale`. Their x axis was a count of genomes, a count
-  of genomes and a list of sample names, so what they actually drew was a bar
-  chart, a line chart with a quantile ribbon and a clustered heatmap. A general
-  plotting library draws those better, and `src/track/distance.rs` had said so
-  in its own header since the day it landed: "Nothing genomic. Both axes of
-  this track are the sample list, so it does not use the figure's shared
-  coordinate system."
-- Breaking, as the names were public re-exports. The analyses they carried are
-  worth keeping somewhere, but a rarefaction over a presence matrix is a
-  statistic, not a plot type, and it does not need a `Track` to compute it.
-
-### Fixed
-
 - `MethylationTrack::hemimethylated` only paired the two strands when both
   calls sat on the same coordinate, which is never true of a palindrome: the
   two 6mA of a `GATC` are one base apart, and so are the two 5mC of a `CpG`.
