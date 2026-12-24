@@ -136,6 +136,14 @@ pub enum ArgError {
         /// The position, 1-based.
         position: u64,
     },
+    /// A sequence's name, a colon and what is no span: `chr1:761k-763k`,
+    /// `chr1:761000..763000`, or `chr1:` with nothing after it.
+    NotASpan {
+        /// The word as given.
+        given: String,
+        /// The sequence it names.
+        sequence: String,
+    },
     /// A locus was given twice, or a positional argument came after one.
     /// No locus at all.
     NoRegion,
@@ -461,6 +469,11 @@ impl fmt::Display for ArgError {
                 article(track)
             ),
             ArgError::BadRegion(error) => write!(f, "{error}"),
+            ArgError::NotASpan { given, sequence } => write!(
+                f,
+                "invalid locus {given:?}: after {sequence} comes a span in bases counted from \
+                 1, as {sequence}:1,001-2,000"
+            ),
             ArgError::OnePosition {
                 given,
                 sequence,
@@ -4984,8 +4997,6 @@ fn looks_like_a_file(word: &str) -> bool {
     )
 }
 
-/// Whether a word is written the way a locus is, a name and a span, so that
-/// failing to read it as one is the error rather than a place to look up.
 /// How far either side of one position the span offered in its place
 /// reaches, which is room for a read or two each way at a legible zoom.
 const AROUND: u64 = 200;
@@ -5005,6 +5016,10 @@ pub(crate) fn one_position(word: &str) -> Option<(&str, u64)> {
         .map(|position| (sequence, position))
 }
 
+/// Whether a word is written the way a locus is, a name and a span, so that
+/// failing to read it as one is the error rather than a place to look up. A
+/// word whose span is written some other way, `chr1:761k-763k`, may be a
+/// name, and is answered as [`ArgError::NotASpan`] once no file has it.
 fn written_as_a_locus(word: &str) -> bool {
     word.rsplit_once(':').is_some_and(|(_, span)| {
         !span.is_empty()

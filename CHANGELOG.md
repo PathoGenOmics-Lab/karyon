@@ -3171,6 +3171,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of it. Two hundred reads along a chromosome of 248,956,422 bases took 1.0 GB
   to draw and take 8 MB; a million reads over ten million bases took 391 MB and
   take 126 MB. The figures are the same, byte for byte.
+- `chr1:761k-763k`, `chr1:761000..763000` and `chr1:` are refused as a locus
+  written wrong, with how one is written, where a file of the figure names the
+  sequence. Each was looked up as the name of a gene or a sequence and answered
+  with a `--rename` that would have called `chr1` by the whole of it, which no
+  word with a colon in it is offered now.
 
 ### Changed
 

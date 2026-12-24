@@ -1735,7 +1735,7 @@ fn whole_sequence(invocation: &Invocation, files: &mut dyn Files) -> Result<Regi
             let surveyed = survey(name, invocation, files, Asked::Place)?;
             agreed(name, &surveyed)?;
             let placed = located(name, invocation, files, surveyed)
-                .map_err(|error| one_position_instead(name, invocation, files, error))?;
+                .map_err(|error| a_span_instead(name, invocation, files, error))?;
             if let Some(gene) = placed.gene {
                 return Err(BuildError::Uncircled(CircleRefusal::Gene {
                     name: gene,
@@ -4043,12 +4043,14 @@ fn called_by<'a>(invocation: &'a Invocation, name: &'a str) -> Vec<&'a str> {
 fn place(name: &str, invocation: &Invocation, files: &mut dyn Files) -> Result<Placed, BuildError> {
     let surveyed = survey(name, invocation, files, Asked::Place)?;
     located(name, invocation, files, surveyed)
-        .map_err(|error| one_position_instead(name, invocation, files, error))
+        .map_err(|error| a_span_instead(name, invocation, files, error))
 }
 
-/// A word written as one position, `chr1:18,350`, that no file names, as the
-/// parser answered it before any file was read: a figure is drawn over a
-/// span, and here is one around the position, on a sequence a file names.
+/// A word that is a sequence a file names, a colon and no span, and that no
+/// file names itself, answered as a locus written wrong: `chr1:761k-763k`,
+/// `chr1:761000..763000` and `chr1:` were offered a `--rename` that made them
+/// the name of the sequence. One written as one position, `chr1:18,350`, is
+/// answered with a span around it, which is what a figure is drawn over.
 ///
 /// A word some file names is the place it names, so a sequence called so is
 /// drawn whole, as GRCh38's HLA contigs are called `HLA-A*01:01:01:01`:
@@ -4056,26 +4058,39 @@ fn place(name: &str, invocation: &Invocation, files: &mut dyn Files) -> Result<P
 /// sequence no file has. Where no file names the sequence before the colon
 /// either, the span would be no place to draw, and the refusal is `error` as
 /// it came, which names the sequences the files do have; so is any other
-/// refusal, and one of a word that is no position.
-fn one_position_instead(
+/// refusal, and one of a word with no colon in it.
+fn a_span_instead(
     name: &str,
     invocation: &Invocation,
     files: &mut dyn Files,
     error: BuildError,
 ) -> BuildError {
-    let (BuildError::Nowhere { .. }, Some((sequence, position))) =
-        (&error, crate::cli::args::one_position(name))
-    else {
-        return error;
-    };
-    if !on_file(sequence, invocation, files) {
+    use crate::cli::args::{one_position, ArgError};
+    if !matches!(error, BuildError::Nowhere { .. }) {
         return error;
     }
-    BuildError::Placeless(crate::cli::args::ArgError::OnePosition {
-        given: name.to_string(),
-        sequence: sequence.to_string(),
-        position,
-    })
+    if let Some((sequence, position)) = one_position(name) {
+        if on_file(sequence, invocation, files) {
+            return BuildError::Placeless(ArgError::OnePosition {
+                given: name.to_string(),
+                sequence: sequence.to_string(),
+                position,
+            });
+        }
+    }
+    // At every colon, since a name may hold some and so may what follows it,
+    // as the strand in `chr1:761,000-763,000:+` does.
+    let sequence = name
+        .match_indices(':')
+        .map(|(at, _)| &name[..at])
+        .find(|sequence| !sequence.is_empty() && on_file(sequence, invocation, files));
+    match sequence {
+        Some(sequence) => BuildError::Placeless(ArgError::NotASpan {
+            given: name.to_string(),
+            sequence: sequence.to_string(),
+        }),
+        None => error,
+    }
 }
 
 /// Whether any file of the figure names `sequence`, by a length it states or a
@@ -5113,7 +5128,9 @@ fn nowhere(
             }
         }
     }
-    let rename = if near.is_empty() {
+    // A word with a colon in it is a place on a sequence rather than the name
+    // of one, and a sequence is not renamed to a place.
+    let rename = if near.is_empty() && !name.contains(':') {
         rename_for(&every, name, !annotated).map(Box::new)
     } else {
         None
@@ -14159,6 +14176,43 @@ chr2\t300\t.\tA\tG\t.\t.\t.
             "{error:?}"
         );
         assert!(error.to_string().contains("such as chr1:1-350 around it"));
+    }
+
+    /// A sequence the files name, a colon and no span is a locus written
+    /// wrong, and was told to rename the sequence to it. One on a sequence no
+    /// file names is answered with the ones they do, and offered no rename.
+    #[test]
+    fn a_locus_whose_span_is_written_some_other_way_is_told_how() {
+        let held = [("d.bedgraph", "NC_1.3\t0\t10000\t4\n")];
+        for word in [
+            "NC_1.3:761k-763k",
+            "NC_1.3:7610..7630",
+            "NC_1.3:7610\u{2013}7630",
+            "NC_1.3:7,610-7,630:+",
+            "NC_1.3:geneA",
+            "NC_1.3:",
+        ] {
+            let said = drawn_from(&format!("{word} d.bedgraph"), &held)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                said,
+                format!(
+                    "invalid locus {word:?}: after NC_1.3 comes a span in bases counted from \
+                     1, as NC_1.3:1,001-2,000"
+                )
+            );
+        }
+        for word in ["chr9:761k-763k", "chr9:7610"] {
+            let said = drawn_from(&format!("{word} d.bedgraph"), &held)
+                .unwrap_err()
+                .to_string();
+            assert!(said.contains("names the sequence NC_1.3"), "{said}");
+            assert!(!said.contains("--rename"), "{said}");
+        }
+        // A name with a colon in it that some file gives is that place.
+        let named = [("d.bedgraph", "NC_1.3\t0\t9\t4\nNC_1.3:x\t0\t9\t4\n")];
+        assert!(drawn_from("NC_1.3:x d.bedgraph", &named).is_ok());
     }
 
     /// A table of windows is a heatmap of its samples, and read against each

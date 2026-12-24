@@ -28,7 +28,8 @@ Four rules cover every command:
     - a sequence's name is the whole sequence, which `--circular` draws as a
       circle; a name that ends as one position does, such as `ctg7:12`, is
       the sequence a file names so, and one position no file names,
-      `chr1:18,350`, is answered with a span around it.
+      `chr1:18,350`, is answered with a span around it. A span written some
+      other way after it, `chr1:761k-763k`, is refused with how one is written.
 
     A figure made only of `--tree`, `--tanglegram` and `--snps` tracks takes no
     place, since none of them is drawn in a window, and neither does a figure
