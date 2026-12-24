@@ -750,78 +750,134 @@
     return found;
   }
 
-  /* ------------------------------------------------- a change, tried out */
+  /* ------------------------------------------- the same files, another way */
 
-  /* A button after each piece of code that says its whole command, for the
-     figure last seen above it. One change is tried at a time, since each is a
-     change to the page's own command, and pressing it again puts that back. */
-  function changes(shown) {
-    if (!shown.length) return;
-    var tries = document.querySelectorAll(".md-typeset [data-try]");
-    var pressed = null;
-
-    function put(item, source, code) {
-      if (code) {
-        /* A word to an element, as the build writes the page's own commands,
-           so a flag is not broken at its hyphens. */
-        item.block.textContent = "";
-        code.split(/( )/).forEach(function (word) {
-          var part = document.createElement("span");
-          if (word !== " ") part.className = "k-w";
-          part.textContent = word;
-          item.block.appendChild(part);
-        });
-      } else {
-        item.block.innerHTML = item.written;
+  /* The words of `after` that `before` does not have, in the order both keep:
+     what a reader would have to type to get from one command to the other. */
+  function fresh(before, after) {
+    var rows = before.length;
+    var cols = after.length;
+    var common = [];
+    for (var i = rows; i >= 0; i--) {
+      common[i] = [];
+      for (var j = cols; j >= 0; j--) {
+        common[i][j] = i === rows || j === cols ? 0
+          : before[i] === after[j] ? common[i + 1][j + 1] + 1
+          : Math.max(common[i + 1][j], common[i][j + 1]);
       }
-      return item.fig.turn(source);
     }
+    var out = [];
+    for (i = 0, j = 0; j < cols;) {
+      if (i < rows && before[i] === after[j]) { i++; j++; }
+      else if (i < rows && common[i + 1][j] >= common[i][j + 1]) i++;
+      else out.push(j++);
+    }
+    return out;
+  }
 
-    Array.prototype.forEach.call(tries, function (code) {
-      var item = null;
-      shown.forEach(function (one) {
-        if (one.figure.compareDocumentPosition(code) & Node.DOCUMENT_POSITION_FOLLOWING) item = one;
-      });
-      if (!item) return;
-      var text = code.getAttribute("data-try");
-      var source = new Command(K.words(text), text);
-      var button = document.createElement("button");
-      button.type = "button";
-      button.className = "k-try";
-      button.textContent = "Try it";
-      button.setAttribute("aria-pressed", "false");
-      var says = code.closest("tr") && code.closest("tr").cells[0].textContent.trim();
-      if (says) button.setAttribute("aria-label", "Try it: " + says);
-      button.addEventListener("click", function () {
-        var was = pressed;
-        if (was) {
-          was.button.setAttribute("aria-pressed", "false");
-          was.button.textContent = "Try it";
-          pressed = null;
-          if (was.button === button || was.item !== item) put(was.item, was.item.source, null);
-          if (was.button === button) return;
-        }
-        pressed = { button: button, item: item };
-        button.setAttribute("aria-pressed", "true");
-        button.textContent = "Put it back";
-        put(item, source, "karyon " + text + " -o " + item.stem + ".svg").catch(function () {
-          button.click();
-          button.disabled = true;
+  /* A command as the page writes one, less `karyon` and where it writes to. */
+  function asked(text) {
+    var argv = K.words(text).slice(1);
+    for (var i = 0; i < argv.length; i++) {
+      if (argv[i] === "-o" || argv[i] === "--output") argv.splice(i--, 2);
+    }
+    return new Command(argv, K.join(argv));
+  }
+
+  /* Under a figure the page lists other commands over the same files, each
+     with a name and a line about it. Here the names become buttons between the
+     command and the figure, so that both are in view when one is pressed: the
+     command turns into that one, its new words marked, and the figure is drawn
+     from it. Without this script the list is there to read and to copy from. */
+  function changes(shown) {
+    shown.forEach(function (item) {
+      var list = item.figure.nextElementSibling;
+      if (!list || !list.matches(".k-changes")) return;
+      var block = item.block.closest(".language-bash");
+      var base = item.block.textContent.trim();
+      var before = base.replace(/\\\n\s*/g, "").split(/\s+/);
+      var bar = document.createElement("div");
+      bar.className = "k-ways";
+      bar.setAttribute("role", "group");
+      bar.setAttribute("aria-label", "Draw it another way");
+      var note = document.createElement("p");
+      note.className = "k-ways__note";
+      note.setAttribute("aria-live", "polite");
+      var hint = "Press one, and the command and the figure change.";
+      note.textContent = hint;
+      var buttons = [];
+
+      function press(button) {
+        buttons.forEach(function (one) {
+          one.setAttribute("aria-pressed", String(one === button));
         });
-        /* The command and its figure are what changed, and on a phone, or far
-           down a long table, they are off the screen. */
-        var box = item.fig.host.getBoundingClientRect();
-        if (box.top < 0 || box.top > window.innerHeight * 0.5) {
-          var calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-          item.block.closest(".language-bash").scrollIntoView({
-            behavior: calm ? "auto" : "smooth",
-            block: "start",
-          });
-        }
+      }
+
+      function offer(name, choose) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "k-way";
+        button.textContent = name;
+        button.setAttribute("aria-pressed", "false");
+        button.addEventListener("click", function () {
+          press(button);
+          button.scrollIntoView({ block: "nearest", inline: "nearest" });
+          choose(button);
+        });
+        buttons.push(button);
+        bar.appendChild(button);
+        return button;
+      }
+
+      var first = offer("Original", function () {
+        item.block.innerHTML = item.written;
+        note.textContent = hint;
+        item.fig.turn(item.source);
       });
-      var cell = code.closest("td") || code.parentNode;
-      cell.appendChild(document.createTextNode(" "));
-      cell.appendChild(button);
+      press(first);
+
+      Array.prototype.forEach.call(list.querySelectorAll("li"), function (entry) {
+        var name = entry.querySelector("strong");
+        var code = entry.querySelector("code");
+        if (!name || !code) return;
+        var text = code.textContent;
+        var source = asked(text);
+        var says = document.createElement("span");
+        for (var next = code.nextSibling; next; next = next.nextSibling) {
+          says.appendChild(next.cloneNode(true));
+        }
+        offer(name.textContent, function (button) {
+          var after = text.split(/\s+/);
+          var marked = fresh(before, after);
+          /* One line, since each child of a block is laid out as one, and a
+             word to an element in it, as the build writes the page's own
+             commands, so a flag is not broken at its hyphens. */
+          var line = document.createElement("span");
+          after.forEach(function (word, at) {
+            var part = document.createElement(marked.indexOf(at) < 0 ? "span" : "mark");
+            part.className = "k-w";
+            part.textContent = word;
+            if (at) line.appendChild(document.createTextNode(" "));
+            line.appendChild(part);
+          });
+          item.block.textContent = "";
+          item.block.appendChild(line);
+          note.innerHTML = says.innerHTML;
+          item.fig.turn(source).catch(function () {
+            button.disabled = true;
+            first.click();
+          });
+        });
+      });
+
+      block.after(bar, note);
+      list.hidden = true;
+      item.back = function () {
+        bar.remove();
+        note.remove();
+        item.block.innerHTML = item.written;
+        list.hidden = false;
+      };
     });
   }
 
@@ -857,7 +913,9 @@
        page that holds figures is going to want the program, and every moment
        it takes to arrive is a moment a figure shows as a blank. If it never
        arrives, every figure shows the file it was written as. */
-    K.load().then(function () { changes(shown); }, function () {
+    changes(shown);
+    K.load().catch(function () {
+      shown.forEach(function (item) { if (item.back) item.back(); });
       all.forEach(function (fig) {
         if (fig.host.dataset.state === "waiting") fig.host.dataset.state = "static";
       });

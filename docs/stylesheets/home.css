@@ -67,20 +67,20 @@
   flex-direction: column;
   align-items: center;
   max-width: 64rem;
-  padding: 3.2rem 1.2rem 5.4rem;
+  padding: 2.2rem 1.2rem 4.2rem;
   text-align: center;
 }
 
-/* The logo is pixel art, 117 cells by 79: four screen pixels a cell here,
-   three below 60em and two on a phone, never a fraction, so the one-pixel
-   gaps between its bands stay open. */
+/* The logo is pixel art, 117 cells by 79: three screen pixels a cell here and
+   two on a phone, never a fraction, so the one-pixel gaps between its bands
+   stay open. */
 .kh-hero__art {
-  margin-bottom: 1.9rem;
+  margin-bottom: 1.4rem;
 }
 
 .kh-hero__logo {
   display: block;
-  width: 468px;
+  width: 351px;
   height: auto;
 }
 
@@ -91,17 +91,6 @@
 [data-md-color-scheme="slate"] .kh-hero__logo--light,
 [data-md-color-scheme="default"] .kh-hero__logo--dark {
   display: none;
-}
-
-.kh-hero__eyebrow,
-.md-typeset .kh-eyebrow {
-  margin: 0 0 0.8rem;
-  font-family: var(--md-code-font-family);
-  font-size: 0.64rem;
-  font-weight: 600;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--md-accent-fg-color);
 }
 
 .kh-hero__title {
@@ -181,53 +170,10 @@
   color: var(--md-typeset-a-color);
 }
 
-.kh-hero__install {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.6rem;
-  max-width: 100%;
-  padding: 0.5rem 0.9rem;
-  overflow-x: auto;
-  border: 1px solid var(--k-line);
-  border-radius: 0.6rem;
-  background: rgba(10, 6, 26, 0.55);
-  font-size: 0.68rem;
-  white-space: nowrap;
-}
-
-[data-md-color-scheme="default"] .kh-hero__install {
-  background: #ffffff;
-}
-
-.kh-hero__install code {
-  padding: 0;
-  background: none;
-  color: var(--md-default-fg-color);
-  font-size: inherit;
-}
-
-.kh-hero__install span {
-  font-family: var(--md-code-font-family);
-  color: var(--md-accent-fg-color);
-}
-
-.kh-hero__facts {
-  display: flex;
-  justify-content: center;
-  gap: 2rem;
-  margin: 1.6rem 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: 0.68rem;
+.kh-hero__calm {
+  margin: 0;
+  font-size: 0.72rem;
   color: var(--md-default-fg-color--light);
-}
-
-.kh-hero__facts b {
-  display: block;
-  font-family: var(--k-display);
-  font-size: 1.5rem;
-  line-height: 1.1;
-  color: var(--md-default-fg-color);
 }
 
 .kh-hero__horizon {
@@ -255,7 +201,7 @@
    -------------------------------------------------------------------------- */
 
 .md-typeset .kh-section {
-  padding: 3.6rem 0 0.4rem;
+  padding: 2.8rem 0 0.4rem;
 }
 
 .md-typeset .kh-head {
@@ -270,14 +216,10 @@
   line-height: 1.1;
 }
 
-.md-typeset .kh-head p:not(.kh-eyebrow) {
+.md-typeset .kh-head p {
   margin: 0;
   font-size: 0.9rem;
   color: var(--md-default-fg-color--light);
-}
-
-.md-typeset .kh-code .tabbed-set {
-  margin: 0;
 }
 
 /* The gallery strip: eight routes, each a thumbnail from its best figure. */
@@ -298,48 +240,6 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.6rem;
-}
-
-/* Four points, numbered in the ramp. */
-.md-typeset .kh-points {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1rem;
-  counter-reset: kh-point;
-}
-
-.md-typeset .kh-point {
-  padding: 1.1rem 1rem;
-  border: 1px solid var(--k-line);
-  border-radius: var(--k-radius);
-  background: var(--k-glass);
-  counter-increment: kh-point;
-}
-
-/* Inline, so the ramp runs across the two digits rather than the card. */
-.md-typeset .kh-point::before {
-  content: "0" counter(kh-point);
-  display: inline-block;
-  font-family: var(--k-display);
-  font-size: 1.6rem;
-  font-weight: 700;
-  line-height: 1;
-  background: var(--k-ramp);
-  -webkit-background-clip: text;
-          background-clip: text;
-  color: transparent;
-}
-
-.md-typeset .kh-point h3 {
-  margin: 0.55rem 0 0.4rem;
-  font-size: 0.95rem;
-}
-
-.md-typeset .kh-point p {
-  margin: 0;
-  font-size: 0.72rem;
-  line-height: 1.6;
-  color: var(--md-default-fg-color--light);
 }
 
 /* Three ways in. */
@@ -449,6 +349,8 @@
 }
 
 .md-typeset pre.k-stage-command code {
+  padding-right: 3rem;
+  white-space: pre-wrap;
   border: 0;
   border-radius: 0;
   font-size: 0.66rem;
@@ -463,7 +365,7 @@
 }
 
 .md-typeset .k-stage-plot img {
-  display: block;
+  vertical-align: bottom;
   width: 100%;
   height: auto;
 }
@@ -497,16 +399,11 @@
    -------------------------------------------------------------------------- */
 
 @media screen and (max-width: 60em) {
-  .kh-hero__logo {
-    width: 351px;
-  }
-
   .kh-hero__title {
     font-size: 2.6rem;
   }
 
-  .md-typeset .kh-cards > ul,
-  .md-typeset .kh-points {
+  .md-typeset .kh-cards > ul {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -528,16 +425,15 @@
     font-size: 2.05rem;
   }
 
-  .kh-hero__facts {
-    gap: 1.2rem;
-  }
-
   .md-typeset .kh-head h2 {
     font-size: 1.5rem;
   }
 
-  .md-typeset .kh-cards > ul,
-  .md-typeset .kh-points {
+  .md-typeset .kh-head {
+    padding-inline: 0.6rem;
+  }
+
+  .md-typeset .kh-cards > ul {
     grid-template-columns: minmax(0, 1fr);
   }
 }

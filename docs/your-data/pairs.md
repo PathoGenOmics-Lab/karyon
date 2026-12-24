@@ -5,8 +5,8 @@ description: Draw linkage between variants, contacts between the bins of a genom
 
 # Pairs of positions
 
-You have a value for pairs of positions: linkage between variants from PLINK,
-contacts between the bins of a Hi-C map, or scores between sites.
+You have a value for pairs of positions: linkage between variants, contacts
+from a Hi-C map, or scores between sites.
 
 ```bash
 karyon rpoB genes.gff3 linkage.ld -o pairs.svg
@@ -17,42 +17,55 @@ karyon rpoB genes.gff3 linkage.ld -o pairs.svg
 ![The same figure on the dark page](../assets/start/pairs-dark.svg){ .k-dark width="720" height="386" }
 </figure>
 
-Each pair of variants is a cell under the point half way between them, as deep
-as they are far apart, and coloured by its r² from 0 to 1. Variants inherited
-together are the dark triangles.
+<div class="k-changes" markdown>
+
+The same files, drawn another way:
+
+- **As arcs** `karyon rpoB genes.gff3 linkage.ld --style arcs -o pairs.svg`
+  A few pairs are drawn as arcs by themselves. `--style triangle` asks for the triangle.
+- **Only strong pairs** `karyon rpoB genes.gff3 linkage.ld --threshold 0.5 -o pairs.svg`
+  Those of 0.5 and over.
+- **Show weak ones** `karyon rpoB genes.gff3 linkage.ld --max 0.5 -o pairs.svg`
+  The colours end at an r² of 0.5, not 1.
+- **Ruler in between** `karyon rpoB genes.gff3 --axis linkage.ld -o pairs.svg`
+  `--axis` stands where the ruler goes.
+- **Over the calls** `karyon rpoB genes.gff3 calls.vcf.gz --pairs epistasis.tsv -o pairs.svg`
+  Scores between a few sites, from a table of your own.
+
+</div>
+
+Each pair of variants is a cell, half way between them and as deep as they are
+far apart. Its colour is its r², from 0 to 1. Variants inherited together are
+the dark triangles.
 
 ## Your file
 
-- **Linkage**: PLINK's `--r2` writes a `.ld` table, read as it is.
-  `--ld-window-r2 0` keeps the weak pairs as well, which a complete triangle
-  needs.
-- **Contacts**: a `.hic`, as Juicer's tools and hictk write it, named as it
-  is: `karyon chr1:20,000,001-22,000,000 contacts.hic`. It is read at the
-  finest of its resolutions that cuts the window into 250 bins or fewer, which
-  a note names, and `--resolution 10000` picks another it holds. Its raw counts
-  are drawn, with none of its normalisations applied. A `.hic` lists only the
-  cells that hold a count, and a cell it does not list is left as the page,
-  not drawn in the pale end of the key; the triangle reaches as far from the
-  diagonal as the farthest cell it lists in the window.
-- **Loops, or a cooler file**: BEDPE, as loop callers write their loops and
-  `cooler dump --join` writes a contact map. A `.cool` is drawn with
-  `--pairs <(cooler dump --join -r REGION map.cool)`, and a `.mcool` named on
-  its own is answered with the steps that write it so.
+- **Linkage**: the `.ld` table PLINK's `--r2` writes. Add `--ld-window-r2 0` to
+  keep the weak pairs, which a complete triangle needs.
+- **A contact map**: a `.hic`, from Juicer or hictk, named as it is:
+  `karyon chr1:20,000,001-22,000,000 contacts.hic`. Contacts fall by orders of
+  magnitude, so try `--log`.
+- **Loops, or a cooler file**: BEDPE, as loop callers and `cooler dump --join`
+  write it.
 - **Anything else**: a table headed `pos1`, `pos2` and a value, its positions
   counted from 1.
 
-## Change it
+<details class="k-more" markdown>
+<summary>More on contact maps</summary>
 
-| To | Write |
-|:--|:--|
-| Arcs between a few pairs far apart | nothing: a few pairs are drawn as arcs by themselves, and `--style arcs`{ data-try="rpoB genes.gff3 linkage.ld --style arcs" } or `--style triangle` chooses |
-| Only the strong pairs | `--threshold 0.5`{ data-try="rpoB genes.gff3 linkage.ld --threshold 0.5" } |
-| Weak linkage read on a scale of its own, rather than against an r² of 1 | `--max 0.5`{ data-try="rpoB genes.gff3 linkage.ld --max 0.5" } |
-| Contacts, which fall by orders of magnitude | `--log`, on `log(1 + x)`, its key written at nought, half way and the top |
-| A contact map at bins of 10 kb, where the file holds them | `--resolution 10000` |
-| The ruler along the diagonal, over the triangle | `--axis`{ data-try="rpoB genes.gff3 --axis linkage.ld" } before the file |
-| Scores between the calls, over the calls | `rpoB genes.gff3 calls.vcf.gz --pairs epistasis.tsv`{ data-try="rpoB genes.gff3 calls.vcf.gz --pairs epistasis.tsv" } |
+- karyon reads a `.hic` at the finest of its resolutions that cuts the place
+  into 250 bins or fewer, and names it in a note. `--resolution 10000` picks
+  another that the file holds.
+- The raw counts are drawn, with none of the file's normalisations.
+- A cell the file does not list is left blank, not drawn as zero.
+- A `.cool` is drawn with `--pairs <(cooler dump --join -r REGION map.cool)`.
+  Name a `.mcool` on its own, and karyon answers with the steps for it.
 
-The example files: [linkage.ld](../data/linkage.ld) and
-[epistasis.tsv](../data/epistasis.tsv). Every option: `karyon help pairs`, or
-the [command line reference](../guide/cli.md).
+</details>
+
+## Files and options
+
+- **Example files**: [linkage.ld](../data/linkage.ld) and
+  [epistasis.tsv](../data/epistasis.tsv).
+- **Every option**: `karyon help pairs`, or the
+  [command line reference](../guide/cli.md).

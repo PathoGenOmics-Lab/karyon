@@ -42,9 +42,18 @@ list of what was added.
   terminal with one button.
 - The playground saves a figure as PDF and as PNG beside SVG. The PDF is the one
   `-o fig.pdf` writes; its fonts are fetched when a PDF is first asked for.
-- Each row of a "Change it" table on the pages of your data has a button that
-  draws the change in the figure's place, with its whole command above, and a
-  figure drawn from a command opens in the playground with its files.
+- Each page of Your data has buttons between its command and its figure that
+  draw the same files another way. The whole command changes with the figure,
+  its new words marked, so nothing is put together by hand, and without
+  JavaScript the commands are a list to copy from. A figure drawn from a command
+  opens in the playground with its files.
+- The home page is shorter: its figure is the program running, once, under a
+  command that can be copied as it is, and its first button opens a reader's
+  own files. The cards of "What do you have?" name the endings of the files each
+  page is for.
+- The reference opens on what is looked for first. The options and the notes of
+  each track are folded under a line that counts them, and each long table has a
+  box that keeps the rows holding a word.
 - Two pages: "A figure for a paper", with the width to ask for in millimetres, and
   "When it does not draw", with what each common message means and what to write.
 - CI draws every example of the playground at every setting its controls offer.

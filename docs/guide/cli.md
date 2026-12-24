@@ -10,6 +10,12 @@ Draw a figure straight from your files without writing any Rust: name a region,
 then stack one track per file, in the order you want them drawn.
 { .k-lead }
 
+- **New to karyon?** [Start here](../start.md), then pick
+  [the data you have](../your-data/index.md).
+- **Looking for one option?** Go to the [track options](#track-options) or the
+  [figure options](#figure-options), or ask the program: `karyon help tree`.
+- **Something failed?** Find [the message](../your-data/troubles.md).
+
 ## The grammar
 
 ```text

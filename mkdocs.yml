@@ -84,6 +84,8 @@ extra_javascript:
   - assets/karyon-wasm.js
   - assets/karyon-figures.js
   - assets/figure-viewer.js
+  # A box over each long table that keeps the rows holding a word.
+  - assets/tables.js
 
 markdown_extensions:
   - abbr
@@ -142,6 +144,8 @@ markdown_extensions:
 hooks:
   # Breaks a line of code between its words and never inside one.
   - includes/words.py
+  # Folds each track's options and notes, a click away.
+  - includes/folds.py
 
 plugins:
   - search
@@ -182,6 +186,9 @@ nav:
       - A nanopore signal: your-data/signal.md
       - A figure for a paper: your-data/paper.md
       - When it does not draw: your-data/troubles.md
+  - Try it:
+      - Playground: playground.md
+      - Tree viewer: tree.md
   - Gallery:
       - plots/index.md
       - Signal and sequence: plots/signal-sequence.md
@@ -219,9 +226,6 @@ nav:
       - Phylogenetics: guide/phylogenetics.md
       - Maps: guide/maps.md
       - Writing a track: how-it-works/extending.md
-  - Try it:
-      - Playground: playground.md
-      - Tree viewer: tree.md
   - About:
       - Citation: about/citation.md
       - Contributing: about/contributing.md

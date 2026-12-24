@@ -1137,10 +1137,9 @@ mod tests {
         assert_eq!(cards, 28);
     }
 
-    /// Every "Try it" of the short path draws, and draws something other than
-    /// the figure it is a change to. The command is the whole of it, while the
-    /// table shows the words a reader types, so those words are held to be in
-    /// it: a row that says one thing and draws another is worse than no button.
+    /// Every other way the short path draws its files works, and draws
+    /// something other than the figure it stands under. Each is a whole
+    /// command, under a name short enough to be a button.
     #[test]
     fn every_change_the_short_path_offers_is_drawn_and_changes_the_figure() {
         let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
@@ -1182,27 +1181,22 @@ mod tests {
                     block = lines[open + 1..close].join("\n");
                     base = draw(&page, &block);
                 }
-                let Some((before, rest)) = line.split_once("data-try=\"") else {
+                let Some((name, rest)) = line
+                    .strip_prefix("- **")
+                    .and_then(|rest| rest.split_once("** `karyon "))
+                else {
                     continue;
                 };
-                let command = rest.split('"').next().unwrap();
+                let command = format!("karyon {}", rest.strip_suffix('`').unwrap());
+                assert!(name.len() <= 22, "{page:?}: {name} is long for a button");
                 assert!(
                     !base.is_empty(),
                     "{page:?}: {command} comes before any figure"
                 );
                 assert!(
-                    draw(&page, command) != base,
+                    draw(&page, &command) != base,
                     "{page:?}: `{command}` draws what `{block}` does"
                 );
-                // The code the button stands after, unless it is what to leave out.
-                let shown = before.trim_end_matches("{ ").trim_end_matches('`');
-                let shown = &shown[shown.rfind('`').map_or(0, |tick| tick + 1)..];
-                if !line.contains("leave out") && !line.contains("<span") {
-                    let words = command_words(command);
-                    for word in command_words(shown) {
-                        assert!(words.contains(&word), "{page:?}: `{command}` has no {word}");
-                    }
-                }
                 tried += 1;
             }
         }

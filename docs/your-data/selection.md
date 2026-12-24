@@ -17,31 +17,35 @@ karyon --selection fel.csv -o selection.svg
 ![The same figure on the dark page](../assets/start/selection-dark.svg){ .k-dark width="720" height="216" }
 </figure>
 
-- **Above** is the evidence at each site, as `-log10` of its p-value. The sites at
-  p ≤ 0.05 are diamonds, numbered while thirty or fewer are in view, with
-  neighbours sharing a label, as `58, 59, 63-65`.
-- **Below** is its direction: ω, which is dN/dS, above 1 upwards and below 1
-  downwards. Each direction has a colour, deeper the further ω is from 1.
+<div class="k-changes" markdown>
 
-A ratio past 8 or under an eighth is held at that end of the strip and drawn
-open, and the scale says so. The ruler counts sites from 1, as HyPhy does.
+The same table, drawn another way:
+
+- **A stricter line** `karyon --selection fel.csv --threshold 0.01 -o selection.svg`
+  Any p-value. It is 0.05 unless you say.
+- **Some of the sites** `karyon site:50-200 --selection fel.csv -o selection.svg`
+  The place is `site`, a colon and the codons.
+
+</div>
+
+- **Above** is the evidence at each site, as `-log10` of its p-value. Sites at
+  p ≤ 0.05 are diamonds, with their numbers.
+- **Below** is its direction. ω, which is dN/dS, goes up from 1 for diversifying
+  selection and down for purifying.
+
+A ratio past 8, or under an eighth, is drawn open at that end of the scale.
 
 ## Your table
 
-HyPhy's CSV is read as it is: `alpha`, `beta` and `p-value`, one row per site
-in order. Any other table names its columns in a header: a `site` or `codon`
-where the rows are not in order from 1, the rates as `alpha` and `beta`, `dS`
-and `dN`, or their ratio as `omega`, and the evidence as a `p-value` or a
-`posterior`. MEME's `beta-`, `beta+` and `p+` are drawn as its two rate
-classes.
+- **HyPhy's CSV** is read as it is.
+- **Any other table** names its columns in a header: `site` or `codon`, the
+  rates as `alpha` and `beta`, `dS` and `dN` or `omega`, and a `p-value` or a
+  `posterior`.
+- **Posteriors**, from FUBAR or a Bayes empirical Bayes, are known by their
+  header. `--threshold 0.95` moves their line.
 
-## Change it
+## Files and options
 
-| To | Write |
-|:--|:--|
-| A stricter line | `--threshold 0.01`{ data-try="--selection fel.csv --threshold 0.01" } |
-| A table of posteriors, from FUBAR or a Bayes empirical Bayes | nothing: the header says so, and `--threshold 0.95` moves the line |
-| Some of the sites | `site:50-200`{ data-try="site:50-200 --selection fel.csv" } as the place, before the file |
-
-The example file: [fel.csv](../data/fel.csv). Every option:
-`karyon help selection`, or the [command line reference](../guide/cli.md).
+- **Example file**: [fel.csv](../data/fel.csv).
+- **Every option**: `karyon help selection`, or the
+  [command line reference](../guide/cli.md).

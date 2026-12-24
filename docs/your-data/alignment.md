@@ -5,8 +5,8 @@ description: Draw a multiple sequence alignment with its rows in the order of a 
 
 # An alignment and its tree
 
-You have an alignment (FASTA with every record the same length) and, if you
-like, a tree of the same samples (Newick).
+You have an alignment (FASTA, every record the same length) and, if you like, a
+tree of the same samples (Newick).
 
 ```bash
 karyon --msa aln.fasta --with-tree tree.nwk -o alignment.svg
@@ -17,21 +17,31 @@ karyon --msa aln.fasta --with-tree tree.nwk -o alignment.svg
 ![The same figure on the dark page](../assets/start/alignment-dark.svg){ .k-dark width="720" height="642" }
 </figure>
 
-Each row is a sample, in the order of the tree's tips. A cell is coloured
-where the sample differs from the consensus, and the key names the colours.
-An alignment needs no place: it is drawn over all its columns.
+<div class="k-changes" markdown>
 
-## Change it
+The same files, drawn another way:
 
-| To | Write |
-|:--|:--|
-| Only the columns that vary | `--snps aln.fasta --with-tree tree.nwk`{ data-try="--snps aln.fasta --with-tree tree.nwk" } |
-| Every base, not only the differences | `--style all`{ data-try="--msa aln.fasta --style all --with-tree tree.nwk" } after the alignment |
-| Compare with one sample | `--compare-to S01`{ data-try="--msa aln.fasta --compare-to S01 --with-tree tree.nwk" } |
-| Add what you know about each sample | `--traits samples.tsv --columns lineage`{ data-try="--msa aln.fasta --with-tree tree.nwk --traits samples.tsv --columns lineage" } |
-| Zoom into columns 100 to 160 | `aln.fasta:100-160 --msa aln.fasta --with-tree tree.nwk`{ data-try="aln.fasta:100-160 --msa aln.fasta --with-tree tree.nwk" } |
+- **Only what varies** `karyon --snps aln.fasta --with-tree tree.nwk -o alignment.svg`
+  The columns where every sample agrees are left out.
+- **Every base** `karyon --msa aln.fasta --style all --with-tree tree.nwk -o alignment.svg`
+  Not only the differences.
+- **Against one sample** `karyon --msa aln.fasta --compare-to S01 --with-tree tree.nwk -o alignment.svg`
+  The differences from that sample, not from the consensus.
+- **Add the lineage** `karyon --msa aln.fasta --with-tree tree.nwk --traits samples.tsv --columns lineage -o alignment.svg`
+  Any column of a sample sheet, as a strip beside the rows.
+- **Zoom in** `karyon aln.fasta:100-160 --msa aln.fasta --with-tree tree.nwk -o alignment.svg`
+  Columns 100 to 160. The place is the file's name, a colon and the columns.
 
-The example files: [aln.fasta](../data/aln.fasta), [tree.nwk](../data/tree.nwk)
-and [samples.tsv](../data/samples.tsv). Every option: `karyon help msa`, or
-the [command line reference](../guide/cli.md).
-In Rust, it is [a few lines](../guide/phylogenetics.md#put-an-alignment-in-the-order-of-the-tree).
+</div>
+
+Each row is a sample, in the order of the tree. A cell is coloured where the
+sample differs from the consensus, and the key names the colours. An alignment
+needs no place: it is drawn over all its columns.
+
+## Files and options
+
+- **Example files**: [aln.fasta](../data/aln.fasta),
+  [tree.nwk](../data/tree.nwk) and [samples.tsv](../data/samples.tsv).
+- **Every option**: `karyon help msa`, or the
+  [command line reference](../guide/cli.md).
+- **In Rust**: [a few lines](../guide/phylogenetics.md#put-an-alignment-in-the-order-of-the-tree).

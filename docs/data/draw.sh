@@ -99,3 +99,30 @@ card unrooted-tree tree.nwk --projection unrooted --traits samples.tsv --columns
   --no-legend
 card phylodynamics --phylodynamics reproduction.tsv --threshold 1
 card frequencies --frequencies lineages.tsv
+
+# The figure of the home page, until the program in the page draws it: the
+# page's own command over the three files written out in it, on the colour of
+# the frame it sits in.
+if [ "$kind" = pdf ]; then exit; fi
+page="$here/../index.md"
+live="$(mktemp -d)"
+awk -v dir="$live" '
+  /data-karyon-file="/ {
+    file = $0
+    sub(/.*data-karyon-file="/, "", file)
+    sub(/".*/, "", file)
+    sub(/.*<code>/, "")
+  }
+  file {
+    last = ($0 ~ /<\/code>/)
+    sub(/<\/code>.*/, "")
+    print > (dir "/" file)
+    if (last) file = ""
+  }
+' "$page"
+set -- $(sed -n 's/.*data-karyon-command><code>karyon \(.*\)<\/code>.*/\1/p' "$page")
+cd "$live"
+"$karyon" "$@" --width 1000 --background '#ffffff' > "$out/live.svg"
+"$karyon" "$@" --width 1000 --theme dark --background '#140c31' > "$out/live-dark.svg"
+cd "$here"
+rm -r "$live"
