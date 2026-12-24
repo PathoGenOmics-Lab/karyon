@@ -142,6 +142,12 @@ impl Track for AxisTrack {
         "a ruler"
     }
 
+    fn locus(&self, region: &crate::Region) -> Option<String> {
+        self.counting
+            .then(|| time_locus(region, self.decimals))
+            .flatten()
+    }
+
     fn height(&self, _scale: &Scale) -> f64 {
         self.height
     }
@@ -296,6 +302,21 @@ pub(crate) fn time_text(time: u64, decimals: u32) -> String {
     } else {
         decimal_text(time, decimals)
     }
+}
+
+/// A window of a continuous time kept to `decimals` places as its ruler
+/// writes the times, `year:2015.25-2015.5`, from the first to the last; `None`
+/// at nought places, where the window's own `week:1-4` already counts whole
+/// units from one. What [`Track::locus`] gives for a figure of such a time.
+pub(crate) fn time_locus(region: &crate::Region, decimals: u32) -> Option<String> {
+    (decimals > 0).then(|| {
+        format!(
+            "{}:{}-{}",
+            region.seq(),
+            decimal_text(region.start(), decimals),
+            decimal_text(region.end().saturating_sub(1), decimals)
+        )
+    })
 }
 
 /// A coordinate kept to `decimals` places, written as the value it stands

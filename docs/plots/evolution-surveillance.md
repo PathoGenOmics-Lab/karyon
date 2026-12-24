@@ -48,27 +48,27 @@ The first two are built in Rust: the command line draws the tree itself with
 
 <div class="k-plots" markdown>
 
--   [![An eight-panel synthetic atlas whose third panel is a curved tree with ancestral-state donuts on internal nodes, mutation symbols on branches and concordance whiskers](../assets/figures/example-evolutionary-surveillance.svg){ width="1408" height="2093" loading="lazy" }](../tracks/phylogeny.md#treetrack)
+-   [![A curved tree of five samples with a ring on each ancestor for the host it most likely had, and marks on the branches for mutations](../assets/cards/ancestral.svg){ .k-light .k-card width="400" height="242" loading="lazy" }![A curved tree of five samples with a ring on each ancestor for the host it most likely had, and marks on the branches for mutations](../assets/cards/ancestral-dark.svg){ .k-dark .k-card width="400" height="242" loading="lazy" }](../tracks/phylogeny.md#treetrack)
 
     **[Ancestral states and branch events](../tracks/phylogeny.md#treetrack)**
     State probabilities as donuts on internal nodes, events on the branch that owns them, and a branch estimate with whiskers (panels C and E).
 
--   [![One tree drawn four ways with branches coloured by dN/dS on a scale centred at one: rectangular with amino acid changes and host and resistance columns, circular with metadata rings, unrooted, and as a cladogram](../assets/figures/example-phylo-dnds.svg){ width="1508" height="1434" loading="lazy" }](../tracks/phylogeny.md#treetrack)
+-   [![A tree of seven samples with branches coloured by dN/dS, blue where change was held back and pink where it was favoured, thicker where the test is significant](../assets/cards/dnds.svg){ .k-light .k-card width="400" height="247" loading="lazy" }![A tree of seven samples with branches coloured by dN/dS, blue where change was held back and pink where it was favoured, thicker where the test is significant](../assets/cards/dnds-dark.svg){ .k-dark .k-card width="400" height="247" loading="lazy" }](../tracks/phylogeny.md#treetrack)
 
     **[Selection on branches](../tracks/phylogeny.md#treetrack)**
     Branches coloured by ω, cool below one and warm above it, with the branches that pass a significance cut drawn heavier; fitted rate classes and recurrent changes can go on top.
 
--   [![A molecular selection atlas: rate classes and recurrent changes on a rectangular tree, mean branch omega on a circular tree, and two site-wise scans over protein domains with evidence above signed omega effects](../assets/figures/example-selection-atlas.svg){ width="1508" height="1075" loading="lazy" }](../tracks/variation.md#selectiontrack)
+-   [![The evidence for selection at each site of a gene, two stretches of sites above the threshold, with the two rates beneath](../assets/start/card-selection.svg){ .k-light .k-card width="400" height="216" loading="lazy" }![The evidence for selection at each site of a gene, two stretches of sites above the threshold, with the two rates beneath](../assets/start/card-selection-dark.svg){ .k-dark .k-card width="400" height="216" loading="lazy" }](../tracks/variation.md#selectiontrack)
 
     **[Site-wise selection](../tracks/variation.md#selectiontrack)**
     Evidence, as a p-value or a posterior, in one tier and the signed log2(ω) effect in another, so a significant purifying site still reads as purifying.
 
--   [![An eight-panel synthetic atlas whose last panel is an effective population size trajectory on a log scale with its uncertainty ribbon, above stacked lineage frequencies](../assets/figures/example-evolutionary-surveillance.svg){ width="1408" height="2093" loading="lazy" }](../tracks/evolution-surveillance.md#phylodynamictrack)
+-   [![The reproduction number over thirty weeks as a line in its interval, crossing the dashed line at one](../assets/start/card-phylodynamics.svg){ .k-light .k-card width="400" height="192" loading="lazy" }![The reproduction number over thirty weeks as a line in its interval, crossing the dashed line at one](../assets/start/card-phylodynamics-dark.svg){ .k-dark .k-card width="400" height="192" loading="lazy" }](../tracks/evolution-surveillance.md#phylodynamictrack)
 
     **[Phylodynamic trajectory](../tracks/evolution-surveillance.md#phylodynamictrack)**
     An estimate through time as a line with its interval as a ribbon, on a linear or log scale, with a reference such as R = 1 (panel H).
 
--   [![An eight-panel synthetic atlas whose last panel ends in stacked lineage frequencies by month, with markers where a lineage passed an alert](../assets/figures/example-evolutionary-surveillance.svg){ width="1408" height="2093" loading="lazy" }](../tracks/evolution-surveillance.md#surveillancetrack)
+-   [![The share of four lineages over thirty weeks, stacked to a hundred per cent, one replacing another](../assets/start/card-frequencies.svg){ .k-light .k-card width="400" height="204" loading="lazy" }![The share of four lineages over thirty weeks, stacked to a hundred per cent, one replacing another](../assets/start/card-frequencies-dark.svg){ .k-dark .k-card width="400" height="204" loading="lazy" }](../tracks/evolution-surveillance.md#surveillancetrack)
 
     **[Lineage surveillance](../tracks/evolution-surveillance.md#surveillancetrack)**
     Lineage counts over their totals as stacked composition or as lines, with alerts for frequency and growth that never hide the counts (panel H).

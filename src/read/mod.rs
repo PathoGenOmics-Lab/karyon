@@ -207,24 +207,137 @@ impl std::error::Error for ReadError {}
 /// A UCSC header has to carry a `key=value` to be taken as one, because a
 /// sequence may be called `track`, and in a space separated file its rows are
 /// otherwise indistinguishable from the header and disappear without a word.
+/// A `browser` line carries none, `browser position chr19:49302001-49304701`
+/// or `browser hide all`, and is told from a row of a sequence called
+/// `browser` by its second word, a word where such a row has a position, and
+/// by its spaces.
 ///
 /// A UTF-8 byte order mark at the very start of the text is dropped. It is a
 /// mark on the file rather than the first character of the first field, and
 /// tooling on Windows and spreadsheet exports write one, so leaving it in would
 /// glue it to the first field of the first row and lose that row silently.
+///
+/// A line ends at a newline, at a carriage return and a newline, as Windows
+/// ends one, or at a carriage return on its own, as classic Mac OS did and
+/// Excel for Mac still does.
 pub fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
     // The mark carries no newline, so the numbering is unchanged by this.
-    text.strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .lines()
+    split_lines(text.strip_prefix('\u{feff}').unwrap_or(text))
         .enumerate()
-        .map(|(index, line)| (index + 1, line.trim_end_matches(['\r'])))
+        .map(|(index, line)| (index + 1, line))
         .filter(|(_, line)| {
             let line = line.trim();
-            let ucsc =
+            let keyed =
                 (line.starts_with("track ") || line.starts_with("browser ")) && line.contains('=');
+            let ucsc = keyed || browser_line(line);
             !line.is_empty() && !line.starts_with('#') && !line.starts_with('@') && !ucsc
         })
+}
+
+/// The header of a table that names its columns on its first line, and the
+/// number of the line it is on, or `None` for a text with no line worth
+/// looking at.
+///
+/// It is the first line [`lines`] keeps, or a line above that one behind a
+/// `#`, with the `#` taken off, as QIIME writes `#SampleID`, PLINK 2 `#IID`
+/// and R or pandas a header commented out. [`lines`] passes over every line
+/// behind a `#` as a comment, so such a header was dropped and the first row
+/// of the table read as its column names. A line behind a `#` is the header
+/// only where the `#` is against its first name and it has as many columns as
+/// the first line kept, split the same way, so a comment above a header,
+/// `# exported 2026-11-01`, is still a comment. The rows are the lines
+/// [`lines`] keeps after it.
+pub(crate) fn header(text: &str) -> Option<(usize, &str)> {
+    let (at, first) = lines(text).next()?;
+    let width = columns(first).len();
+    let tabbed = first.contains('\t');
+    let hashed = split_lines(text.strip_prefix('\u{feff}').unwrap_or(text))
+        .enumerate()
+        .take(at - 1)
+        .find_map(|(index, line)| {
+            let head = line.strip_prefix('#')?;
+            let against = head
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_whitespace() && c != '#');
+            (against && head.contains('\t') == tabbed && columns(head).len() == width)
+                .then_some((index + 1, head))
+        });
+    Some(hashed.unwrap_or((at, first)))
+}
+
+/// Whether `line` is one of the `browser` lines a UCSC custom track opens
+/// with, which say where the browser opens and how it draws its own tracks.
+///
+/// None of them carries a `key=value`, so every one was read as a row: UCSC's
+/// own example of a bedGraph, which opens with four, was refused as a file
+/// of three columns. Its second word is a word, `position`, `hide`, `pack`,
+/// where a row of a sequence called `browser` has a position, as in a BED, a
+/// bedGraph, a VCF or a SAM file; and it is written with spaces, so a GFF3 or
+/// GTF row of such a sequence, which puts a word second, keeps its tabs and
+/// stays a row.
+fn browser_line(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    words.next() == Some("browser")
+        && words
+            .next()
+            .is_some_and(|word| word.parse::<u64>().is_err())
+        && !line.contains('\t')
+}
+
+/// Every line of `text`, as written, with its ending taken off: a newline, a
+/// carriage return and a newline, as Windows ends one, or a carriage return
+/// on its own, as classic Mac OS did and Excel for Mac still does when it
+/// saves a CSV or text file.
+///
+/// A file whose lines end in a carriage return alone was one line to a split
+/// on newlines, so a BED of four genes drew the first of them and glued the
+/// other three into its columns, and a reader that ignores the columns past
+/// the ones it reads said nothing. A final line ending adds no line, as
+/// [`str::lines`] reads one.
+pub(crate) fn split_lines(text: &str) -> SplitLines<'_> {
+    // Whether a carriage return ends a line on its own anywhere is asked once
+    // of the whole text, so a file with none is split at its newlines alone,
+    // a search for one byte. Asked of each line, it made reading a depth file
+    // of five million lines a tenth slower.
+    let lone = text.contains('\r')
+        && text
+            .match_indices('\r')
+            .any(|(at, _)| !text[at + 1..].starts_with('\n'));
+    SplitLines {
+        rest: (!text.is_empty()).then_some(text),
+        lone,
+    }
+}
+
+/// The lines of a text, as [`split_lines`] splits them.
+pub(crate) struct SplitLines<'t> {
+    /// What is left to split, or `None` once nothing is.
+    rest: Option<&'t str>,
+    /// Whether a carriage return on its own ends a line somewhere in it.
+    lone: bool,
+}
+
+impl<'t> Iterator for SplitLines<'t> {
+    type Item = &'t str;
+
+    fn next(&mut self) -> Option<&'t str> {
+        let text = self.rest?;
+        let found = if self.lone {
+            text.find(['\n', '\r'])
+        } else {
+            text.find('\n')
+        };
+        let Some(at) = found else {
+            self.rest = None;
+            return Some(text);
+        };
+        let ending = if text[at..].starts_with("\r\n") { 2 } else { 1 };
+        let after = &text[at + ending..];
+        self.rest = (!after.is_empty()).then_some(after);
+        let line = &text[..at];
+        Some(line.strip_suffix('\r').unwrap_or(line))
+    }
 }
 
 /// Splits on tabs, falling back to whitespace when there is not one.
@@ -299,6 +412,38 @@ chr1\t10\t20\t5
         assert_eq!(kept, vec!["track 99 100 x", "browser 5 6 y"]);
     }
 
+    /// UCSC's own example of a bedGraph opens with four `browser` lines, none
+    /// of which carries a `key=value`, and every one was read as a row: the
+    /// file was refused as three columns where a bedGraph has four.
+    #[test]
+    fn a_ucsc_browser_line_is_a_header_and_not_a_row() {
+        let text = "\
+browser position chr19:49302001-49304701
+browser hide all
+browser pack refGene encodeRegions
+browser full altGraph
+#\tcomment line
+track type=bedGraph name=\"BedGraph Format\" visibility=full color=200,100,0
+chr19 49302000 49302300 -1.0
+chr19 49302300 49302600 -0.75
+";
+        let kept: Vec<(usize, &str)> = lines(text).collect();
+        assert_eq!(
+            kept,
+            [
+                (7, "chr19 49302000 49302300 -1.0"),
+                (8, "chr19 49302300 49302600 -0.75")
+            ]
+        );
+        let region = crate::Region::new("chr19", 49_302_000, 49_304_701).unwrap();
+        let spans = signal::spans(text, &region, None).unwrap();
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        // A GFF3 row of a sequence called `browser` puts a word second, as a
+        // browser line does, and keeps its tabs.
+        let row = "browser\tsrc\tgene\t101\t300\t.\t+\t.\tID=g1";
+        assert_eq!(lines(row).count(), 1);
+    }
+
     #[test]
     fn a_byte_order_mark_does_not_swallow_the_first_row() {
         // A BED written by tooling that stamps a UTF-8 BOM on the file. The
@@ -318,6 +463,33 @@ chr1\t10\t20\t5
         let text = "#one\n\nchr1\t10\t20\t5\n";
         let (number, _) = lines(text).next().unwrap();
         assert_eq!(number, 3);
+    }
+
+    /// A file saved by classic Mac OS, or as text by Excel for Mac, ends each
+    /// line in a carriage return alone. It was one line, so a BED of four
+    /// genes drew the first and glued the rest into its columns.
+    #[test]
+    fn a_carriage_return_on_its_own_ends_a_line() {
+        let text = "chr1\t100\t300\tgeneA\r#note\r\rchr1\t500\t800\tgeneB\r";
+        let kept: Vec<(usize, &str)> = lines(text).collect();
+        assert_eq!(
+            kept,
+            vec![(1, "chr1\t100\t300\tgeneA"), (4, "chr1\t500\t800\tgeneB")]
+        );
+        // Windows' ending is one ending, not a line and a blank one, and a
+        // last ending adds no line, as `str::lines` reads them.
+        let windows: Vec<&str> = split_lines("a\r\nb\r\n\r\nc").collect();
+        assert_eq!(windows, ["a", "b", "", "c"]);
+        let ended: Vec<&str> = split_lines("a\nb\n").collect();
+        assert_eq!(ended, ["a", "b"]);
+        assert_eq!(split_lines("").count(), 0);
+        let features = interval::features(
+            "chr1\t100\t300\tgeneA\t0\t+\rchr1\t500\t800\tgeneB\t0\t-\r",
+            &crate::Region::new("chr1", 0, 2_000).unwrap(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(features.len(), 2);
     }
 
     #[test]

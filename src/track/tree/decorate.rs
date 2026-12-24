@@ -1077,8 +1077,11 @@ fn dnds_marks(dnds: &DnDsLayer, size: f64) -> f64 {
         .iter()
         .map(|label| 15.0 + text_width(label, size))
         .sum::<f64>()
-        + 20.0
-        + text_width("missing", size)
+        + if dnds.missing {
+            20.0 + text_width("missing", size)
+        } else {
+            0.0
+        }
         + dnds_significance(dnds).map_or(0.0, |label| 48.0 + text_width(&label, size))
 }
 
@@ -1150,7 +1153,7 @@ fn draw_dnds_legend(
         );
         cursor += text_width(&visible, size) + 7.0;
     }
-    if cursor + 25.0 < x + width {
+    if dnds.missing && cursor + 25.0 < x + width {
         ctx.svg.line_pattern(
             cursor,
             top + height / 2.0,

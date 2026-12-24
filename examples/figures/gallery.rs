@@ -197,7 +197,7 @@ fn locus(theme: &Theme) -> Figure {
 }
 
 /// B: reads.
-fn pileup(theme: &Theme) -> Figure {
+pub fn pileup(theme: &Theme) -> Figure {
     let start = 4_000u64;
     let span = 260usize;
     let reference = vec![b'A'; span];
@@ -236,7 +236,7 @@ fn pileup(theme: &Theme) -> Figure {
 }
 
 /// C: logos.
-fn logos(theme: &Theme) -> Figure {
+pub fn logos(theme: &Theme) -> Figure {
     let motif = vec![
         LogoColumn::acgt(97.0, 1.0, 1.0, 1.0),
         LogoColumn::acgt(48.0, 46.0, 3.0, 3.0),
@@ -268,7 +268,7 @@ fn logos(theme: &Theme) -> Figure {
 }
 
 /// D: association and genotypes.
-fn association(theme: &Theme) -> Figure {
+pub fn association(theme: &Theme) -> Figure {
     let start = 759_000u64;
     let span = 6_000u64;
     let peak = 761_155u64;
@@ -331,7 +331,7 @@ fn association(theme: &Theme) -> Figure {
 }
 
 /// E: two sequences.
-fn comparison(theme: &Theme) -> Figure {
+pub fn comparison(theme: &Theme) -> Figure {
     let blocks = vec![
         AlignmentBlock::new(0, 1_500_000, 0, 1_500_000),
         AlignmentBlock::new(1_520_000, 2_100_000, 1_520_000, 2_100_000).reversed(true),
@@ -357,7 +357,7 @@ fn comparison(theme: &Theme) -> Figure {
 }
 
 /// F: an alignment.
-fn alignment(theme: &Theme) -> Figure {
+pub fn alignment(theme: &Theme) -> Figure {
     let rows = vec![
         MsaSequence::new("KatG_H37Rv", b"MPEQHPPITETTTGAASNGCPV".to_vec()),
         MsaSequence::new("KatG_CDC1551", b"MPEQHPPITETTTGAASNGCPV".to_vec()),
@@ -385,7 +385,7 @@ fn alignment(theme: &Theme) -> Figure {
 }
 
 /// G: variable sites, ordered by a tree.
-fn variable_sites(theme: &Theme) -> Figure {
+pub fn variable_sites(theme: &Theme) -> Figure {
     let mut rng = Lcg::new(1_848);
     let columns = 4_000usize;
     let reference: Vec<u8> = (0..columns)
@@ -455,7 +455,7 @@ fn phylogeny(theme: &Theme) -> Figure {
 }
 
 /// I: statistics that only mean anything relative to a line.
-fn selection(theme: &Theme) -> Figure {
+pub fn selection(theme: &Theme) -> Figure {
     let start = 2_150_000u64;
     let span = 40_000u64;
     let step = 500u64;
@@ -512,7 +512,7 @@ fn selection(theme: &Theme) -> Figure {
 /// Not a `Figure`: a circle maps position to an angle rather than to an x, so
 /// it is a different container. Both go on the sheet because both know how to
 /// render themselves to an SVG of a stated size, which is all `Panels` asks.
-fn circular(theme: &Theme) -> Rings {
+pub fn circular(theme: &Theme) -> Rings {
     let length = 4_411_532u64;
     let step = 10_000u64;
     let mut rng = Lcg::new(1_906);
@@ -603,7 +603,7 @@ fn squiggle(theme: &Theme) -> Figure {
 }
 
 /// L: the same locus in three genomes.
-fn cluster(theme: &Theme) -> Figure {
+pub fn cluster(theme: &Theme) -> Figure {
     // Colour is spent only on what differs: the conserved backbone is one
     // quiet slate, the block RD1 removed is one hue and what replaced it is
     // another. Eight colours would make the reader learn a key before reading
@@ -684,7 +684,7 @@ fn cluster(theme: &Theme) -> Figure {
 }
 
 /// M: modification, not mutation.
-fn methylation(theme: &Theme) -> Figure {
+pub fn methylation(theme: &Theme) -> Figure {
     // Escherichia coli K-12 MG1655 at oriC. Dam writes 6mA at GATC on both
     // strands; SeqA holds the origin hemimethylated for about a third of the
     // cell cycle, which is why the two strands need their own lanes.
@@ -742,7 +742,7 @@ fn methylation(theme: &Theme) -> Figure {
 }
 
 /// N: a scan across every contig at once.
-fn genome_wide(theme: &Theme) -> Figure {
+pub fn genome_wide(theme: &Theme) -> Figure {
     let mut rng = Lcg::new(11_235);
     let genome = Genome::new(
         (0..12)
@@ -794,7 +794,7 @@ fn genome_wide(theme: &Theme) -> Figure {
 }
 
 /// O: arcs between breakpoints.
-fn structural(theme: &Theme) -> Figure {
+pub fn structural(theme: &Theme) -> Figure {
     // The RD1 neighbourhood, so the named call is where the call actually is.
     let from = 4_340_000u64;
     let span = 60_000u64;
@@ -914,7 +914,7 @@ fn tanglegram(theme: &Theme) -> Figure {
 }
 
 /// R: one row per molecule.
-fn bisulfite(theme: &Theme) -> Figure {
+pub fn bisulfite(theme: &Theme) -> Figure {
     let mut rng = Lcg::new(1_729);
     // The H19/IGF2 imprinting control region on human chromosome 11, where a
     // per-molecule bisulfite plot is the assay actually run: the paternal
@@ -1014,7 +1014,7 @@ fn codons(theme: &Theme) -> Figure {
 }
 
 /// T: one molecule in several places.
-fn split_reads(theme: &Theme) -> Figure {
+pub fn split_reads(theme: &Theme) -> Figure {
     let mut rng = Lcg::new(8_101);
     // IS6110-1, 1-based 889,021 to 890,375. The reference has this copy; the
     // sample has it and one more.
@@ -1114,7 +1114,7 @@ fn clades(theme: &Theme) -> Figure {
 }
 
 /// V: one RNA at a time.
-fn transcripts(theme: &Theme) -> Figure {
+pub fn transcripts(theme: &Theme) -> Figure {
     // ESX-1 at its real coordinates. Rv3879c is the reverse strand gene here;
     // everything from Rv3871 to Rv3878 runs forward.
     let units = vec![

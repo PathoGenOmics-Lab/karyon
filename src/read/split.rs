@@ -64,16 +64,20 @@ pub struct SplitReads {
     pub records: usize,
     /// Reads that aligned in one piece, which is not a split read.
     pub not_split: usize,
-    /// Reads with a piece on another sequence.
+    /// Reads with a piece in the window and a piece on another sequence.
     ///
     /// Dropped whole rather than drawn with the pieces that are here. A read
     /// that went from this sequence to another and back, drawn without the
     /// middle, is two pieces side by side with a connector between them, which
     /// is the picture of a deletion junction and not of a translocation.
     pub elsewhere: usize,
+    /// The other sequences those reads visit, each once, in the order the
+    /// file listed them.
+    pub visited: Vec<String>,
     /// Reads none of whose pieces touch the window.
     pub off_region: usize,
-    /// Reads whose alignments disagree about how long the molecule is.
+    /// Reads in the window whose alignments disagree about how long the
+    /// molecule is.
     ///
     /// Every alignment of one read spends the same number of bases on clips,
     /// matches and insertions, so a disagreement means the order cannot be
@@ -103,6 +107,7 @@ pub fn reads(text: &str, region: &Region) -> Result<SplitReads, ReadError> {
         records: 0,
         not_split: 0,
         elsewhere: 0,
+        visited: Vec::new(),
         off_region: 0,
         ambiguous_order: 0,
     };
@@ -179,8 +184,23 @@ pub fn reads(text: &str, region: &Region) -> Result<SplitReads, ReadError> {
             found.not_split += 1;
             continue;
         }
+        // First, so the counts after it are of the reads a figure of the
+        // window would have drawn, and it can say that it left them out.
+        if !pieces.iter().any(|piece| {
+            piece.sequence == region.seq()
+                && piece.end > region.start()
+                && piece.start < region.end()
+        }) {
+            found.off_region += 1;
+            continue;
+        }
         if pieces.iter().any(|piece| piece.sequence != region.seq()) {
             found.elsewhere += 1;
+            for piece in &pieces {
+                if piece.sequence != region.seq() && !found.visited.contains(&piece.sequence) {
+                    found.visited.push(piece.sequence.clone());
+                }
+            }
             continue;
         }
         // Every alignment of one molecule accounts for every one of its bases,
@@ -189,13 +209,6 @@ pub fn reads(text: &str, region: &Region) -> Result<SplitReads, ReadError> {
         let length = pieces[0].length;
         if pieces.iter().any(|piece| piece.length != length) {
             found.ambiguous_order += 1;
-            continue;
-        }
-        if !pieces
-            .iter()
-            .any(|piece| piece.end > region.start() && piece.start < region.end())
-        {
-            found.off_region += 1;
             continue;
         }
 

@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 
 use crate::scale::Scale;
+use crate::style::scale_numbers;
 use crate::style::Symbol;
 use crate::svg::{num, text_rounded, text_width, Anchor};
 use crate::theme::{mix, Theme};
@@ -246,6 +247,10 @@ impl SurveillanceTrack {
 impl Track for SurveillanceTrack {
     fn noun(&self) -> &str {
         "lineage surveillance"
+    }
+
+    fn locus(&self, region: &crate::Region) -> Option<String> {
+        crate::track::axis::time_locus(region, self.time_decimals)
     }
 
     fn height(&self, _scale: &Scale) -> f64 {
@@ -677,7 +682,10 @@ impl SurveillanceTrack {
     fn draw_alert_key(&self, ctx: &mut DrawContext<'_>, x: f64) {
         // A rise is in points of frequency, not a share of the frequency
         // before it: 0.15 is from 20% to 35%, and not from 20% to 23%.
-        let percent = |value: f64| text_rounded(value * 100.0, 1);
+        let percent = |value: f64| {
+            let [percent] = scale_numbers([value * 100.0]);
+            percent
+        };
         let text = match (self.frequency_alert, self.growth_alert) {
             (Some(at), Some(rise)) => {
                 format!("≥ {}% or up {} points", percent(at), percent(rise))

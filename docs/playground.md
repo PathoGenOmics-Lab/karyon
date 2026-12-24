@@ -1,7 +1,7 @@
 ---
 description: >-
-  Write a karyon command, edit the files it reads and watch the figure it
-  draws, in your browser, with nothing to install and nothing uploaded.
+  Open your own files and get a figure, or write a karyon command and watch
+  what it draws, in your browser, with nothing to install and nothing uploaded.
 hide:
   - navigation
   - toc
@@ -11,9 +11,8 @@ hide:
 
 # Playground
 
-Write a karyon command, edit the files it reads and watch the figure it draws,
-with nothing to install. This page runs the same program as the command line,
-compiled to WebAssembly.
+Press **Open your files**, or drop them on the tool, and get a figure. Nothing
+is installed, and your files never leave your computer.
 { .k-lead }
 
 <div id="karyon-playground" markdown="0">
@@ -27,25 +26,34 @@ compiled to WebAssembly.
 <div class="pg-app" id="pg-app" hidden markdown="0">
   <div class="pg-bar">
     <div class="pg-group">
+      <button class="pg-btn pg-primary" id="pg-open" type="button" title="Read here in the page and sent nowhere">Open your files</button>
+      <input type="file" id="pg-picked" multiple hidden>
       <button class="pg-btn" id="pg-examples" type="button" aria-haspopup="dialog" aria-expanded="false">Examples</button>
     </div>
     <div class="pg-group">
-      <button class="pg-btn pg-primary" id="pg-draw" type="button">Draw</button>
+      <button class="pg-btn" id="pg-draw" type="button">Draw</button>
       <label class="pg-toggle"><input type="checkbox" id="pg-live"> Interactive</label>
     </div>
     <div class="pg-spacer"></div>
-    <output class="pg-region" id="pg-region"></output>
     <div class="pg-group">
-      <button class="pg-btn" id="pg-reset" type="button" title="Back to the region the command names">Reset view</button>
+      <button class="pg-btn" id="pg-reset" type="button" title="Back to the command this began with">Reset</button>
       <button class="pg-btn" id="pg-layout" type="button" title="Side by side or stacked">Layout</button>
-      <button class="pg-btn" id="pg-export" type="button" title="Save the figure as it stands">Export SVG</button>
       <button class="pg-btn" id="pg-full" type="button" title="Fill the screen">Full screen</button>
+    </div>
+    <div class="pg-group" role="group" aria-label="Save the figure">
+      <span class="pg-group-name" aria-hidden="true">Save</span>
+      <button class="pg-btn" id="pg-svg" type="button" title="To edit in Inkscape or Illustrator" aria-label="Save as SVG">SVG</button>
+      <button class="pg-btn" id="pg-pdf" type="button" title="For a paper, with its letters embedded" aria-label="Save as PDF">PDF</button>
+      <button class="pg-btn" id="pg-png" type="button" title="For a slide, at three times the size on screen" aria-label="Save as PNG">PNG</button>
     </div>
   </div>
 
   <div class="pg-panes" id="pg-panes">
     <section class="pg-editor" aria-label="Input">
-      <label class="pg-legend" for="pg-command">Command</label>
+      <div class="pg-row">
+        <label class="pg-legend" for="pg-command">Command</label>
+        <button class="pg-link" id="pg-copy" type="button" title="With karyon in front, for a terminal">Copy for a terminal</button>
+      </div>
       <textarea id="pg-command" class="pg-code pg-command" rows="4" spellcheck="false" aria-label="Command"></textarea>
 
       <div class="pg-tabs" id="pg-tabs" role="tablist" aria-label="Files"></div>
@@ -56,8 +64,9 @@ compiled to WebAssembly.
 
     <section class="pg-view" aria-label="Figure">
       <div class="pg-plot" id="pg-plot" aria-live="polite"></div>
+      <div class="pg-said" id="pg-said" role="status" aria-live="polite" hidden></div>
       <div class="pg-controls" id="pg-controls"></div>
-      <div class="pg-foot"><span class="pg-status" id="pg-status" role="status" aria-live="polite">loading the program…</span></div>
+      <div class="pg-foot"><span class="pg-status" id="pg-status" role="status" aria-live="polite">loading the program…</span><output class="pg-region" id="pg-region"></output></div>
     </section>
   </div>
 </div>
@@ -78,41 +87,62 @@ compiled to WebAssembly.
 
 <div class="pg-notes" markdown>
 
-## How to use it
+## Draw your own files { #your-own-files }
 
-1. **Start from an example, or write a command.** *Examples* opens thirty-four
-   figures that between them use every track flag the command line has. The
-   command box takes everything you would type after `karyon` in a terminal.
-2. **Edit the files.** Each tab under the command is one input file, and the
-   command names it by the tab's name. `+` adds a file, a double click or
-   ++f2++ renames one, and ++delete++ or the cross on the tab removes it.
-3. **Draw.** The figure redraws a moment after you stop typing, and *Draw* or
-   ++ctrl+enter++ draws it at once.
-4. **Explore.** Tick *Interactive*, then drag the figure along the sequence,
-   or give it focus and scroll, press the arrow keys, or press ++plus++ and
-   ++minus++. Every frame is a fresh run of the command, and the region in
-   the command follows you. *Reset view* puts back the command the example
-   started with.
-5. **Use the controls under the figure.** They depend on the example. The
-   window slider and the flag controls rewrite the command, so it always says
-   what you see; the others regenerate the example's input files.
-6. **Export SVG** saves the figure exactly as drawn. *Layout* puts the command
-   beside the figure or above it, and *Full screen* gives it the whole screen.
+1. **Open them.** Press *Open your files*, or drop them anywhere on the tool:
+   a BAM with its `.bai`, a VCF, a GFF3, a bigWig, a tree, a table, gzipped or
+   not, several at once.
+2. **Read the command.** It is written for you from what the files hold, one
+   track a file, and the figure is drawn from it. Reads over a long sequence
+   open on one gene; everything else opens whole.
+3. **Go somewhere.** Type a gene, a sequence or a region into *Place* under the
+   figure. The names your files hold come up as you type.
+4. **Choose how each file is drawn.** The menu beside each file's name lists the
+   tracks that read it, so a BAM can be its depth or its reads. A table whose
+   header says nothing waits there for you to say what it is.
+5. **Take it with you.** *Save* writes the figure as SVG, PDF or PNG, and *Copy
+   for a terminal* copies the command, which draws the same figure from the
+   same files where karyon is installed.
 
 !!! note "Nothing leaves your browser"
-    The program runs inside this page, and nothing you type or paste is
-    uploaded anywhere.
+    The program runs inside this page. The files you open are read here and
+    sent nowhere, and closing the page forgets them.
+
+The page holds files in memory, up to 300 MB of them. Cut a larger BAM down to
+the stretch you want first, or draw it with karyon [on your own
+computer](getting-started/installation.md), which reads a file of any size
+through its index:
+
+```bash
+samtools view -b reads.bam chr1:1-2000000 -o cut.bam
+samtools index cut.bam
+```
+
+## Learn from an example
+
+*Examples* opens thirty-four figures that between them use every track flag the
+command line has. Each brings its command, its files and a few controls.
+
+- **Edit the command or the files**, and the figure redraws a moment after you
+  stop typing. *Draw* or ++ctrl+enter++ draws it at once. The command box takes
+  everything you would type after `karyon` in a terminal, and each tab under it
+  is one file: `+` adds one, a double click or ++f2++ renames it, and ++delete++
+  or its cross removes it.
+- **Tick *Interactive*** to drag the figure along the sequence, or give it focus
+  and scroll, press the arrow keys, or press ++plus++ and ++minus++. The region
+  in the command follows you, and *Reset* puts the command back.
+- **Use the controls under the figure.** Most rewrite the command, so it always
+  says what you see; the others write the example's files again.
 
 A few things differ from a terminal:
 
-- **The page picks the width and the theme.** The figure is drawn as wide as
-  its pane and follows the site's dark setting. Put `--width` or `--theme` in
-  the command to override either.
-- **Files are the tabs.** A file name in the command names a tab, not a file
-  on your disk.
-- **There is no standard input and no help text.** `-` has nothing to read
-  here, and `--help` answers with a note. The
-  [Command line](guide/cli.md) guide is the help text written out.
+- **The page picks the width and the theme.** The figure is as wide as its pane
+  and follows the site's light or dark setting, and it is saved that way. Put
+  `--width` or `--theme light` in the command to choose them yourself.
+- **A file name in the command names a tab**, not a file on your disk, and `-`
+  has nothing to read.
+- **There is no help text.** The [Command line](guide/cli.md) guide is the help
+  text written out.
 
 </div>
 

@@ -25,12 +25,14 @@
 # page on a laptop:
 #
 #   cargo build --release --target wasm32-unknown-unknown \
-#     --manifest-path playground/Cargo.toml
+#     --manifest-path playground/Cargo.toml --lib --examples
 #   cp playground/target/wasm32-unknown-unknown/release/karyon_playground.wasm \
+#     playground/target/wasm32-unknown-unknown/release/examples/karyon_pdf.wasm \
 #     docs/assets/
 #
 # Without it the page says so and points at the command line guide.
 /docs/assets/karyon_playground.wasm
+/docs/assets/karyon_pdf.wasm
 
 # Python leaves this behind when the publish-time script is imported.
 __pycache__/

@@ -462,14 +462,20 @@ fn interval_named(lower: &str, upper: &str) -> String {
 /// A site column (`site`, `codon`...) where there is one, else the rows in
 /// order from site 1. The rates as `alpha` and `beta` (or `dS` and `dN`), or
 /// their ratio as `omega`; the evidence as a `p-value` or a `posterior`; and
-/// MEME's `beta-`, `beta+` and `p+` where they are there.
+/// MEME's `beta-`, `beta+` and `p+` where they are there. MEME's own table
+/// writes no `beta`, only its two classes, and is read from `alpha` and them:
+/// each site keeps `alpha` as its [`synonymous_rate`] and has no ratio of its
+/// own, since the model gives none.
+///
+/// [`synonymous_rate`]: SelectionSite::synonymous_rate
 ///
 /// # Errors
 ///
 /// An empty table, a header that names no rates, as `alpha` and `beta`, `dS`
-/// and `dN` or `omega`, and a header with no row under it. And the first row
-/// whose site is not a whole number from one, or whose rates, p-value,
-/// posterior or MEME columns hold something that is not a number.
+/// and `dN`, `omega`, or `alpha` with MEME's `beta-`, `beta+` and `p+`, and a
+/// header with no row under it. And the first row whose site is not a whole
+/// number from one, or whose rates, p-value, posterior or MEME columns hold
+/// something that is not a number.
 pub fn selection(text: &str) -> Result<Vec<SelectionSite>, ReadError> {
     let mut rows = lines(text);
     let (line, head) = rows
@@ -496,12 +502,18 @@ pub fn selection(text: &str) -> Result<Vec<SelectionSite>, ReadError> {
         column(&header, &["beta+"]),
         column(&header, &["p+"]),
     );
-    if (synonymous.is_none() || nonsynonymous.is_none()) && omega.is_none() {
+    // MEME writes `alpha` and its two classes, and no `beta`.
+    let episodic = minus.is_some() && plus.is_some() && weight.is_some();
+    if (synonymous.is_none() || nonsynonymous.is_none())
+        && omega.is_none()
+        && !(synonymous.is_some() && episodic)
+    {
         return Err(ReadError::at(
             line,
             format!(
-                "no rates: a site is read as `alpha` and `beta`, `dS` and `dN`, or their ratio \
-                 `omega`, and this header is {}",
+                "no rates: a site is read as `alpha` and `beta`, `dS` and `dN`, their ratio \
+                 `omega`, or `alpha` with MEME's `beta-`, `beta+` and `p+`, and this header \
+                 is {}",
                 header.join(" ")
             ),
         ));
@@ -531,6 +543,11 @@ pub fn selection(text: &str) -> Result<Vec<SelectionSite>, ReadError> {
                 let n = optional(field(n), "the nonsynonymous rate", line)?;
                 if let (Some(s), Some(n)) = (s, n) {
                     tested = tested.rates(s, n);
+                }
+            }
+            (Some(s), None) if omega.is_none() => {
+                if let Some(s) = optional(field(s), "the synonymous rate", line)? {
+                    tested = tested.synonymous_rate(s);
                 }
             }
             _ => {
@@ -594,8 +611,7 @@ pub fn squiggle(text: &str, read: Option<&str>) -> Result<Signal, ReadError> {
     // made `#slow5_version` a row, and the file "a raw sample is not a
     // number" on line 1.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let slow5 = text
-        .lines()
+    let slow5 = super::split_lines(text)
         .any(|line| line.starts_with("#read_id") || line.starts_with("#slow5_version"));
     if !slow5 {
         let mut signal = Vec::new();
@@ -618,8 +634,7 @@ pub fn squiggle(text: &str, read: Option<&str>) -> Result<Signal, ReadError> {
             named: false,
         });
     }
-    let header_line = text
-        .lines()
+    let header_line = super::split_lines(text)
         .find(|line| line.starts_with("#read_id"))
         .ok_or_else(|| ReadError::whole("a SLOW5 file with no #read_id header"))?;
     let header: Vec<&str> = header_line.trim_start_matches('#').split('\t').collect();
@@ -631,7 +646,7 @@ pub fn squiggle(text: &str, read: Option<&str>) -> Result<Signal, ReadError> {
     };
     let (digitisation, offset, range) = (at("digitisation"), at("offset"), at("range"));
     let rows = || {
-        text.lines().enumerate().filter(|(_, line)| {
+        super::split_lines(text).enumerate().filter(|(_, line)| {
             !line.starts_with('#') && !line.starts_with('@') && !line.trim().is_empty()
         })
     };
@@ -718,13 +733,12 @@ pub fn moves(sam: &str, read: Option<&str>) -> Result<Vec<Move>, ReadError> {
     }
     // Its own lines again, so the mark `lines` drops is dropped here.
     let sam = sam.strip_prefix('\u{feff}').unwrap_or(sam);
-    let records: Vec<Found<'_>> = sam
-        .lines()
+    let records: Vec<Found<'_>> = super::split_lines(sam)
         .enumerate()
         .filter(|(_, line)| !line.starts_with('@') && !line.trim().is_empty())
         .map(|(index, line)| Found {
             line: index + 1,
-            fields: line.trim_end_matches('\r').split('\t').collect(),
+            fields: line.split('\t').collect(),
         })
         .filter(|found| {
             // Secondary and supplementary records repeat part of a read.
@@ -1055,6 +1069,33 @@ mod tests {
         assert_eq!(sites[1].pos, 1);
         let error = selection("site\tp-value\n1\t0.2\n").unwrap_err();
         assert!(error.reason.contains("no rates"), "{}", error.reason);
+    }
+
+    /// MEME's table writes `alpha` and its two classes, `beta-` and `beta+`
+    /// weighted by `p-` and `p+`, and no `beta`, and it was refused as a
+    /// header of no rates, though the help names MEME among what it reads.
+    #[test]
+    fn a_meme_table_is_read_from_alpha_and_its_two_classes() {
+        let meme = "alpha,beta-,p-,beta+,p+,LRT,p-value,# branches under selection,\
+                    Total branch length,MEME LogL,FEL LogL,Variation p\n\
+                    1.2,0.3,0.9,5.0,0.1,4.5,0.04,1,0.5,-100,-102,0.1\n\
+                    0.8,0.4,1.0,0.4,0.0,0.0,1.0,0,0.5,-90,-90,1\n";
+        let sites = selection(meme).unwrap();
+        assert_eq!(sites.len(), 2);
+        assert_eq!(sites[0].p(), Some(0.04));
+        // No ratio of its own, which the model does not give.
+        assert_eq!(sites[0].omega(), None);
+        // The classes are drawn against alpha, and every one of them can be.
+        let track = crate::SelectionTrack::new(sites);
+        assert_eq!(track.undrawable_rate_class_count(), 0);
+        let svg = crate::Figure::new(crate::Region::new("site", 0, 2).unwrap())
+            .push(track)
+            .to_svg();
+        assert!(
+            svg.contains("position 1 | dS 1.2 | p 0.04 | beta- 0.3; beta+ 5"),
+            "{svg}"
+        );
+        assert!(svg.contains(">no ω</text>"), "{svg}");
     }
 
     #[test]

@@ -63,20 +63,29 @@ pub struct Calls {
     /// Records that are not structural at all, having no symbolic allele and
     /// no `SVTYPE`.
     pub not_structural: usize,
-    /// Breakends with nowhere to draw the other end.
+    /// Breakends in the window with nowhere to draw the other end.
     ///
     /// A mate on another sequence, or a single breakend, whose other end is
     /// unknown by definition. Not an error, and not a variant either: a
     /// rearrangement drawn with both ends in one place is a claim about a
     /// locus rather than about a join.
     pub half_a_join: usize,
+    /// The other sequences those breakends join, each once, in the order the
+    /// file listed them.
+    pub joined: Vec<String>,
+    /// How many of those breakends name no mate at all.
+    pub mateless: usize,
     /// Breakend records folded onto the reciprocal record of the same join.
     pub reciprocal: usize,
-    /// Records whose class this crate has no glyph for, `<CNV>` above all.
+    /// Records in the window whose class this crate has no glyph for, `<CNV>`
+    /// above all.
     ///
     /// A copy-number-variable region is not a gain, and drawing it as a
     /// duplication states which way it went when the file did not.
     pub unclassified: usize,
+    /// The classes those records name, each once, in the order the file
+    /// listed them.
+    pub classes: Vec<String>,
 }
 
 /// Reads structural calls out of a VCF.
@@ -101,8 +110,11 @@ pub fn variants(text: &str, region: &Region) -> Result<Calls, ReadError> {
         off_region: 0,
         not_structural: 0,
         half_a_join: 0,
+        joined: Vec::new(),
+        mateless: 0,
         reciprocal: 0,
         unclassified: 0,
+        classes: Vec::new(),
     };
 
     for (at, line) in lines(text) {
@@ -129,23 +141,44 @@ pub fn variants(text: &str, region: &Region) -> Result<Calls, ReadError> {
         let Some(kind) = kind(alt, info) else {
             // Either an ordinary small variant, which belongs in a variant
             // track, or a class this crate draws no glyph for.
-            if symbolic(alt).is_some() || key(info, "SVTYPE").is_some() {
-                found.unclassified += 1;
-            } else {
-                found.not_structural += 1;
+            // A gVCF's `<NON_REF>` and `<*>` are any other allele, at every
+            // base it covers, and no class of anything.
+            match class(alt, info).filter(|class| class != "NON_REF" && class != "*") {
+                // Counted where it touches the window alone, since the count
+                // is what a figure of the window says it left out.
+                Some(class) => {
+                    let stated = |name: &str| key(info, name)?.parse::<i64>().ok();
+                    let last = stated("END")
+                        .and_then(|end| u64::try_from(end).ok())
+                        .or_else(|| Some(pos.saturating_add(stated("SVLEN")?.unsigned_abs())))
+                        .map_or(pos, |last| last.max(pos));
+                    if pos <= region.end() && last > region.start() {
+                        found.unclassified += 1;
+                        remember(&mut found.classes, &class);
+                    } else {
+                        found.off_region += 1;
+                    }
+                }
+                None => found.not_structural += 1,
             }
             continue;
         };
 
         let (start, end) = if kind == SvKind::Translocation {
-            let Some((mate_seq, mate_pos)) = breakend(alt) else {
+            let mate = breakend(alt);
+            let Some((_, mate_pos)) = mate.as_ref().filter(|(seq, _)| seq == region.seq()) else {
+                if pos > region.end() || pos <= region.start() {
+                    found.off_region += 1;
+                    continue;
+                }
                 found.half_a_join += 1;
+                match &mate {
+                    Some((elsewhere, _)) => remember(&mut found.joined, elsewhere),
+                    None => found.mateless += 1,
+                }
                 continue;
             };
-            if mate_seq != region.seq() {
-                found.half_a_join += 1;
-                continue;
-            }
+            let mate_pos = *mate_pos;
             // One arc per join. The reciprocal record describes the same two
             // places from the other side, and drawn as well it doubles every
             // stroke on the figure.
@@ -185,6 +218,21 @@ pub fn variants(text: &str, region: &Region) -> Result<Calls, ReadError> {
     Ok(found)
 }
 
+/// Adds `name` to `names` unless it is there.
+fn remember(names: &mut Vec<String>, name: &str) {
+    if !names.iter().any(|known| known == name) {
+        names.push(name.to_string());
+    }
+}
+
+/// The class a record names, as the file spells it: `CNV` for `<CNV>` and for
+/// `<CNV:TR>`, or its `SVTYPE`. `None` for a record that names none.
+fn class(alt: &str, info: &str) -> Option<String> {
+    symbolic(alt)
+        .map(|word| word.split(':').next().unwrap_or(word).to_string())
+        .or_else(|| key(info, "SVTYPE"))
+}
+
 /// The class of a call, from its ALT where it can be and its `SVTYPE` after.
 ///
 /// The ALT first because VCF 4.4 deprecated `SVTYPE`, and a bracketed ALT is
@@ -193,9 +241,7 @@ fn kind(alt: &str, info: &str) -> Option<SvKind> {
     if alt.contains('[') || alt.contains(']') {
         return Some(SvKind::Translocation);
     }
-    let word = symbolic(alt)
-        .map(|word| word.split(':').next().unwrap_or(word).to_string())
-        .or_else(|| key(info, "SVTYPE"))?;
+    let word = class(alt, info)?;
     Some(match word.as_str() {
         "DEL" => SvKind::Deletion,
         "DUP" => SvKind::Duplication,
@@ -410,6 +456,33 @@ mod tests {
         let found = variants(text, &window()).unwrap();
         assert!(found.variants.is_empty());
         assert_eq!(found.unclassified, 1);
+        assert_eq!(found.classes, ["CNV"]);
+    }
+
+    /// What a figure says it left out is what its own window holds, so a
+    /// class with no glyph and half a join are counted there by where they
+    /// are, and a call that starts before the window and ends in it is in it.
+    /// A gVCF's `<NON_REF>` is any other allele and no class.
+    #[test]
+    fn what_has_no_mark_is_counted_where_the_window_holds_it() {
+        let text = "\
+chrA\t100\t.\tT\t<CNV>\t6\tPASS\tSVTYPE=CNV;END=200
+chrA\t100\t.\tT\t<CNV>\t6\tPASS\tSVTYPE=CNV;END=1500
+chrA\t100\t.\tT\t<CNV:TR>\t6\tPASS\tSVLEN=1500
+chrA\t100\t.\tT\tt[chrZ:4000[\t6\tPASS\tSVTYPE=BND
+chrA\t1400\t.\tT\tt[chrZ:4000[\t6\tPASS\tSVTYPE=BND
+chrA\t1500\t.\tT\tt[chrZ:9000[\t6\tPASS\tSVTYPE=BND
+chrA\t1600\t.\tT\tt.\t6\tPASS\tSVTYPE=BND
+chrA\t1700\t.\tT\t<NON_REF>\t6\tPASS\tEND=1800
+chrA\t9000\t.\tT\t<CNV>\t6\tPASS\tSVTYPE=CNV;END=9500
+";
+        let found = variants(text, &Region::new("chrA", 1_000, 2_000).unwrap()).unwrap();
+        assert!(found.variants.is_empty());
+        assert_eq!((found.unclassified, found.half_a_join), (2, 3));
+        assert_eq!((found.mateless, found.off_region), (1, 3));
+        assert_eq!(found.not_structural, 1);
+        assert_eq!(found.joined, ["chrZ"]);
+        assert_eq!(found.classes, ["CNV"]);
     }
 
     #[test]

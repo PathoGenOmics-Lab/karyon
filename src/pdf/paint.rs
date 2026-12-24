@@ -23,6 +23,11 @@ use super::xml::{self, Attributes, Token};
 use super::Notes;
 use crate::svg::num;
 
+/// The widest a glyph is set as text, in ems of its size. poppler draws none
+/// past ten or eleven, of a size it first rounds to a whole pixel, so one set
+/// at a pixel and a half was lost between seven and eight.
+const WIDEST_GLYPH: f64 = 6.0;
+
 /// How many rows a fade's image has: one per level of an eight-bit alpha,
 /// so a reader that does not smooth the image still shows no steps.
 const FADE_ROWS: usize = 256;
@@ -1226,6 +1231,13 @@ impl<'a, 'w> Painter<'a, 'w> {
         if let Some(stroke) = stroke {
             self.set_stroke(stroke, &style);
         }
+        let render = if self.outlined(&runs, (x + shift, y), &style, spacing, stretch, render) {
+            // The text is still there to be searched and copied, drawn as
+            // nothing.
+            3
+        } else {
+            render
+        };
         self.set_text_state(spacing, stretch, render);
         self.out.extend_from_slice(b"BT\n");
         // The label's own space is flipped back upright, and nothing else:
@@ -1250,6 +1262,62 @@ impl<'a, 'w> Painter<'a, 'w> {
         if restore {
             self.restore();
         }
+    }
+
+    /// Paints a label as the outlines of its letters where it is stretched
+    /// too far to be set as text, and says whether it did.
+    ///
+    /// The letter of a logo's flattest columns is a pixel or two tall and as
+    /// wide as its column, twenty or thirty times as wide as the face draws
+    /// it, and poppler, which is what Evince and Okular read a PDF with, draws
+    /// nothing at all for a glyph past ten times its size across, whether the
+    /// stretch is in `Tz` or in a matrix.
+    fn outlined(
+        &mut self,
+        runs: &[text::Run],
+        (mut x, y): (f64, f64),
+        style: &Style<'_>,
+        spacing: f64,
+        stretch: f64,
+        render: u8,
+    ) -> bool {
+        let across = stretch / 100.0;
+        let width = |run: &text::Run, glyph: u16| f64::from(run.face.font().width(glyph)) / 1000.0;
+        let widest = runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter().map(|(glyph, _)| width(run, *glyph)))
+            .fold(0.0f64, f64::max);
+        if widest * across <= WIDEST_GLYPH {
+            return false;
+        }
+        let mut shapes = Vec::new();
+        for run in runs {
+            for (glyph, c) in &run.glyphs {
+                match run.face.font().shape(*glyph) {
+                    Some(shape) => shapes.push(shape.transformed(&Matrix([
+                        style.size * across,
+                        0.0,
+                        0.0,
+                        style.size,
+                        x,
+                        y,
+                    ]))),
+                    None if c.is_whitespace() => {}
+                    // One built from others is left to the face.
+                    None => return false,
+                }
+                x += (width(run, *glyph) * style.size + spacing) * across;
+            }
+        }
+        for shape in &shapes {
+            shape.write(self.out);
+        }
+        self.out.extend_from_slice(match render {
+            0 => b"f\n",
+            1 => b"S\n",
+            _ => b"B\n",
+        });
+        true
     }
 
     /// The index of the face `run` is set in, made the first time it is

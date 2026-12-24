@@ -17,17 +17,29 @@ karyon asm1_chr1 assemblies.paf -o assemblies.svg
 ![The same figure on the dark page](../assets/start/assemblies-dark.svg){ .k-dark width="720" height="234" }
 </figure>
 
-The place is the sequence of the first assembly, as the PAF names it. The
-ribbons join each stretch to where it aligns in the second assembly, and the
-key says which colour is the same strand and which is reversed.
+<div class="k-changes" markdown>
 
-## Change it
+The same file, drawn another way:
 
-| To | Write |
-|:--|:--|
-| Draw it as a dot plot | `--dotplot assemblies.paf` |
-| Zoom into one stretch | `asm1_chr1:100,000-300,000` in place of `asm1_chr1` |
-| Make the PAF | `minimap2 -x asm5 first.fa second.fa > assemblies.paf` |
+- **As a dot plot** `karyon asm1_chr1 --dotplot assemblies.paf -o assemblies.svg`
+  One assembly along each side.
+- **Zoom in** `karyon asm1_chr1:100,000-300,000 assemblies.paf -o assemblies.svg`
+  A stretch of the first assembly, and where it went in the second.
 
-The example file: [assemblies.paf](../data/assemblies.paf). Every option:
-`karyon help synteny`, or the [command line reference](../guide/cli.md).
+</div>
+
+The place is a sequence of the first assembly, as the PAF names it. Each ribbon
+joins a stretch to where it aligns in the second one. A pink ribbon that
+crosses itself is a stretch turned round.
+
+If you have the two assemblies and no PAF yet, this makes it:
+
+```bash
+minimap2 -x asm5 first.fa second.fa > assemblies.paf
+```
+
+## Files and options
+
+- **Example file**: [assemblies.paf](../data/assemblies.paf).
+- **Every option**: `karyon help synteny`, or the
+  [command line reference](../guide/cli.md).

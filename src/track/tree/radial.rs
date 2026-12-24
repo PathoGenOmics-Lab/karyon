@@ -451,7 +451,7 @@ pub(super) fn draw_radial_labels(
             |painted| painted.ink(&track.tree, *node, track.folded(), ctx.theme),
         );
         ctx.svg.text_rotated(
-            (x, y + size * 0.32),
+            centred_on((x, y), rotation, size),
             rotation,
             &terminal_label(&track.tree, *node, track.folded(), &track.fold_names),
             &ink,
@@ -459,6 +459,19 @@ pub(super) fn draw_radial_labels(
             anchor,
         );
     }
+}
+
+/// Where a name turned by `degrees` is anchored for the middle of its letters
+/// to run through `at`: a third of its size under it, in the name's own frame.
+///
+/// Taken down the page whatever the turn, that third moved a name at the top or
+/// the bottom of the circle along its own line and left its letters to one side
+/// of the tip, and the names as a whole stood on a circle a few pixels under
+/// the one they belong to.
+pub(super) fn centred_on(at: (f64, f64), degrees: f64, size: f64) -> (f64, f64) {
+    let (sine, cosine) = degrees.to_radians().sin_cos();
+    let drop = size * 0.32;
+    (at.0 - sine * drop, at.1 + cosine * drop)
 }
 
 pub(super) fn radial_arc_path(

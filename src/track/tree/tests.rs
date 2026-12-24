@@ -483,6 +483,30 @@ fn dnds_is_direct_diverging_and_projection_independent() {
     }
 }
 
+/// The key names a branch with no ratio where there is one, and spends the
+/// room on the others where there is none: it said "missing" beside a tree
+/// with every ratio, and cut its own title to say it.
+#[test]
+fn a_dnds_key_names_a_missing_ratio_only_where_one_is() {
+    let key = |newick: &str| {
+        let tree = Tree::parse_annotated_newick(newick).unwrap();
+        Figure::new(region())
+            .width(400.0)
+            .show_region_label(false)
+            .push(
+                TreeTrack::new(tree)
+                    .dnds("omega")
+                    .dnds_significance("p", 0.05),
+            )
+            .to_svg()
+    };
+    let whole = key("(A[&omega=0.2,p=0.01]:1,B[&omega=3,p=0.2]:1);");
+    assert!(!whole.contains(">missing</text>"), "{whole}");
+    assert!(whole.contains(">dN/dS (ω)</text>"), "{whole}");
+    let gap = key("(A[&omega=0.2,p=0.01]:1,B:1);");
+    assert!(gap.contains(">missing</text>"), "{gap}");
+}
+
 #[test]
 fn a_dnds_colouring_takes_the_branches_whichever_came_first() {
     // The last of the two won, so the same settings in another order drew
@@ -774,6 +798,31 @@ fn branch_length_scale_bars_are_exact_across_phylogram_projections() {
         )
         .to_svg();
     assert!(!cladogram.contains("branch length scale"), "{cladogram}");
+}
+
+/// The bar is written as exactly as its own length asks, on the shortest
+/// trees too: a tree of close isolates, whose branches are a few changes in
+/// millions of sites, had a bar that read 0.
+#[test]
+fn the_bar_of_a_tree_of_short_branches_says_how_long_it_is() {
+    for (scale, says) in [
+        (1.0, "0.2"),
+        (0.01, "0.002"),
+        (0.0005, "0.0001"),
+        (0.000001, "2e-7"),
+    ] {
+        let branch = |length: f64| format!("{:.12}", length * scale);
+        let newick = format!("((A:{0},B:{0}):{0},(C:{0},D:{0}):{0});", branch(0.5));
+        let svg = Figure::new(region())
+            .show_region_label(false)
+            .push(TreeTrack::new(Tree::parse_newick(&newick).unwrap()).scale_bar())
+            .to_svg();
+        assert!(
+            svg.contains(&format!("<title>branch length scale {says}</title>"))
+                && svg.contains(&format!(">{says}</text>")),
+            "{newick} {svg}"
+        );
+    }
 }
 
 #[test]
@@ -1377,6 +1426,120 @@ fn an_unrooted_tree_keeps_branches_labels_support_and_annotation_rings() {
         svg[ring..(ring + 260).min(svg.len())].contains(&format!("fill=\"{}\"", colour(0))),
         "branch and ring must share one category mapping: {svg}"
     );
+}
+
+#[test]
+fn the_rings_of_an_unrooted_tree_lie_between_its_branches_and_its_names() {
+    // Two long branches at right angles on one side, so that the middle of
+    // the drawing is far from the node it is walked from and two tips lie
+    // towards corners of its box: the strips went round that node, the names
+    // round the middle of the page, and the branches crossed both.
+    let tips: String = (0..12)
+        .map(|at| {
+            let length = if at == 1 || at == 4 { 3.0 } else { 0.4 };
+            format!(
+                "(t{at}[&host=h{}]:{length},u{at}[&host=h1]:0.2):0.3",
+                at % 3
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let tree = Tree::parse_annotated_newick(&format!("({tips});")).unwrap();
+    for strips in [1, 2] {
+        let mut track = TreeTrack::new(tree.clone())
+            .unrooted()
+            .show_scale_bar(false);
+        for _ in 0..strips {
+            track = track.trait_categorical("host");
+        }
+        let svg = drawn(track);
+
+        let numbers = |list: &str| -> Vec<f64> {
+            list.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+                .filter_map(|piece| piece.parse().ok())
+                .collect()
+        };
+        // Each sector as its two outer corners and its outer and inner radii.
+        let sectors: Vec<Vec<f64>> = svg
+            .split("<path d=\"M ")
+            .skip(1)
+            .map(|rest| numbers(rest.split('"').next().unwrap()))
+            .filter(|sector| sector.len() == 18)
+            .collect();
+        assert_eq!(
+            sectors.len(),
+            24 * strips,
+            "a sector for each tip and strip"
+        );
+        let corners: Vec<(f64, f64, f64)> = sectors
+            .iter()
+            .flat_map(|s| [(s[0], s[1], s[2]), (s[7], s[8], s[2])])
+            .collect();
+        // The middle of the first ring, where the perpendiculars halfway
+        // along two of its chords meet.
+        let (a, b, c) = (corners[0], corners[16], corners[32]);
+        let (d, e) = ((b.0 - a.0, b.1 - a.1), (c.0 - a.0, c.1 - a.1));
+        let (dd, ee) = (d.0 * d.0 + d.1 * d.1, e.0 * e.0 + e.1 * e.1);
+        let cross = 2.0 * (d.0 * e.1 - d.1 * e.0);
+        let middle = (
+            a.0 + (e.1 * dd - d.1 * ee) / cross,
+            a.1 + (d.0 * ee - e.0 * dd) / cross,
+        );
+        let from_middle = |x: f64, y: f64| (x - middle.0).hypot(y - middle.1);
+        for (x, y, outer) in &corners {
+            assert!((from_middle(*x, *y) - outer).abs() < 0.05, "{strips}");
+        }
+
+        let ends: Vec<(bool, f64, f64)> = svg
+            .split("<line ")
+            .skip(1)
+            .flat_map(|rest| {
+                let tag = rest.split('>').next().unwrap();
+                let leader = tag.contains(&format!("stroke=\"{}\"", Theme::light().rule));
+                let at: Vec<f64> = tag
+                    .split("stroke=")
+                    .next()
+                    .unwrap()
+                    .split('"')
+                    .skip(1)
+                    .step_by(2)
+                    .filter_map(|value| value.parse().ok())
+                    .collect();
+                [(leader, at[0], at[1]), (leader, at[2], at[3])]
+            })
+            .collect();
+        let inner = sectors.iter().map(|s| s[11]).fold(f64::MAX, f64::min);
+        let reach = ends
+            .iter()
+            .filter(|(leader, ..)| !leader)
+            .map(|(_, x, y)| from_middle(*x, *y))
+            .fold(0.0, f64::max);
+        assert!(
+            reach < inner && reach > inner * 0.9,
+            "the longest branch ends {reach} from the middle of a ring {inner} inside"
+        );
+
+        let names: Vec<f64> = svg
+            .split("transform=\"translate(")
+            .skip(1)
+            // A sector writes its own value across itself: only tips are names.
+            .filter(|rest| {
+                let word = rest.split('>').nth(1).unwrap_or("");
+                word.starts_with('t') || word.starts_with('u')
+            })
+            .map(|rest| numbers(rest.split(')').next().unwrap()))
+            .map(|at| from_middle(at[0], at[1]))
+            .collect();
+        let outer = sectors.iter().map(|s| s[2]).fold(0.0, f64::max);
+        assert_eq!(names.len(), 24);
+        for name in &names {
+            assert!(
+                *name > outer && (name - names[0]).abs() < 0.05,
+                "a name starts {name} from the middle, another {}, round a ring {outer} wide",
+                names[0]
+            );
+        }
+    }
 }
 
 #[test]

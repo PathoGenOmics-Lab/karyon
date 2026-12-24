@@ -7,6 +7,7 @@
 //! rectangular answer to what a ring is in polar coordinates.
 
 use super::*;
+use crate::style::scale_numbers;
 
 #[derive(Debug, Clone)]
 pub(super) struct BranchStyle {
@@ -378,11 +379,7 @@ pub(super) fn dnds_branch_style(
     theme: &Theme,
     width: f64,
 ) -> BranchStyle {
-    let Some(value) = tree
-        .annotation(node, &dnds.key)
-        .and_then(AnnotationValue::as_number)
-        .filter(|value| value.is_finite() && *value >= 0.0)
-    else {
+    let Some(value) = dnds.ratio(tree, node) else {
         return BranchStyle {
             color: mix(theme.surface(), &theme.rule, 0.88),
             width: (width * 0.9).max(theme.tokens.hairline),
@@ -660,11 +657,7 @@ pub(super) fn branch_title(
         }
     }
     if let Some(dnds) = dnds {
-        match tree
-            .annotation(node, &dnds.key)
-            .and_then(AnnotationValue::as_number)
-            .filter(|value| value.is_finite() && *value >= 0.0)
-        {
+        match dnds.ratio(tree, node) {
             Some(value) => parts.push(format!(
                 "dN/dS ω {} ({})",
                 text_rounded(value, 3),
@@ -679,12 +672,10 @@ pub(super) fn branch_title(
                 .filter(|value| value.is_finite() && *value >= 0.0)
             {
                 let relation = if value <= test.maximum { "≤" } else { ">" };
-                parts.push(format!(
-                    "{} {} ({relation} {})",
-                    test.key,
-                    text_rounded(value, 3),
-                    text_rounded(test.maximum, 3)
-                ));
+                // A strong test is a small number, and at three decimals the
+                // strongest all read 0.
+                let ([value], [most]) = (scale_numbers([value]), scale_numbers([test.maximum]));
+                parts.push(format!("{} {value} ({relation} {most})", test.key));
             }
         }
     }

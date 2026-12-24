@@ -25,10 +25,13 @@
 //! apart, the strongest drawn last so none is hidden under a weaker one.
 //!
 //! In both, the colour is the value, on a ramp from nought to the largest
-//! value drawn, which [`Track::key`] hands to the figure's key.
+//! value drawn, which [`Track::key`] hands to the figure's key. A value below
+//! nought, as a signed r is, is drawn either side of nought instead, in a
+//! second hue as far as it is below it.
 
 use crate::region::Region;
 use crate::scale::Scale;
+use crate::style::scale_numbers;
 use crate::svg::text_rounded;
 use crate::theme::{mix, Theme};
 use crate::track::{arc_path, DrawContext, Track};
@@ -84,6 +87,13 @@ impl Pair {
         } else {
             (self.first, self.second)
         }
+    }
+
+    /// Whether both places reach into the window from `low` to `high`, which
+    /// is what it takes to draw the pair there.
+    pub(crate) fn touches(&self, (low, high): (u64, u64)) -> bool {
+        let reaches = |(start, end): (u64, u64)| end > start && start < high && end > low;
+        reaches(self.first) && reaches(self.second)
     }
 
     /// Whether this pair is a single base paired with another, rather than
@@ -168,6 +178,7 @@ pub struct PairTrack {
     floor: Option<f64>,
     hue: Option<String>,
     log: bool,
+    footnotes: Vec<String>,
 }
 
 impl PairTrack {
@@ -182,7 +193,17 @@ impl PairTrack {
             floor: None,
             hue: None,
             log: false,
+            footnotes: Vec::new(),
         }
+    }
+
+    /// Adds a sentence the figure writes under the band, for what a reader of
+    /// the figure has to know to read the pairs right: how many join a place
+    /// on another sequence and are not among the arcs. See
+    /// [`Track::footnotes`].
+    pub fn footnote(mut self, sentence: impl Into<String>) -> Self {
+        self.footnotes.push(sentence.into());
+        self
     }
 
     /// Colours on a log scale, as a contact map is read: contacts fall by
@@ -248,22 +269,41 @@ impl PairTrack {
 
     /// The pairs that are drawn: a value, above the threshold, and both
     /// places in reach of the window from `low` to `high`.
-    fn drawn(&self, (low, high): (u64, u64)) -> Vec<&Pair> {
-        let touches = |(start, end): (u64, u64)| end > start && start < high && end > low;
+    fn drawn(&self, window: (u64, u64)) -> Vec<&Pair> {
         self.pairs
             .iter()
             .filter(|pair| pair.value.is_finite())
             .filter(|pair| self.floor.map_or(true, |floor| pair.value >= floor))
-            .filter(|pair| touches(pair.first) && touches(pair.second))
+            .filter(|pair| pair.touches(window))
             .collect()
     }
 
-    /// The value the ramp tops out at.
+    /// Whether any pair drawn is below nought, as a signed r of -0.95 is:
+    /// the scale then runs either side of nought, and the value's distance
+    /// from it is its strength. On a ramp from nought, -0.95 was painted
+    /// paler than 0.05, as no linkage at all. A log scale is for counts, and
+    /// stays one ramp.
+    fn signed(&self, drawn: &[&Pair]) -> bool {
+        !self.log && drawn.iter().any(|pair| pair.value < 0.0)
+    }
+
+    /// How strong a value is drawn: its distance from nought on a scale
+    /// either side of it, and the value itself on a ramp.
+    fn strength(&self, value: f64) -> f64 {
+        if self.log {
+            value
+        } else {
+            value.abs()
+        }
+    }
+
+    /// The value the ramp tops out at, and the scale either side of nought
+    /// reaches as far below it.
     fn top(&self, drawn: &[&Pair]) -> Option<f64> {
         self.ceiling.or_else(|| {
             drawn
                 .iter()
-                .map(|pair| pair.value)
+                .map(|pair| self.strength(pair.value))
                 .fold(None, |top: Option<f64>, value| {
                     Some(top.map_or(value, |t| t.max(value)))
                 })
@@ -271,12 +311,58 @@ impl PairTrack {
         })
     }
 
-    fn color_of(&self, value: f64, top: f64, theme: &Theme) -> String {
+    /// Whether a value lies past a ceiling set below it, and is painted as
+    /// the ceiling: above it, or as far below nought on a scale either side
+    /// of it.
+    fn past(&self, value: f64) -> bool {
+        self.ceiling
+            .is_some_and(|ceiling| value.is_finite() && self.strength(value) > ceiling)
+    }
+
+    /// Whether a pair drawn lies past the ceiling below nought, when `low`,
+    /// or above it.
+    fn runs_past(&self, drawn: &[&Pair], low: bool) -> bool {
+        drawn
+            .iter()
+            .any(|pair| self.past(pair.value) && (pair.value < 0.0) == low)
+    }
+
+    /// A dot in the ink that reads on a pair's colour, where a value past a
+    /// ceiling set below it is painted as the ceiling: an r² of 0.9 under a
+    /// ceiling of 0.5 was the colour of 0.5, and nothing said it went past.
+    fn dot_past(&self, ctx: &mut DrawContext<'_>, (x, y): (f64, f64), room: f64, color: &str) {
+        if room >= ctx.px(5.0) {
+            ctx.svg.circle(
+                x,
+                y,
+                (room * 0.15).clamp(ctx.px(1.2), ctx.px(2.5)),
+                crate::theme::contrast_ink(color),
+            );
+        }
+    }
+
+    /// The hue a value below nought is painted in: the palette's second
+    /// colour, as the loss of a scale either side of a centre is in a matrix,
+    /// or its first where the pairs above nought are painted in the second.
+    fn below_hue(&self, theme: &Theme) -> String {
         let hue = self.hue.clone().unwrap_or_else(|| theme.accent.clone());
+        if hue.eq_ignore_ascii_case(theme.color(1)) {
+            theme.color(0).to_string()
+        } else {
+            theme.color(1).to_string()
+        }
+    }
+
+    fn color_of(&self, value: f64, top: f64, theme: &Theme) -> String {
+        let hue = if !self.log && value < 0.0 {
+            self.below_hue(theme)
+        } else {
+            self.hue.clone().unwrap_or_else(|| theme.accent.clone())
+        };
         let fraction = if self.log {
             value.max(0.0).ln_1p() / top.ln_1p()
         } else {
-            value / top
+            value.abs() / top
         }
         .clamp(0.0, 1.0);
         mix(
@@ -371,7 +457,7 @@ impl PairTrack {
         // Weakest first, so the colour of a strong pair is the one on top
         // where two cells share an edge.
         let mut order: Vec<&&Pair> = drawn.iter().collect();
-        order.sort_by(|a, b| a.value.total_cmp(&b.value));
+        order.sort_by(|a, b| self.strength(a.value).total_cmp(&self.strength(b.value)));
         for pair in order {
             let (a, b) = pair.ordered();
             let ((sa, ea), (sb, eb)) = (extent(a), extent(b));
@@ -383,8 +469,22 @@ impl PairTrack {
             if titled {
                 ctx.svg.begin_titled(&pair_title(pair));
             }
-            ctx.svg
-                .polygon(&corners, &self.color_of(pair.value, top, ctx.theme));
+            let color = self.color_of(pair.value, top, ctx.theme);
+            ctx.svg.polygon(&corners, &color);
+            if self.past(pair.value) {
+                let (xs, ys): (Vec<f64>, Vec<f64>) = corners.iter().copied().unzip();
+                let span = |values: &[f64]| {
+                    values.iter().copied().fold(f64::MIN, f64::max)
+                        - values.iter().copied().fold(f64::MAX, f64::min)
+                };
+                let centre = (
+                    xs.iter().sum::<f64>() / xs.len() as f64,
+                    ys.iter().sum::<f64>() / ys.len() as f64,
+                );
+                // A diamond is half as wide inside at its centre's height as
+                // it is across, and a triangle's room is its height.
+                self.dot_past(ctx, centre, span(&xs).min(span(&ys)) / 2.0, &color);
+            }
             if titled {
                 ctx.svg.end_group();
             }
@@ -401,7 +501,7 @@ impl PairTrack {
             .fold(0.0, f64::max)
             .max(1.0);
         let mut order: Vec<&&Pair> = drawn.iter().collect();
-        order.sort_by(|a, b| a.value.total_cmp(&b.value));
+        order.sort_by(|a, b| self.strength(a.value).total_cmp(&self.strength(b.value)));
         for pair in order {
             let (a, b) = pair.ordered();
             let (x0, x1) = (middle(a), middle(b));
@@ -411,16 +511,22 @@ impl PairTrack {
             let fraction = if self.log {
                 pair.value.max(0.0).ln_1p() / top.ln_1p()
             } else {
-                pair.value / top
+                pair.value.abs() / top
             }
             .clamp(0.0, 1.0);
             let width = ctx.px(0.8 + 2.4 * fraction);
             ctx.svg.begin_titled(&pair_title(pair));
-            ctx.svg.path_stroked(
-                &arc_path(x0, x1, baseline, apex),
-                &self.color_of(pair.value, top, ctx.theme),
-                width,
-            );
+            let color = self.color_of(pair.value, top, ctx.theme);
+            ctx.svg
+                .path_stroked(&arc_path(x0, x1, baseline, apex), &color, width);
+            if self.past(pair.value) {
+                ctx.svg.circle(
+                    (x0 + x1) / 2.0,
+                    apex,
+                    (width * 0.4).max(ctx.px(1.0)),
+                    crate::theme::contrast_ink(&color),
+                );
+            }
             ctx.svg.end_group();
         }
     }
@@ -457,6 +563,10 @@ impl Track for PairTrack {
         }
     }
 
+    fn footnotes(&self, _region: &Region, _px_per_bp: f64, _theme: &Theme) -> Vec<String> {
+        self.footnotes.clone()
+    }
+
     fn height(&self, scale: &Scale) -> f64 {
         if let Some(height) = self.height {
             return height;
@@ -485,8 +595,38 @@ impl Track for PairTrack {
         let hue = self.hue.clone().unwrap_or_else(|| theme.accent.clone());
         let named = self.label.clone().unwrap_or_else(|| "value".to_string());
         let low = mix(theme.surface(), &hue, ZERO_TINT);
-        let high = text_rounded(top, 2);
+        // A ceiling set below a pair in view is written `0.5+`, and `≤-0.5`
+        // below nought: the pairs past it are its colour, with a dot.
+        let [reached] = scale_numbers([top]);
+        let high = format!(
+            "{reached}{}",
+            if self.runs_past(&drawn, false) {
+                "+"
+            } else {
+                ""
+            }
+        );
         let legend = crate::track::legend::Legend::new();
+        // Either side of nought, from as far below it as the top is above,
+        // as a signed r is read from -1 to 1.
+        if self.signed(&drawn) {
+            return Some(legend.diverging(
+                named,
+                self.below_hue(theme),
+                low,
+                hue,
+                format!(
+                    "{}-{reached}",
+                    if self.runs_past(&drawn, true) {
+                        "≤"
+                    } else {
+                        ""
+                    }
+                ),
+                "0",
+                high,
+            ));
+        }
         if !self.log {
             return Some(legend.ramp(named, low, hue, "0", high));
         }
@@ -502,7 +642,7 @@ impl Track for PairTrack {
         // halves of the strip, it would run past the figure's edge, so it
         // keeps its two ends, as a straight ramp does.
         let middle = (1.0 + top).sqrt() - 1.0;
-        let middle_text = text_rounded(middle, 2);
+        let [middle_text] = scale_numbers([middle]);
         let title = format!("{named}, log(1 + x)");
         let ends = legend
             .clone()
@@ -718,8 +858,8 @@ mod tests {
     /// A log key keeps its two ends where its middle would carry it past
     /// the plot: in a figure 300 pixels wide the key with `16.43` between
     /// its halves wrote `302.64` at 284 pixels, past the plot's edge, where
-    /// the key of two ends fitted. And a middle that rounds to nought, or
-    /// to the top, is not written, since it would say a second `0`.
+    /// the key of two ends fitted. And a middle that comes out as nought is
+    /// not written, since it would say a second `0`.
     #[test]
     fn a_log_key_keeps_its_ends_where_its_middle_has_no_room() {
         let theme = Theme::light();
@@ -750,15 +890,121 @@ mod tests {
         };
         assert_eq!(middle(300.0), None);
         assert_eq!(middle(900.0).as_deref(), Some("16.43"));
-        // Half way along a top of 0.004 is 0.002, which is written 0.
-        let faint = PairTrack::new(vec![Pair::new(100, 400, 0.004)])
-            .label("contacts")
-            .log_scale(true);
-        let key = faint.key(&region(), 1.0, &theme).unwrap();
-        let crate::LegendItem::Ramp { high, through, .. } = &key.items()[0] else {
-            panic!("not a ramp: {key:?}");
+        // Half way along a top of 0.004 is 0.002, and both are written: two
+        // decimals called the top itself 0. Half way along a top one can no
+        // longer be told from one and a bit is nought.
+        let ends = |top: f64| {
+            let faint = PairTrack::new(vec![Pair::new(100, 400, top)])
+                .label("contacts")
+                .log_scale(true);
+            let key = faint.key(&region(), 1.0, &theme).unwrap();
+            let crate::LegendItem::Ramp { high, through, .. } = &key.items()[0] else {
+                panic!("not a ramp: {key:?}");
+            };
+            let middle = through.as_ref().map(|(_, middle)| middle.clone());
+            (high.clone(), middle)
         };
-        assert_eq!((high.as_str(), through), ("0", &None), "{key:?}");
+        assert_eq!(ends(0.004), ("0.004".into(), Some("0.002".into())));
+        assert_eq!(ends(1e-17), ("1e-17".into(), None));
+    }
+
+    /// PLINK's `--r` writes r with its sign, and on a ramp from nought a
+    /// pair at -0.95, linkage as strong as r² 0.90, was painted paler than
+    /// one at 0.05, beside a key that ran from 0 to 1. A value below nought
+    /// is now as strong as it is far from it, in a hue of its own, and the
+    /// key runs from -1 to 1.
+    #[test]
+    fn a_signed_value_is_as_strong_as_it_is_far_from_nought() {
+        let theme = Theme::light();
+        let pairs = vec![
+            Pair::new(99, 199, -0.95),
+            Pair::new(199, 299, 0.95),
+            Pair::new(99, 299, 0.05),
+        ];
+        let track = PairTrack::new(pairs.clone()).label("r").ceiling(1.0);
+        let svg = Figure::new(Region::new("1", 0, 400).unwrap())
+            .push(track.clone())
+            .to_svg();
+        let fill = |title: &str| -> String {
+            let at = svg.find(&format!("<title>{title}</title>")).unwrap();
+            let rest = &svg[at..];
+            rest.split("fill=\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap()
+                .to_string()
+        };
+        let (negative, positive, weak) = (
+            fill("100 and 200: -0.95"),
+            fill("200 and 300: 0.95"),
+            fill("100 and 300: 0.05"),
+        );
+        assert_eq!(negative, mix(theme.surface(), theme.color(1), 0.955));
+        assert_eq!(positive, mix(theme.surface(), &theme.accent, 0.955));
+        assert_eq!(weak, mix(theme.surface(), &theme.accent, 0.145));
+        let key = track.key(&region(), 1.0, &theme).unwrap();
+        let [crate::track::legend::LegendItem::Ramp {
+            low, high, through, ..
+        }] = key.items()
+        else {
+            panic!("one ramp: {:?}", key.items());
+        };
+        assert_eq!((low.as_str(), high.as_str()), ("-1", "1"));
+        assert_eq!(
+            through.as_ref().map(|(_, centre)| centre.as_str()),
+            Some("0")
+        );
+        // Unpinned, either side reaches as far as the strongest pair, which
+        // is the one furthest below nought; all at or above it is one ramp.
+        let free = PairTrack::new(vec![Pair::new(99, 199, -0.6), Pair::new(199, 299, 0.3)]);
+        let key = free.key(&region(), 1.0, &theme).unwrap();
+        assert!(format!("{key:?}").contains("\"-0.6\""), "{key:?}");
+        let ramp = PairTrack::new(vec![Pair::new(99, 199, 0.6)]);
+        let key = ramp.key(&region(), 1.0, &theme).unwrap();
+        let [crate::track::legend::LegendItem::Ramp { through, .. }] = key.items() else {
+            panic!("one ramp: {:?}", key.items());
+        };
+        assert!(through.is_none());
+    }
+
+    /// A pair past a ceiling set below it was the ceiling's colour with
+    /// nothing to say so. It carries a dot, and the key's end says `0.5+`,
+    /// or `≤-0.5` below nought; a ceiling that holds every pair in view
+    /// says nothing.
+    #[test]
+    fn a_pair_past_its_ceiling_is_dotted_and_the_key_says_plus() {
+        let theme = Theme::light();
+        let pairs = vec![
+            Pair::new(100, 400, 0.9),
+            Pair::new(400, 900, 0.2),
+            Pair::new(100, 900, 0.5),
+        ];
+        let ends = |track: &PairTrack| -> (String, String) {
+            let key = track.key(&region(), 1.0, &theme).unwrap();
+            let [crate::track::legend::LegendItem::Ramp { low, high, .. }] = key.items() else {
+                panic!("one ramp: {:?}", key.items());
+            };
+            (low.clone(), high.clone())
+        };
+        let pinned = PairTrack::new(pairs.clone()).ceiling(0.5);
+        assert_eq!(ends(&pinned), ("0".to_string(), "0.5+".to_string()));
+        let svg = Figure::new(region()).push(pinned).to_svg();
+        assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+        let arcs = PairTrack::new(pairs.clone())
+            .ceiling(0.5)
+            .style(PairStyle::Arcs);
+        let svg = Figure::new(region()).push(arcs).to_svg();
+        assert_eq!(svg.matches("<circle").count(), 1, "{svg}");
+        let held = PairTrack::new(pairs).ceiling(1.0);
+        assert_eq!(ends(&held).1, "1");
+        let svg = Figure::new(region()).push(held).to_svg();
+        assert_eq!(svg.matches("<circle").count(), 0, "{svg}");
+        // Either side of nought, the end below says it too.
+        let signed =
+            PairTrack::new(vec![Pair::new(100, 400, -0.9), Pair::new(400, 900, 0.2)]).ceiling(0.5);
+        assert_eq!(ends(&signed), ("≤-0.5".to_string(), "0.5".to_string()));
     }
 
     #[test]

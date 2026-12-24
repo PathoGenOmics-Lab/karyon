@@ -701,11 +701,11 @@ body {
   color: var(--md-accent-fg-color);
 }
 
-/* Plot cards: a figure thumbnail and a title, linking to a track. The first
-   paragraph of each item is the thumbnail, the rest is the body. */
+/* Plot cards: a small figure and a title, linking to a track. The first
+   paragraph of each item is the figure, the rest is the body. */
 .md-typeset .k-plots > ul {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(14.5rem, 1fr));
   gap: 1rem;
   margin: 1.4rem 0 1.8rem;
   padding: 0;
@@ -744,20 +744,25 @@ body {
   width: 100%;
   height: auto;
   aspect-ratio: 4 / 3;
-  object-fit: cover;
-  object-position: left top;
+  object-fit: contain;
+  object-position: center;
   padding: 0;
   border-radius: 0;
   box-shadow: none;
 }
 
-/* A strip more than three and a half times as wide as it is tall, marked
-   `.k-wide` where it is linked, is cropped from its middle: the left edge of a
-   strip is its label gutter, and the middle is the data. A figure closer to
-   the card's shape keeps its top left corner, where its title and its track
-   names are. */
-.md-typeset .k-plots > ul > li > p:first-child img.k-wide {
-  object-position: center top;
+/* Drawn at the width of a card, so shown whole, on the colour it was drawn on
+   (docs/data/draw.sh and examples/cards.rs). */
+.md-typeset .k-plots > ul > li > p:first-child a:has(> .k-card) {
+  background: #fbfaff;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .k-plots > ul > li > p:first-child a:has(> .k-card) {
+  background: #0d0822;
+}
+
+[data-md-color-scheme] .md-typeset .k-plots > ul > li > p:first-child img.k-card {
+  background: transparent;
 }
 
 .md-typeset .k-plots > ul > li > p:not(:first-child) {
@@ -809,16 +814,29 @@ body {
   box-shadow: inset 0 0 0 1px var(--k-line);
 }
 
-/* A flag such as --coverage is one word; the browser would break it at its
-   hyphens. On a phone the column is too narrow to promise that. */
-.md-typeset :not(pre) > code {
-  white-space: nowrap;
+/* A flag such as --with-tree is one word, and a browser would break it at its
+   hyphens. The build gives each word of a piece of code an element of its own
+   (includes/words.py), which goes to the next line whole and is broken only
+   where it is longer than the line is. */
+.md-typeset .k-w {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: baseline;
+  text-indent: 0;
 }
 
-@media screen and (max-width: 44.9375em) {
-  .md-typeset :not(pre) > code {
-    white-space: normal;
-  }
+.md-typeset :not(pre) > code {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* A command is read whole: one wider than the page goes on to a second line,
+   where it used to go on behind the copy button. */
+.md-typeset .language-bash pre > code,
+.md-typeset .k-said pre > code {
+  white-space: pre-wrap;
+  padding-right: 3rem;
 }
 
 .md-typeset a > code {
@@ -835,10 +853,19 @@ body {
 
 .md-typeset .highlight {
   margin: 1rem 0 1.2rem;
+  /* Clear of the bar at the top when a page is scrolled to it. */
+  scroll-margin-top: 6rem;
 }
 
-.md-clipboard {
-  color: var(--md-default-fg-color--lighter);
+.md-clipboard,
+.md-typeset .md-code__button {
+  color: var(--md-default-fg-color--light);
+}
+
+/* The theme's own ground for the button is a grey of its own palette, which on
+   a violet page is a dark square in the corner of every command. */
+.md-typeset .md-code__nav {
+  background: transparent;
 }
 
 .md-clipboard:hover,
@@ -948,13 +975,26 @@ body {
   border-top: 0;
 }
 
-/* A name or a flag in a table cell is one token: broken inside, or at the
-   hyphens of --with-sequence, it reads as two. Each code span stays whole and
-   the cell breaks between spans; a table wider than its column scrolls. */
-.md-typeset table:not([class]) code {
+/* A name or a flag in a table cell is one token: broken inside, it reads as
+   two. Each word stays whole here however narrow the column, and a table wider
+   than the page scrolls. */
+.md-typeset table:not([class]) .k-w {
   white-space: nowrap;
-  word-break: normal;
-  overflow-wrap: normal;
+  max-width: none;
+}
+
+/* The header holds the page's title under the site's, for the theme's script to
+   swap in. With no script it is never seen, and a long one widened a phone's
+   page. */
+.no-js .md-header__topic + .md-header__topic {
+  display: none;
+}
+
+/* The box that scrolls is put round a table by the theme's script, and where
+   none runs the table is its own. */
+.no-js .md-typeset table:not([class]) {
+  display: block;
+  overflow-x: auto;
 }
 
 .md-typeset table:not([class]) tbody tr:hover {
@@ -1372,6 +1412,27 @@ body {
   user-select: none;
 }
 
+/* Wider than the column, so that its data has room: it scrolls in its frame,
+   and a finger moves the frame rather than the window on the genome. */
+.k-fig--roomy .k-fig__stage {
+  overflow-x: auto;
+  touch-action: auto;
+}
+
+.md-typeset .k-fig--roomy .k-fig__stage > svg {
+  max-width: none;
+}
+
+.k-fig--roomy::before {
+  content: "Swipe sideways for the rest of the figure.";
+  display: block;
+  margin-bottom: 0.45rem;
+  font-size: 0.68rem;
+  line-height: 1.4;
+  text-align: left;
+  color: var(--md-default-fg-color--light);
+}
+
 .k-fig__bar {
   display: flex;
   align-items: center;
@@ -1379,25 +1440,11 @@ body {
   margin-top: 0.3rem;
   padding-top: 0.3rem;
   border-top: 1px solid color-mix(in srgb, var(--k-fig-ground) 84%, #8e82c4);
-  opacity: 0.62;
-  transition: opacity 0.16s;
 }
 
-/* Quiet until the figure is being looked at, and never out of place: it has
-   its own row under the figure, so it covers nothing the figure drew and the
-   page does not move when it brightens. */
-.k-fig:hover .k-fig__bar,
-.k-fig:focus-within .k-fig__bar,
-.k-fig--moved .k-fig__bar,
-.k-fig-dialog .k-fig__bar {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .k-fig__bar {
-    opacity: 1;
-  }
-}
+/* It has its own row under the figure, so it covers nothing the figure drew.
+   It is plain to see before the figure is touched, since a reader who is not
+   told a figure moves, or can be edited, takes it for a picture. */
 
 .k-fig[data-state="waiting"] .k-fig__bar,
 .k-fig[data-state="static"] .k-fig__bar {
@@ -1410,7 +1457,8 @@ body {
   overflow: hidden;
   padding: 0 0.3rem;
   font: 0.62rem/1 var(--md-code-font-family);
-  color: color-mix(in srgb, var(--k-fig-ground) 35%, #8e82c4);
+  color: var(--md-default-fg-color--light);
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1422,9 +1470,16 @@ body {
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: color-mix(in srgb, var(--k-fig-ground) 20%, #8e82c4);
+  color: var(--md-default-fg-color--light);
   font: 600 0.64rem/1 var(--md-text-font-family);
   cursor: pointer;
+}
+
+.md-typeset a.k-fig__key {
+  display: inline-flex;
+  align-items: center;
+  color: var(--md-typeset-a-color);
+  text-decoration: none;
 }
 
 .k-fig__key:hover,
@@ -1432,6 +1487,172 @@ body {
   background: color-mix(in srgb, var(--k-fig-ground) 88%, #8e82c4);
   color: #ff4fa3;
   outline: none;
+}
+
+/* The same files drawn another way: a button each, between the command and
+   the figure they change. The one in use is filled in. */
+.k-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: -0.4em 0 0;
+}
+
+.k-way {
+  padding: 0.28rem 0.7rem;
+  border: 1px solid var(--k-line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--md-default-fg-color);
+  font: 600 0.66rem/1.5 var(--md-text-font-family);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.k-way:hover,
+.k-way:focus-visible {
+  border-color: var(--md-typeset-a-color);
+  color: var(--md-typeset-a-color);
+}
+
+.k-way[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--md-primary-fg-color);
+  color: var(--md-primary-bg-color);
+}
+
+.k-way:disabled {
+  display: none;
+}
+
+/* What the button in use does, in a line that is there before one is pressed,
+   so the figure under it stays where it is. */
+.md-typeset .k-ways__note {
+  min-height: 2.9em;
+  margin: 0.6rem 0 0;
+  color: var(--md-default-fg-color--light);
+  font-size: 0.7rem;
+  line-height: 1.45;
+}
+
+.md-typeset .k-ways__note + figure.k-start {
+  margin-top: 0;
+}
+
+/* The words a button put into the command. */
+.md-typeset pre > code mark.k-w {
+  padding: 0.05em 0.2em;
+  border-radius: 0.3em;
+  background: color-mix(in srgb, #ff4fa3 24%, transparent);
+  color: inherit;
+  box-shadow: none;
+}
+
+/* The list the buttons are made from, where there is no script to make them:
+   a name, the whole command, and a line about it. */
+.md-typeset .k-changes > ul {
+  margin-left: 0;
+  list-style: none;
+}
+
+.md-typeset .k-changes li {
+  margin-left: 0;
+}
+
+.md-typeset .k-changes li > strong + code {
+  display: block;
+  margin: 0.25rem 0;
+  padding: 0.4rem 0.7rem;
+}
+
+/* On a phone the buttons keep to one line, which slides. */
+@media screen and (max-width: 44.9375em) {
+  .k-ways {
+    flex-wrap: nowrap;
+    margin-inline: -0.8rem;
+    padding: 0.1rem 0.8rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .k-way {
+    flex: none;
+    padding: 0.4rem 0.8rem;
+  }
+}
+
+/* The endings of the files a page is for, under its card's title. */
+.md-typeset .k-plots .k-ext code {
+  margin-right: 0.15rem;
+  font-size: 0.64rem;
+}
+
+/* What is a click away: a track's options and notes, a page's small print. */
+.md-typeset details.k-more {
+  margin: 0.6rem 0;
+  padding: 0 0.9rem;
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius);
+  background: transparent;
+  box-shadow: none;
+  font-size: inherit;
+}
+
+.md-typeset details.k-more > summary {
+  margin: 0 -0.9rem;
+  padding: 0.55rem 2.2rem 0.55rem 0.9rem;
+  border: 0;
+  border-radius: var(--k-radius);
+  background: transparent;
+  font-family: var(--k-display);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.md-typeset details.k-more > summary::before {
+  display: none;
+}
+
+.md-typeset details.k-more > summary:hover {
+  color: var(--md-typeset-a-color);
+}
+
+.md-typeset details.k-more > summary span {
+  margin-left: 0.25rem;
+  color: var(--md-default-fg-color--light);
+  font-weight: 400;
+}
+
+/* The box over a long table. */
+.k-sift {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 1.2em 0 -0.4em;
+}
+
+.k-sift input {
+  width: min(17rem, 100%);
+  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--k-line-strong);
+  border-radius: 999px;
+  background: var(--k-surface);
+  color: var(--md-default-fg-color);
+  font: 0.7rem/1.5 var(--md-text-font-family);
+}
+
+.k-sift input::placeholder {
+  color: var(--md-default-fg-color--light);
+}
+
+.k-sift input:focus-visible {
+  outline: 2px solid var(--md-accent-fg-color);
+  outline-offset: 1px;
+}
+
+.k-sift span {
+  color: var(--md-default-fg-color--light);
+  font-size: 0.68rem;
 }
 
 /* What a mark says about itself, under the pointer. */
@@ -1472,31 +1693,6 @@ body {
 
 .k-fig-dialog .k-fig {
   box-shadow: none;
-}
-
-/* A card's thumbnail: drawn in the page's colours, cropped to the card the
-   way the file was, from its top left or, for a wide strip, its top middle. */
-.k-fig--thumb {
-  padding: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.k-fig--thumb .k-fig__stage {
-  border-radius: 0;
-  aspect-ratio: 4 / 3;
-  touch-action: auto;
-}
-
-.k-fig--thumb .k-fig__stage > svg {
-  width: 100%;
-  height: 100%;
-}
-
-/* The card is the ground a thumbnail is drawn on, so the link around it
-   paints nothing of its own. */
-.md-typeset .k-plots > ul > li > p:first-child a:has(.k-fig) {
-  background: transparent;
 }
 
 /* The two figures the command line draws in the page, the home page's and

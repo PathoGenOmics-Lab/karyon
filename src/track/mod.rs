@@ -142,30 +142,59 @@ pub(crate) fn band_note(ctx: &mut DrawContext<'_>, text: &str) {
     );
 }
 
+/// The room a track of rows keeps under them for [`band_note`], where it has
+/// something to say: over the last row, the note hid that row's cells.
+pub(crate) fn note_room(says: bool, theme: &Theme) -> f64 {
+    if says {
+        theme.font_size + 2.0
+    } else {
+        0.0
+    }
+}
+
 /// Sentences written under a band in small print, each broken into lines
 /// that fit `width` pixels, and the size they are set at: what a track says
 /// of the way it was drawn that a reader of the figure has to know, where
 /// the figure goes into the paper with it.
 pub(crate) fn foot_lines(notes: &[String], width: f64, theme: &Theme) -> (Vec<String>, f64) {
     let size = (theme.font_size - 1.0).max(6.0);
+    let room = width - 8.0;
     let mut lines = Vec::new();
     for note in notes {
         let mut line = String::new();
         for word in note.split(' ') {
-            let longer = if line.is_empty() {
-                word.to_string()
-            } else {
-                format!("{line} {word}")
-            };
-            if !line.is_empty() && crate::svg::text_width(&longer, size) > width - 8.0 {
-                lines.push(std::mem::replace(&mut line, word.to_string()));
-            } else {
-                line = longer;
+            for (piece, follows) in pieces(word, room, size) {
+                let longer = match (line.is_empty(), follows) {
+                    (true, _) => piece.to_string(),
+                    (false, true) => format!("{line}{piece}"),
+                    (false, false) => format!("{line} {piece}"),
+                };
+                if !line.is_empty() && crate::svg::text_width(&longer, size) > room {
+                    lines.push(std::mem::replace(&mut line, piece.to_string()));
+                } else {
+                    line = longer;
+                }
             }
         }
         lines.push(line);
     }
     (lines, size)
+}
+
+/// A word as the pieces it may be broken into, each with whether it follows on
+/// from the one before with no space: the word whole where it fits `room`, and
+/// after its colons, dashes and commas where it does not. A place written out,
+/// `NC_000962.3:759,701-759,800`, is one word to a line breaker, and under a
+/// narrow band it ran past the edge of the image. A name with nowhere to break
+/// is left whole.
+fn pieces(word: &str, room: f64, size: f64) -> Vec<(&str, bool)> {
+    if crate::svg::text_width(word, size) <= room {
+        return vec![(word, false)];
+    }
+    word.split_inclusive([':', '-', ',', '/'])
+        .enumerate()
+        .map(|(at, piece)| (piece, at > 0))
+        .collect()
 }
 
 /// The room `lines` lines of small print at `size` take under a band, in
@@ -378,10 +407,13 @@ pub struct DrawContext<'a> {
     pub right_axis: Rect,
     /// The region on display.
     pub region: &'a Region,
-    /// Scale applied to track-internal marks and repeated row geometry.
+    /// What is left for the track to scale its own measurements by, which in
+    /// a [`Figure`](crate::Figure) is always one.
     ///
-    /// Use [`DrawContext::px`] for fixed pixel measurements owned by a custom
-    /// track. Genomic x coordinates still come exclusively from `scale`.
+    /// A figure draws the band at the plain scale, in the pixels
+    /// [`Track::height`] answered in, and scales the whole of it for its
+    /// profile and density, so rows, gaps and strokes written as plain numbers
+    /// move together.
     pub visual_scale: f64,
     /// The values the figure has this track's value axis span, low first,
     /// when it draws its tracks on one scale: the span of every track that
@@ -390,8 +422,8 @@ pub struct DrawContext<'a> {
 }
 
 impl DrawContext<'_> {
-    /// Scales one track-internal pixel measurement for the active profile and
-    /// density without changing genomic coordinates.
+    /// `value` times [`DrawContext::visual_scale`]: the value itself in a
+    /// figure, whose bands are scaled whole.
     pub fn px(&self, value: f64) -> f64 {
         value * self.visual_scale
     }
@@ -443,6 +475,18 @@ pub trait Track: Send + Sync {
     /// The scale is passed in because some tracks change height with zoom: a
     /// [`FeatureTrack`] needs more rows when features overlap on screen.
     fn height(&self, scale: &Scale) -> f64;
+
+    /// Height of the band in pixels when it is drawn in `theme`, which is
+    /// what a [`Figure`](crate::Figure) asks for.
+    ///
+    /// The default is [`Track::height`], which is right for a band whose
+    /// height does not depend on the size of its type. A track that packs or
+    /// wraps text, or keeps a line of it above its rows, answers here: the
+    /// names of a [`FeatureTrack`] take more rows set larger, and rows counted
+    /// at one size and drawn at another left genes below the band.
+    fn height_in(&self, scale: &Scale, _theme: &Theme) -> f64 {
+        self.height(scale)
+    }
 
     /// Text for the left gutter, or `None` for an unlabelled track.
     ///
@@ -585,6 +629,19 @@ pub trait Track: Send + Sync {
         self.on_coordinates()
     }
 
+    /// How this track writes the window, where it writes it otherwise than
+    /// the window's own `chr1:1-1000`: the figure's title, its description
+    /// and the locus at its top right take it from the first track that
+    /// gives one.
+    ///
+    /// `None` by default. A ruler and a track of a continuous time kept to
+    /// decimals give the times they count, so a figure in decimal years from
+    /// 2015.25 to 2015.5, drawn over the thousandths 2,015,250 to 2,015,500,
+    /// is `year:2015.25-2015.5` where its title said `year:2015251-2015501`.
+    fn locus(&self, _region: &Region) -> Option<String> {
+        None
+    }
+
     /// Whether a stretch the figure [shades](crate::Figure::shade) is drawn
     /// across this band.
     ///
@@ -647,6 +704,34 @@ mod tests {
                 Extent::new("coverage", 0.0, 90.0),
                 Extent::new("windows about 0", -1.0, 3.0),
             ]
+        );
+    }
+
+    /// A note fits its band whatever is in it: a place written out is broken
+    /// after its colon, dash and commas where it does not fit whole, with no
+    /// letter lost or space put in, and is whole where it does.
+    #[test]
+    fn a_long_place_in_a_note_breaks_rather_than_run_past_the_band() {
+        let theme = crate::Theme::light();
+        let note = "9 cells pool calls; NC_000962.3:759,701-759,800 draws them apart";
+        let notes = [note.to_string()];
+        for width in [84.0, 96.0, 120.0, 170.0, 400.0] {
+            let (lines, size) = foot_lines(&notes, width, &theme);
+            for line in &lines {
+                assert!(
+                    crate::svg::text_width(line, size) <= width - 8.0,
+                    "{width}: {lines:?}"
+                );
+            }
+            let bare = |text: &str| text.replace(' ', "");
+            assert_eq!(bare(&lines.concat()), bare(note), "{width}");
+        }
+        let whole = foot_lines(&notes, 200.0, &theme).0;
+        assert!(
+            whole
+                .iter()
+                .any(|line| line.contains("NC_000962.3:759,701-759,800")),
+            "{whole:?}"
         );
     }
 

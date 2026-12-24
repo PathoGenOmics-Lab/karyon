@@ -143,6 +143,7 @@ array, and two that take a track you built yourself.
 | `add_msa(sequences)` | [`MsaTrack`](../tracks/comparison.md#msatrack) | `Vec<MsaSequence>` |
 | `add_orfs(seq)` | [`OrfTrack`](../tracks/annotation.md#orftrack) | `Vec<u8>`, from the left edge of the region |
 | `add_orfs_at(start, seq)` | [`OrfTrack`](../tracks/annotation.md#orftrack) | `u64`, `Vec<u8>` |
+| `add_pairs(pairs)` | [`PairTrack`](../tracks/variation.md#pairtrack) | `Vec<Pair>` |
 | `add_phylodynamics(points)` | [`PhylodynamicTrack`](../tracks/evolution-surveillance.md#phylodynamictrack) | `Vec<PhylodynamicPoint>` |
 | `add_pileup(reads)` | [`PileupTrack`](../tracks/reads-molecules.md#pileuptrack) | `Vec<Read>` |
 | `add_selection(sites)` | [`SelectionTrack`](../tracks/variation.md#selectiontrack) | `Vec<SelectionSite>` |
@@ -478,7 +479,8 @@ plot("plasmid:1-2000")?
 
 A save closes the stack: it puts the pending track away and appends the ruler.
 Saving twice therefore does not draw two rulers, and a track added after a save
-sits below the ruler rather than above it.
+sits below the ruler rather than above it. The key of `add_key()` is made again
+for each save, in the colours of the theme that one is drawn in.
 
 `into_figure()` hands over the `Figure`, with the pending track and the ruler in
 place. It is the way out to anything that wants a figure: `dimensions()`,
@@ -658,9 +660,9 @@ single edge down its middle.
 
 Every length in that list is multiplied by the visual scale, and the track
 heights by the density as well. A track's height comes from
-`Track::height(&scale)`, and the scale is passed in because some tracks change
-height with zoom: a feature track needs more rows when features overlap on
-screen, so the same track is shorter zoomed in than zoomed out.
+`Track::height_in(&scale, &theme)`, and the scale is passed in because some
+tracks change height with zoom: a feature track needs more rows when features
+overlap on screen, so the same track is shorter zoomed in than zoomed out.
 
 !!! note "Tracks that do not map through the shared scale"
     Most tracks place their data through one shared
@@ -926,7 +928,7 @@ an arc on an outer ring has more pixels than the same arc further in.
 | Ring | Draws | Builder methods, with defaults |
 |:--|:--|:--|
 | `AxisRing::new()` | a ruler of positions | `thickness` (22), `ticks` (10), `show_labels` (`true`) |
-| `FeatureRing::new(features)` | annotation as arcs, forward strand outside and reverse inside, each feature in its own `color` where it has one; a gene wider than three degrees ends in a point at its 3' end, and a feature whose `kind` is not a gene's (`Feature::is_genic`) is an arc with no point in the muted ink | `thickness` (16), `colors(forward, reverse)`, `split_strands` (`true`), `show_names` (`false`), `min_degrees` (0.12) |
+| `FeatureRing::new(features)` | annotation as arcs, forward strand outside and reverse inside, each feature in its own `color` where it has one; a gene wider than three degrees ends in a point at its 3' end, and a feature whose `kind` is not a gene's (`Feature::is_genic`) is an arc with no point in the muted ink; a feature across the origin is one shape through twelve o'clock, written with its end below its start or, as GFF3 writes one on a circular sequence, with its end past the length, so 5,901 to 6,700 on 6,200 bases runs round to 500 | `thickness` (16), `colors(forward, reverse)`, `split_strands` (`true`), `show_names` (`false`), `min_degrees` (0.12) |
 | `SignalRing::new(windows)`, `SignalRing::from_spans(length, spans, bins, aggregate)` | a quantity in windows, either side of a baseline circle; `from_spans` cuts a per-base signal, as a depth file states it, into `bins` equal arcs, each the `Aggregate` of the bases under it | `thickness` (40), `baseline` (0), `baseline_at_median()`, `colors(above, below)`, `extent`, `show_baseline` (`true`) |
 | `MarkerRing::new(positions)`, `MarkerRing::categorised(pairs)` | points as radial ticks; `categorised` takes `(position, category)` pairs and gives each category a palette colour | `thickness` (10), `width` (1.2), `colors` to replace the palette |
 

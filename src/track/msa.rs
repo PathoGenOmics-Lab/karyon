@@ -555,10 +555,17 @@ impl Track for MsaTrack {
         })
     }
 
-    fn height(&self, _scale: &Scale) -> f64 {
+    fn height(&self, scale: &Scale) -> f64 {
+        self.height_in(scale, &Theme::default())
+    }
+
+    fn height_in(&self, _scale: &Scale, theme: &Theme) -> f64 {
         let (rows, _) = self.visible_rows();
         let rows = rows.max(1) as f64;
-        rows * self.row_height + (rows - 1.0).max(0.0) * self.row_gap + self.traits.heading_height()
+        rows * self.row_height
+            + (rows - 1.0).max(0.0) * self.row_gap
+            + self.traits.heading_height()
+            + crate::track::note_room(self.note().is_some(), theme)
     }
 
     fn label(&self) -> Option<&str> {
@@ -584,9 +591,15 @@ impl Track for MsaTrack {
     }
 
     fn draw(&self, ctx: &mut DrawContext<'_>) {
-        let band = ctx.band;
+        // The rows end above the line under them that says what was left out.
+        let note = self.note();
+        let room = ctx.px(crate::track::note_room(note.is_some(), ctx.theme));
+        let band = Rect {
+            h: (ctx.band.h - room).max(1.0),
+            ..ctx.band
+        };
         let comparison = self.comparison();
-        let (rows, hidden) = self.visible_rows();
+        let (rows, _) = self.visible_rows();
         let head = ctx.px(self.traits.heading_height());
         let strip = self.traits.strip_width();
         let name_size = (ctx.theme.font_size - 2.0).min(self.row_height);
@@ -597,15 +610,7 @@ impl Track for MsaTrack {
         let first = ctx.region.start() as usize;
         let last = (ctx.region.end() as usize).min(self.columns());
 
-        let names: Vec<String> = self
-            .sequences
-            .iter()
-            .map(|sequence| sequence.name.clone())
-            .collect();
-        let (tree, without_row) = self
-            .tree
-            .as_ref()
-            .map_or((None, 0), |tree| tree_beside_rows(tree, &names, rows));
+        let (tree, _) = self.tree_beside(rows);
         if let Some(tree) = tree.as_deref() {
             let area = Rect {
                 x: ctx.axis.x + 2.0,
@@ -727,20 +732,40 @@ impl Track for MsaTrack {
             &placed,
         );
 
-        let mut notes: Vec<String> = Vec::new();
-        if hidden > 0 {
-            notes.push(format!("+{hidden} sequences not shown"));
-        }
-        if without_row > 0 {
-            notes.push(crate::track::tips_without_rows(without_row));
-        }
-        if !notes.is_empty() {
-            crate::track::band_note(ctx, &notes.join(", "));
+        if let Some(note) = note {
+            crate::track::band_note(ctx, &note);
         }
     }
 }
 
 impl MsaTrack {
+    /// The tree in the order of the first `rows` rows, and how many of its tips
+    /// have none.
+    fn tree_beside(&self, rows: usize) -> (Option<std::borrow::Cow<'_, Tree>>, usize) {
+        self.tree.as_ref().map_or((None, 0), |tree| {
+            let names: Vec<String> = self
+                .sequences
+                .iter()
+                .map(|sequence| sequence.name.clone())
+                .collect();
+            tree_beside_rows(tree, &names, rows)
+        })
+    }
+
+    /// The line under the rows that says what was left out, or nothing.
+    fn note(&self) -> Option<String> {
+        let (rows, hidden) = self.visible_rows();
+        let mut notes = Vec::new();
+        if hidden > 0 {
+            notes.push(format!("+{hidden} sequences not shown"));
+        }
+        let (_, without_row) = self.tree_beside(rows);
+        if without_row > 0 {
+            notes.push(crate::track::tips_without_rows(without_row));
+        }
+        (!notes.is_empty()).then(|| notes.join(", "))
+    }
+
     /// What a row is and how much of it departs from the comparison row.
     ///
     /// This is the claim the track makes about a row, so it is what a pointer
@@ -1222,5 +1247,26 @@ mod tests {
         assert!(svg.matches("<line").count() >= 6, "{svg}");
         assert!(svg.contains("<title>Beijing, 10 columns"), "{svg}");
         assert!(!svg.contains("NaN"));
+    }
+
+    /// The count of the rows left out is written on a line of its own: over the
+    /// last row it hid that row's residues.
+    #[test]
+    fn what_was_left_out_is_said_under_the_rows() {
+        let rows = |count: usize| -> Vec<MsaSequence> {
+            (0..count)
+                .map(|i| MsaSequence::new(format!("s{i}"), b"ACGT".to_vec()))
+                .collect()
+        };
+        let scale = Scale::new(&Region::new("alignment", 0, 4).unwrap(), 0.0, 400.0);
+        let whole = MsaTrack::new(rows(10)).height(&scale);
+        let cut = MsaTrack::new(rows(60)).max_rows(Some(10)).height(&scale);
+        assert_eq!(cut, whole + Theme::default().font_size + 2.0);
+
+        // A tip with no row is said there as well.
+        let tree = Tree::parse_newick("((s0:1,s1:1):1,gone:2);").unwrap();
+        let bare = MsaTrack::new(rows(2)).height(&scale);
+        let short = MsaTrack::new(rows(2)).tree(tree).height(&scale);
+        assert_eq!(short, bare + Theme::default().font_size + 2.0);
     }
 }

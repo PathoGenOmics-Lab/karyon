@@ -68,7 +68,7 @@ When a pixel covers many bases, one number cannot stand for them all. `Max` keep
 
 The ceiling moves with the view unless it is pinned, and each profile has its own, so two samples side by side are two scales the eye reads as one. Put them on one scale with `same_scale()` on the plot (`--same-scale`), which reads every profile in the same units off the ceiling of the deepest, or pin `max` (`--max`) for figures drawn apart. `log_scale` is the other way to fit a thousandfold range into one band.
 
-`CoverageTrack::new` draws only the values it holds: bases outside them are not drawn, and non-finite values are missing, so a gap in the input stays a gap. `from_spans` and `from_pairs` span the region, not the genome, and leave every base they are not given at nought, which is what a bedGraph means by leaving it out. The command line reads the same way.
+`CoverageTrack::new` draws only the values it holds: bases outside them are not drawn, and non-finite values are missing, so a gap in the input stays a gap. A depth of nought all across the view is drawn, along the floor with its `0` beside it. `from_spans` and `from_pairs` span the region, not the genome, and leave every base they are not given at nought, which is what a bedGraph means by leaving it out. The command line reads the same way.
 
 Named with no place, a bedGraph, a `samtools depth` file or a bigWig is drawn across the whole genome on the command line: every sequence it names, end to end, in the order chromosomes are counted, over the bar of [GenomeTrack](whole-genome.md#genometrack). A sequence it names no row on, which another file of the figure does, is missing there rather than nought, so the profile stops over it: a sample's file that left a chromosome out has not lost it. A bigWig is read from the zoom level of which a pixel of the whole genome holds two bins, and says how long each of its sequences is; a BAM is refused, since its depth across a genome is every read it holds, with the `mosdepth --by` that counts it in windows.
 
@@ -126,7 +126,7 @@ A statistic computed in windows, drawn either side of a baseline it can fall bel
 | `.baseline(1.0)` | Moves the line the statistic is read against | `0`, or the genome's own GC content for `gc_content` |
 | `.style(WindowStyle::Line)` | `Steps`, a block per window, or `Line` (`--style steps` or `line`) | `Steps` |
 | `.colors("#d55e00", "#0072b2")` | Colours of windows above and below the baseline | from the theme |
-| `.extent(3.0)` | Pins how far the axis reaches either side of the baseline; `--max 3` sets it, the top at 3 and the bottom at -3 | every window's range |
+| `.extent(3.0)` | Pins how far the axis reaches either side of the baseline; `--max 3` sets it, the top at 3 and the bottom at -3. Where a window in view runs past an end, that end reads `3+` or `≤-3` and the columns cut short are struck along it | every window's range |
 | `.symmetric(false)` | Whether the axis reaches equally far above and below | on |
 | `.unit(" log2")` | Suffix after each axis number | none, or `" log2"` for `ratios` |
 | `.show_scale(false)` | Shows or hides the value axis | shown |

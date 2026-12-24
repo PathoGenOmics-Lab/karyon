@@ -199,7 +199,10 @@ impl Figure {
     /// that does, so a figure is always renderable. That smallest one depends
     /// on the margins and the label gutter, so it is worked out when the
     /// figure is laid out, and a [`Figure::margin`] or [`Figure::label_width`]
-    /// counts the same written before this call as after it.
+    /// counts the same written before this call as after it. A figure that
+    /// narrow keeps what it draws inside it: the locus at the top right is
+    /// left out where its pill has no room, and the words of a key are cut to
+    /// the width of the plot, whole in the key's tooltip.
     pub fn width(mut self, width: f64) -> Self {
         self.width = width;
         self
@@ -323,9 +326,10 @@ impl Figure {
         self
     }
 
-    /// Sets the vertical gap between tracks.
+    /// Sets the vertical gap between tracks. One that is negative or not
+    /// finite is taken as zero, as a margin is.
     pub fn track_gap(mut self, gap: f64) -> Self {
-        self.track_gap = gap.max(0.0);
+        self.track_gap = crate::svg::finite_within(gap, 0.0, f64::MAX, 0.0);
         self
     }
 
@@ -344,6 +348,18 @@ impl Figure {
     /// shows the window it names.
     fn shows_region_label(&self) -> bool {
         self.show_region_label && self.names_region()
+    }
+
+    /// Whether the locus is drawn in its pill at the top right of a figure
+    /// `width` wide: shown, and with room for the pill between the margins.
+    ///
+    /// A figure held to its floor, 168 pixels at the plain scale, has room
+    /// for a pill of about eighteen letters, and a longer locus was drawn
+    /// running off the left edge of the image. It is in the document's title
+    /// and on the ruler as well, so a pill with no room is left out.
+    fn draws_locus(&self, width: f64, theme: &Theme) -> bool {
+        let room = width - (self.margin.left + self.margin.right) * self.visual_scale;
+        self.shows_region_label() && locus_pill(&self.locus(), theme).0 <= room
     }
 
     /// Whether the window means anything to a reader of this figure: empty,
@@ -475,6 +491,11 @@ impl Figure {
         self
     }
 
+    /// Takes the last track off again.
+    pub(crate) fn pop(&mut self) {
+        self.tracks.pop();
+    }
+
     /// Puts a ruler under the last track measured against the coordinates,
     /// or at the bottom of a figure that has none.
     ///
@@ -533,7 +554,7 @@ impl Figure {
     /// window every figure is given, which for a tree was a placeholder the
     /// command line made up.
     fn document_name(&self) -> String {
-        let region = self.names_region().then(|| self.region.to_string());
+        let region = self.names_region().then(|| self.locus());
         match (&self.title, region) {
             (Some(title), Some(region)) => format!("{title}, {region}"),
             (Some(title), None) => title.clone(),
@@ -547,6 +568,20 @@ impl Figure {
                 }
             }
         }
+    }
+
+    /// The window as the figure writes it: as the first track that writes
+    /// it otherwise gives it, [`Track::locus`], or as the window writes
+    /// itself, `chr1:1-1000`.
+    ///
+    /// A figure of a continuous time is drawn over thousandths of its unit,
+    /// so its title and its description said `year:2015251-2015501` of a
+    /// table that runs from 2015.25 to 2015.5, under a ruler that said so.
+    fn locus(&self) -> String {
+        self.tracks
+            .iter()
+            .find_map(|track| track.locus(&self.region))
+            .unwrap_or_else(|| self.region.to_string())
     }
 
     /// The alt text: whatever [`Figure::description`] was given, or a
@@ -571,7 +606,7 @@ impl Figure {
             .collect();
         // The window only where something shows it.
         let over = if self.names_region() {
-            format!(" over {}", self.region)
+            format!(" over {}", self.locus())
         } else {
             String::new()
         };
@@ -625,10 +660,11 @@ impl Figure {
             svg.describe(&self.document_name(), &self.document_description());
         }
 
-        let locus = self.region.to_string();
+        let locus = self.locus();
         let (pill_width, pill_height) = locus_pill(&locus, &theme);
+        let pill = self.draws_locus(layout.width, &theme);
         if let Some(title) = &self.title {
-            let room = if self.shows_region_label() {
+            let room = if pill {
                 layout.width
                     - layout.margin_right
                     - pill_width
@@ -657,7 +693,7 @@ impl Figure {
                 Anchor::Start,
             );
         }
-        if self.shows_region_label() {
+        if pill {
             // The locus in a pill, in the monospaced stack: it is a pair of
             // coordinates to be read digit by digit against the ruler, not a
             // phrase, and the pill keeps it from reading as the end of the
@@ -726,7 +762,8 @@ impl Figure {
             // area, and not the widest strip in the figure: a track that asked
             // for no axis gets none, and is clipped to its band alone rather
             // than to a neighbour's room.
-            let axis_width = Self::axis_room(track.as_ref(), &theme, *shared);
+            let axis_width =
+                Self::axis_room(track.as_ref(), &layout.band_theme, *shared) * layout.band_factor;
             let axis = Rect {
                 x: band.x - axis_width,
                 y,
@@ -744,7 +781,7 @@ impl Figure {
                 .axis_title()
                 .filter(|title| !title.is_empty())
                 .filter(|title| track.label().map(str::trim) != Some(title.trim()));
-            let title_size = theme.font_size - 1.0;
+            let title_size = self.axis_title_size(&theme);
             let lift = match (track.label(), title) {
                 (Some(_), Some(_)) => (title_size + 3.0 * self.visual_scale) / 2.0,
                 _ => 0.0,
@@ -805,33 +842,49 @@ impl Figure {
             let right_axis = Rect {
                 x: band.right(),
                 y,
-                w: track.right_axis_width(&theme).max(0.0),
+                w: track.right_axis_width(&layout.band_theme).max(0.0) * layout.band_factor,
                 h: *height,
             };
             svg.begin_clip(axis.x, band.y, axis.w + band.w + right_axis.w, band.h);
+            // The track draws at the plain scale, in the pixels it answered
+            // its height in, and the group around it takes all of it to the
+            // size it is seen at: see `Figure::band_factor`.
+            let plain = |rect: Rect| Rect {
+                x: rect.x / layout.band_factor,
+                y: rect.y / layout.band_factor,
+                w: rect.w / layout.band_factor,
+                h: rect.h / layout.band_factor,
+            };
+            svg.begin_scaled(layout.band_factor);
             let mut ctx = DrawContext {
                 svg: &mut svg,
-                scale: &layout.scale,
-                theme: &theme,
-                band,
-                axis,
-                right_axis,
+                scale: &layout.band_scale,
+                theme: &layout.band_theme,
+                band: plain(band),
+                axis: plain(axis),
+                right_axis: plain(right_axis),
                 region: &self.region,
-                visual_scale: self.visual_scale * self.density.scale(),
+                visual_scale: 1.0,
                 extent: *shared,
             };
             track.draw(&mut ctx);
+            svg.end_scaled();
             svg.end_group();
             // Under the band and outside its clip, in the room the layout
-            // kept for it, from the plot's left edge.
-            crate::track::draw_foot(
-                &mut svg,
-                band.x + 4.0,
-                band.bottom(),
-                foot,
-                *foot_size,
-                &theme,
-            );
+            // kept for it, from the plot's left edge, and at the band's size.
+            if !foot.is_empty() {
+                let band = plain(band);
+                svg.begin_scaled(layout.band_factor);
+                crate::track::draw_foot(
+                    &mut svg,
+                    band.x + 4.0,
+                    band.bottom(),
+                    foot,
+                    *foot_size,
+                    &layout.band_theme,
+                );
+                svg.end_scaled();
+            }
         }
 
         // The edges over every track, from under the row of names, and the
@@ -888,10 +941,11 @@ impl Figure {
     /// once, for a [`LegendTrack`](crate::LegendTrack) to explain: the colours
     /// of bases drawn as blocks, for one. Empty where every mark names itself.
     pub fn key(&self) -> crate::track::legend::Legend {
-        let px_per_bp = self.px_per_bp();
+        let layout = self.layout();
+        let px_per_bp = layout.band_scale.px_per_bp();
         self.tracks
             .iter()
-            .filter_map(|track| track.key(&self.region, px_per_bp, &self.theme))
+            .filter_map(|track| track.key(&self.region, px_per_bp, &layout.band_theme))
             .fold(crate::track::legend::Legend::new(), |key, more| {
                 key.and(&more)
             })
@@ -902,10 +956,11 @@ impl Figure {
     /// [`Track::notes`].
     #[must_use]
     pub fn notes(&self) -> Vec<String> {
-        let px_per_bp = self.px_per_bp();
+        let layout = self.layout();
+        let px_per_bp = layout.band_scale.px_per_bp();
         self.tracks
             .iter()
-            .flat_map(|track| track.notes(&self.region, px_per_bp, &self.theme))
+            .flat_map(|track| track.notes(&self.region, px_per_bp, &layout.band_theme))
             .collect()
     }
 
@@ -915,11 +970,26 @@ impl Figure {
     /// also says them, as the command line does on its terminal.
     #[must_use]
     pub fn footnotes(&self) -> Vec<String> {
-        let px_per_bp = self.px_per_bp();
+        let layout = self.layout();
+        let px_per_bp = layout.band_scale.px_per_bp();
         self.tracks
             .iter()
-            .flat_map(|track| track.footnotes(&self.region, px_per_bp, &self.theme))
+            .flat_map(|track| track.footnotes(&self.region, px_per_bp, &layout.band_theme))
             .collect()
+    }
+
+    /// How many times the plain size every band is drawn at: the visual
+    /// scale and the density together.
+    ///
+    /// A track is asked for its height and drawn at the plain scale, and the
+    /// group around its band scales the whole of it. Each track used to be
+    /// left to multiply its own rows, gaps and marks by the factor its band
+    /// had been multiplied by, and those that did not kept their rows apart as
+    /// they were: a compact figure cut the last samples of an alignment and
+    /// the last tips of a tree off the bottom of the band, and a figure for
+    /// slides left an empty strip under them.
+    fn band_factor(&self) -> f64 {
+        self.visual_scale * self.density.scale()
     }
 
     fn layout(&self) -> Layout {
@@ -953,7 +1023,12 @@ impl Figure {
         let margin_bottom = self.margin.bottom * spacing;
         let margin_left = self.margin.left * spacing;
         let track_gap = self.track_gap * spacing;
-        let has_header = self.title.is_some() || self.shows_region_label();
+        // The theme a band is drawn in, inside the group that scales it. The
+        // type of a figure follows its visual scale and not its density, so
+        // what the density adds to the group is taken out of the type first.
+        let band_factor = self.band_factor();
+        let band_theme = self.theme.clone().scaled(self.visual_scale / band_factor);
+        let has_header = self.title.is_some() || self.draws_locus(width, theme);
         let header_height = if has_header {
             theme.title_font_size + 12.0 * spacing
         } else {
@@ -981,7 +1056,7 @@ impl Figure {
             .tracks
             .iter()
             .zip(&scales)
-            .map(|(t, scale)| Self::axis_room(t.as_ref(), theme, *scale))
+            .map(|(t, scale)| Self::axis_room(t.as_ref(), &band_theme, *scale) * band_factor)
             .fold(0.0f64, f64::max);
         let plot_x = margin_left + gutter + axis_width;
         // And the widest strip any track asks for on the right, taken from
@@ -989,42 +1064,43 @@ impl Figure {
         let right_axis_width = self
             .tracks
             .iter()
-            .map(|t| t.right_axis_width(theme).max(0.0))
+            .map(|t| t.right_axis_width(&band_theme).max(0.0) * band_factor)
             .fold(0.0f64, f64::max);
         let plot_width = (width - plot_x - margin_right - right_axis_width).max(1.0);
         let scale = Scale::new(&self.region, plot_x, plot_width);
+        let band_scale = Scale::new(&self.region, plot_x / band_factor, plot_width / band_factor);
 
         // A height that is not a number is not a height. It would reach
         // `total_height`, which is written out as `height="0"`, and on a sheet
         // it would stack every later panel back at the top.
-        let content_scale = self.visual_scale * self.density.scale();
         let track_heights: Vec<f64> = self
             .tracks
             .iter()
             .map(|t| {
-                let height = t.height(&scale) * content_scale;
-                if height.is_finite() {
-                    height.max(1.0)
+                let height = t.height_in(&band_scale, &band_theme);
+                let scaled = height.max(1.0) * band_factor;
+                if height.is_finite() && scaled.is_finite() {
+                    scaled
                 } else {
-                    1.0
+                    band_factor
                 }
             })
             .collect();
         // What each track writes under its band, broken to the width of the
         // plot, and the room it takes there, which is the band's and not a
         // gap between two: a note under a track is read as that track's.
-        let px_per_bp = scale.px_per_bp();
+        let px_per_bp = band_scale.px_per_bp();
         let feet: Vec<(Vec<String>, f64)> = self
             .tracks
             .iter()
             .map(|t| {
-                let notes = t.footnotes(&self.region, px_per_bp, theme);
-                crate::track::foot_lines(&notes, plot_width, theme)
+                let notes = t.footnotes(&self.region, px_per_bp, &band_theme);
+                crate::track::foot_lines(&notes, band_scale.width(), &band_theme)
             })
             .collect();
         let foot_heights: Vec<f64> = feet
             .iter()
-            .map(|(lines, size)| crate::track::foot_room(lines.len(), *size))
+            .map(|(lines, size)| crate::track::foot_room(lines.len(), *size) * band_factor)
             .collect();
         let content_height: f64 = track_heights.iter().sum::<f64>()
             + foot_heights.iter().sum::<f64>()
@@ -1072,6 +1148,9 @@ impl Figure {
         Layout {
             width,
             scale,
+            band_factor,
+            band_scale,
+            band_theme,
             scales,
             plot_x,
             axis_width,
@@ -1139,6 +1218,12 @@ impl Figure {
         self.tracks.iter().any(|track| track.shows_shades())
     }
 
+    /// The size what a value axis measures is written at, under the track's
+    /// name: a point under the figure's type, the point scaled as the type is.
+    fn axis_title_size(&self, theme: &Theme) -> f64 {
+        theme.font_size - self.visual_scale
+    }
+
     /// Room for the widest label plus the quiet gap between labels and axes.
     fn automatic_label_width(&self, theme: &Theme) -> f64 {
         let names = self
@@ -1150,7 +1235,7 @@ impl Figure {
             .tracks
             .iter()
             .filter_map(|track| track.axis_title())
-            .map(|title| text_width(title, theme.font_size - 1.0));
+            .map(|title| text_width(title, self.axis_title_size(theme)));
         let widest = names.chain(titles).fold(0.0f64, f64::max);
         (widest + 14.0 * self.visual_scale).clamp(
             MIN_AUTO_LABEL_WIDTH * self.visual_scale,
@@ -1198,6 +1283,12 @@ struct Layout {
     /// floor.
     width: f64,
     scale: Scale,
+    /// How many times its plain size a band is drawn at.
+    band_factor: f64,
+    /// The scale and the theme a band is drawn with, inside the group that
+    /// multiplies both by `band_factor`.
+    band_scale: Scale,
+    band_theme: Theme,
     /// The span each track's value axis is drawn over, where it shares one.
     scales: Vec<Option<(f64, f64)>>,
     plot_x: f64,
@@ -1598,6 +1689,44 @@ mod tests {
         assert!(svg.contains("<title id=\"karyon-title\">chr1:1-1000</title>"));
     }
 
+    /// A continuous time is drawn over thousandths of its unit, and the
+    /// figure named itself by them: `year:2015251-2015501` over a table from
+    /// 2015.25 to 2015.5, under a ruler that read 2015.25 to 2015.5. A ruler
+    /// or a track that counts the time to decimals writes the window as it
+    /// writes the times, in the title, the description and the locus.
+    #[test]
+    fn a_window_of_a_continuous_time_is_written_in_its_units() {
+        let thousandths = Region::new("year", 2_015_250, 2_015_501).unwrap();
+        let named = |figure: Figure| {
+            let svg = figure.to_svg();
+            let title = svg.split("<title id=\"karyon-title\">").nth(1).unwrap();
+            let desc = svg.split("<desc id=\"karyon-desc\">").nth(1).unwrap();
+            (
+                title[..title.find('<').unwrap()].to_string(),
+                desc[..desc.find('<').unwrap()].to_string(),
+            )
+        };
+        let ruler = AxisTrack::new().counting().decimals(3).label("year");
+        let (title, desc) = named(Figure::new(thousandths.clone()).push(ruler));
+        assert_eq!(title, "year:2015.25-2015.5");
+        assert!(desc.contains("over year:2015.25-2015.5,"), "{desc}");
+        // A track of the time says so with no ruler at all.
+        let skyline = crate::PhylodynamicTrack::new(Vec::new()).time_decimals(3);
+        let (title, _) = named(Figure::new(thousandths.clone()).push(skyline));
+        assert_eq!(title, "year:2015.25-2015.5");
+        // The pill at the top right writes it so too.
+        let svg = Figure::new(thousandths.clone())
+            .push(AxisTrack::new().counting().decimals(3))
+            .to_svg();
+        assert!(drawn_text(&svg).contains("year:2015.25-2015.5"), "{svg}");
+        // Whole units, and bases, are written as the window writes itself.
+        let weeks = Region::new("week", 0, 4).unwrap();
+        let (title, _) = named(Figure::new(weeks).push(AxisTrack::new().counting()));
+        assert_eq!(title, "week:1-4");
+        let (title, _) = named(Figure::new(thousandths).push(AxisTrack::new()));
+        assert_eq!(title, "year:2015251-2015501");
+    }
+
     #[test]
     fn a_figure_nothing_is_measured_in_does_not_print_or_speak_its_window() {
         // A phylogeny is not drawn in the window every figure is given, so a
@@ -1928,6 +2057,41 @@ mod tests {
         assert!(svg.contains(&locus), "{svg}");
         let pill = mix(&theme.foreground, theme.surface(), 0.9);
         assert!(svg.contains(&format!(r#"fill="{pill}""#)), "{svg}");
+    }
+
+    /// A pill with no room between the margins is left out, and the title
+    /// has the line to itself. A figure held to its floor drew the pill of a
+    /// long locus from x = -43, off the left edge of the image, and dropped
+    /// the title, which the pill left no room for.
+    #[test]
+    fn a_locus_with_no_room_for_its_pill_is_left_out() {
+        let theme = Theme::light();
+        let long = Region::parse("NC_000962.3:759456-763676").unwrap();
+        let locus = format!(
+            r#"font-family="{}">NC_000962.3:759456-763676</text>"#,
+            theme.mono_family
+        );
+        let at = |width: f64| {
+            Figure::new(long.clone())
+                .width(width)
+                .title("rpoB")
+                .push(AxisTrack::new())
+                .to_svg()
+        };
+        for width in [100.0, 200.0] {
+            let svg = at(width);
+            assert!(!svg.contains(&locus), "{width}: {svg}");
+            assert!(svg.contains(">rpoB</text>"), "{width}: {svg}");
+            // Nothing rounded, the pill or a key's swatch, starts left of
+            // the image.
+            for piece in svg.split("<rect x=\"").skip(1) {
+                let x: f64 = piece[..piece.find('"').unwrap()].parse().unwrap();
+                assert!(x >= 0.0, "{width}: a rect at x = {x}");
+            }
+        }
+        let svg = at(300.0);
+        assert!(svg.contains(&locus), "{svg}");
+        assert!(svg.contains(">rpoB</text>"), "{svg}");
     }
 
     #[test]

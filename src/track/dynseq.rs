@@ -478,7 +478,11 @@ impl Track for DynseqTrack {
                 if depth <= 0.2 {
                     continue;
                 }
-                let base = self.base_at(pos).unwrap_or(b'N');
+                // As a capital, whatever case the file writes: a soft-masked
+                // base is still that base, and the letter is sized by the
+                // height of a capital, so an `a` stood short of its score and
+                // a `g` hung past it.
+                let base = self.base_at(pos).unwrap_or(b'N').to_ascii_uppercase();
                 let color = ctx.theme.bases.of(base).to_string();
 
                 ctx.svg.begin_titled(&format!(
@@ -592,6 +596,18 @@ mod tests {
             2,
             "the rule ran straight over bases nobody scored"
         );
+    }
+
+    /// A soft-masked reference writes its repeats in lower case, and the
+    /// letter is as tall as the score only where it is a capital.
+    #[test]
+    fn a_soft_masked_base_is_drawn_as_tall_as_its_score() {
+        let scores = vec![0.5, -0.5, 0.25, -0.25];
+        let masked = DynseqTrack::new(0, b"acgt".to_vec(), scores.clone());
+        let plain = DynseqTrack::new(0, b"ACGT".to_vec(), scores);
+        let svg = drawn(masked, 4, 400.0);
+        assert!(svg.contains(">G</text>"), "{svg}");
+        assert_eq!(svg, drawn(plain, 4, 400.0));
     }
 
     #[test]

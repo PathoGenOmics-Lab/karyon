@@ -54,6 +54,7 @@
 use std::cmp::Ordering;
 
 use crate::track::genotype::{placeholder, Unread};
+use crate::track::variant::stands_at;
 use crate::{Association, Genotype, GenotypeSite, Region, Variant};
 
 use super::{columns, lines, number, ReadError};
@@ -65,6 +66,13 @@ use super::{columns, lines, number, ReadError};
 /// from the shape of the call: a substitution, an insertion or a deletion,
 /// which is `REF` against `ALT` and needs no annotation. Each call keeps its
 /// `REF` and its own `ALT`, which its tooltip writes as `C>T`.
+///
+/// `bcftools csq` gives a consequence that takes several sites together, as
+/// two changes in one codon, at the first of them and writes `BCSQ=@113` at
+/// each other: such a call takes the consequence at 113 that names its own
+/// site among its changes, read from the row at 113 wherever it is in
+/// `text`. A call pointing to a site `text` does not hold keeps its shape;
+/// [`pointed_window`] says how far to read around a window for it.
 ///
 /// The value is the allele fraction, from `AF` in `INFO` when present, and
 /// none when not: a call with no fraction is still a call, and stands full
@@ -89,6 +97,10 @@ pub fn variants(text: &str, region: &Region) -> Result<Vec<Variant>, ReadError> 
         None => consequence(info, alt),
     };
     let mut calls = Vec::new();
+    // The calls `bcftools csq` gives no consequence of their own and points
+    // to the site that has it, `BCSQ=@113`: each call's place in `calls`,
+    // its own 1-based POS, and the sites it points to.
+    let mut pointing: Vec<(usize, u64, Vec<u64>)> = Vec::new();
     for (line, row) in lines(text) {
         let fields = columns(row);
         if fields.len() < 8 {
@@ -135,7 +147,21 @@ pub fn variants(text: &str, region: &Region) -> Result<Vec<Variant>, ReadError> 
             if placeholder(alt) {
                 continue;
             }
-            let category = consequence(info, alt).unwrap_or_else(|| shape(reference, alt));
+            // What REF spells reaches the window, and this allele may still
+            // change none of it, as `GAAA` to `GA` changes nothing past its
+            // third base. No track would draw the call, and its class would
+            // be named in the key of one.
+            if stands_at(pos, reference, alt, region).is_none() {
+                continue;
+            }
+            let annotated = consequence(info, alt);
+            if annotated.is_none() {
+                let pointed = pointers(info);
+                if !pointed.is_empty() {
+                    pointing.push((calls.len(), pos + 1, pointed));
+                }
+            }
+            let category = annotated.unwrap_or_else(|| shape(reference, alt));
             let mut call = Variant::new(pos)
                 .category(category)
                 .alleles(reference, *alt);
@@ -145,7 +171,112 @@ pub fn variants(text: &str, region: &Region) -> Result<Vec<Variant>, ReadError> 
             calls.push(call);
         }
     }
+    if !pointing.is_empty() {
+        let pointed = pointed_rows(text, region.seq(), &pointing);
+        for (at, own, targets) in pointing {
+            let found = targets.iter().find_map(|target| {
+                let info = pointed.iter().find(|(pos, _)| pos == target)?.1;
+                compound(info, own)
+            });
+            if found.is_some() {
+                calls[at].category = found;
+            }
+        }
+    }
     Ok(calls)
+}
+
+/// The sites a `BCSQ` points to, 1-based, where it gives no consequence of
+/// its own: `bcftools csq` writes a consequence that takes several sites
+/// together, as two changes in one codon, at the first of them, and `@113`
+/// at each of the others.
+fn pointers(info: &str) -> Vec<u64> {
+    let Some(value) = info_field(info, "BCSQ") else {
+        return Vec::new();
+    };
+    value
+        .split(',')
+        .filter_map(|entry| entry.trim().strip_prefix('@')?.parse::<u64>().ok())
+        .collect()
+}
+
+/// The `INFO` of each row on `sequence` at a site one of `pointing` points
+/// to, with the site, 1-based, wherever the row is in `text`: inside the
+/// window or not, as a window can start between the two changes of a codon.
+fn pointed_rows<'t>(
+    text: &'t str,
+    sequence: &str,
+    pointing: &[(usize, u64, Vec<u64>)],
+) -> Vec<(u64, &'t str)> {
+    let wanted: std::collections::BTreeSet<u64> = pointing
+        .iter()
+        .flat_map(|(_, _, targets)| targets.iter().copied())
+        .collect();
+    let mut found = Vec::new();
+    for (_, row) in lines(text) {
+        let fields = columns(row);
+        if fields.len() < 8 || fields[0] != sequence {
+            continue;
+        }
+        if let Ok(pos) = fields[1].trim().parse::<u64>() {
+            if wanted.contains(&pos) {
+                found.push((pos, fields[7]));
+            }
+        }
+    }
+    found
+}
+
+/// The consequence a `BCSQ` gives the site at 1-based `own`, which points to
+/// it: the entry whose change names that site among the changes it takes
+/// together, `113T>A+114C>A` for `114`, or the first entry where none does.
+fn compound(info: &str, own: u64) -> Option<String> {
+    let value = info_field(info, "BCSQ")?;
+    let entries: Vec<&str> = value
+        .split(',')
+        .filter(|entry| !entry.trim().starts_with('@'))
+        .collect();
+    let own = own.to_string();
+    let names = |entry: &str| {
+        entry.rsplit('|').next().is_some_and(|change| {
+            change.split('+').any(|piece| {
+                piece
+                    .strip_prefix(own.as_str())
+                    .is_some_and(|rest| rest.starts_with(|c: char| !c.is_ascii_digit()))
+            })
+        })
+    };
+    let entry = entries
+        .iter()
+        .find(|entry| names(entry))
+        .or(entries.first())?;
+    let word = entry.split('|').next()?.trim().trim_start_matches('*');
+    (!word.is_empty()).then(|| word.to_string())
+}
+
+/// The window `region` is widened to so that the rows read over it hold
+/// every site a call in it points to with `BCSQ=@POS`, or `None` where they
+/// hold them already.
+///
+/// A window read through an index holds the rows over it and no others, so
+/// a window that starts between the two changes of a codon held the call
+/// pointing back and not the one it points to, whose consequence it takes.
+#[must_use]
+pub fn pointed_window(text: &str, region: &Region) -> Option<Region> {
+    let mut reach = (region.start(), region.end());
+    for (_, row) in lines(text) {
+        let fields = columns(row);
+        if fields.len() < 8 || fields[0] != region.seq() {
+            continue;
+        }
+        for target in pointers(fields[7]) {
+            let at = target.saturating_sub(1);
+            reach = (reach.0.min(at), reach.1.max(at.saturating_add(1)));
+        }
+    }
+    ((reach.0, reach.1) != (region.start(), region.end()))
+        .then(|| Region::new(region.seq(), reach.0, reach.1).ok())
+        .flatten()
 }
 
 /// Every category `calls` carry, in the order their colours are dealt:
@@ -198,7 +329,13 @@ pub fn ranked_file(text: &str) -> Vec<String> {
         }
         let (reference, info) = (fields[3], fields[7]);
         for alt in fields[4].split(',').filter(|alt| !placeholder(alt)) {
-            let category = consequence(info, alt).unwrap_or_else(|| shape(reference, alt));
+            let category = match consequence(info, alt) {
+                Some(category) => category,
+                // A call that points to the site its consequence is given
+                // at takes that one, which that site's row ranks.
+                None if !pointers(info).is_empty() => continue,
+                None => shape(reference, alt),
+            };
             if !found.contains(&category) {
                 found.push(category);
             }
@@ -384,8 +521,7 @@ fn fields_of(row: &str) -> impl Iterator<Item = &str> {
 fn chrom_line(text: &str) -> Option<(usize, Vec<&str>)> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut found = None;
-    for (index, line) in text.lines().enumerate() {
-        let line = line.trim_end_matches('\r');
+    for (index, line) in super::split_lines(text).enumerate() {
         if line.trim().is_empty() {
             continue;
         }
@@ -566,6 +702,11 @@ pub fn genotypes(
         if pos >= region.end() || spelled <= region.start() {
             continue;
         }
+        let reaches =
+            |alt: &str| !placeholder(alt) && stands_at(pos, reference, alt, region).is_some();
+        if !region.contains(pos) && !alt.split(',').any(reaches) {
+            continue;
+        }
 
         // QUAL, FILTER, INFO, FORMAT and the samples, split only now that the
         // record is one the figure draws.
@@ -668,6 +809,25 @@ pub struct Associations {
     /// the table has a column of them: `SNP` as PLINK and BOLT write it, `ID`
     /// as PLINK 2 and REGENIE do. Empty for a table with none.
     pub names: Vec<(u64, String)>,
+    /// How many tests in the window have a p-value written as 0, which has no
+    /// logarithm and is drawn at the floor [`Association::from_p_value`]
+    /// gives it, -log10 307.65, rather than as high as it is.
+    pub zeros: usize,
+    /// The test drawn, where the table names the test each row is, as PLINK,
+    /// PLINK 2 and REGENIE write `TEST`, and names more than one: `ADD`, a
+    /// variant's additive test, and not the rows of its covariates. `None`
+    /// where every row is drawn.
+    pub test: Option<String>,
+    /// The other tests the table names, whose rows are left out, in the order
+    /// it first names them: `AGE` and `PC1`, where PLINK was given
+    /// covariates and not told `hide-covar`.
+    pub left_out: Vec<String>,
+    /// What the values measure, by the header's name for their column, as a
+    /// scan's axis is titled: `-log10 p` for p-values, which come back as
+    /// that, and for a column of their logarithm, as REGENIE's `LOG10P` or a
+    /// `-log10(p)`; otherwise the column's own name, `FST` or `score`. `None`
+    /// for a table with no header, which says nothing of what it holds.
+    pub quantity: Option<String>,
 }
 
 impl Associations {
@@ -707,7 +867,10 @@ pub fn associations(text: &str, region: &Region) -> Result<Vec<Association>, Rea
 /// `P-value`, or a q-value or FDR column, is converted to `-log10` with
 /// [`Association::from_p_value`], and anything else is drawn as written, a
 /// `-log10(p)` or `LOG10P` column included. Every tool that writes a p-value
-/// column names it one of these ways.
+/// column names it one of these ways. A p-value too small for a double, as
+/// BOLT-LMM writes `3.9E-400`, is read off its digits and drawn at -log10
+/// 399.41, where it parsed to 0; one written as 0 is drawn at the floor and
+/// counted in [`Associations::zeros`].
 ///
 /// # Errors
 ///
@@ -724,6 +887,10 @@ pub fn association_table(text: &str, region: &Region) -> Result<Associations, Re
         points: read.points.into_iter().map(|(_, point)| point).collect(),
         p_values: read.p_values,
         names: read.names,
+        zeros: read.zeros,
+        test: read.test,
+        left_out: read.left_out,
+        quantity: read.quantity,
     })
 }
 
@@ -737,6 +904,16 @@ pub struct GenomeAssociations {
     pub sequences: Vec<(String, Vec<Association>)>,
     /// Whether the value column held p-values, converted on the way in.
     pub p_values: bool,
+    /// How many tests have a p-value written as 0, as
+    /// [`Associations::zeros`] counts them in a window.
+    pub zeros: usize,
+    /// The test drawn of the several the table names, as
+    /// [`Associations::test`].
+    pub test: Option<String>,
+    /// The tests whose rows are left out, as [`Associations::left_out`].
+    pub left_out: Vec<String>,
+    /// What the values measure, as [`Associations::quantity`].
+    pub quantity: Option<String>,
 }
 
 /// Reads every row of an association table, on every sequence, for a scan
@@ -780,6 +957,10 @@ pub fn genome_associations(text: &str) -> Result<GenomeAssociations, ReadError> 
     Ok(GenomeAssociations {
         sequences,
         p_values: read.p_values,
+        zeros: read.zeros,
+        test: read.test,
+        left_out: read.left_out,
+        quantity: read.quantity,
     })
 }
 
@@ -814,6 +995,13 @@ struct Read<'t> {
     points: Vec<(Option<&'t str>, Association)>,
     p_values: bool,
     names: Vec<(u64, String)>,
+    /// How many of the p-values read were written as 0.
+    zeros: usize,
+    /// The test drawn of several, and the others, left out.
+    test: Option<String>,
+    left_out: Vec<String>,
+    /// What the values measure, by the header.
+    quantity: Option<String>,
 }
 
 /// Reads the rows `rows` asks for out of an association table.
@@ -845,7 +1033,7 @@ fn association_rows<'t>(text: &'t str, rows: Rows<'_>) -> Result<Read<'t>, ReadE
             };
         }
     }
-    let mut points: Vec<(Option<&str>, u64, f64, usize)> = Vec::new();
+    let mut points: Vec<(Option<&str>, u64, f64, usize, &str)> = Vec::new();
     let mut first = true;
     let mut named: Option<&str> = None;
     // Whether every value in the file, read or not, lies between nought and
@@ -899,7 +1087,14 @@ fn association_rows<'t>(text: &'t str, rows: Rows<'_>) -> Result<Read<'t>, ReadE
         if !rows.at(pos) {
             continue;
         }
-        points.push((sequence, pos, number::<f64>(value, "value", line)?, line));
+        let written = value.trim();
+        points.push((
+            sequence,
+            pos,
+            number::<f64>(value, "value", line)?,
+            line,
+            written,
+        ));
     }
 
     let p_values = match named {
@@ -916,7 +1111,8 @@ fn association_rows<'t>(text: &'t str, rows: Rows<'_>) -> Result<Read<'t>, ReadE
     };
 
     let mut converted = Vec::with_capacity(points.len());
-    for (sequence, pos, value, line) in points {
+    let mut zeros = 0;
+    for (sequence, pos, value, line, written) in points {
         if !p_values {
             converted.push((sequence, Association::new(pos, value)));
             continue;
@@ -931,13 +1127,66 @@ fn association_rows<'t>(text: &'t str, rows: Rows<'_>) -> Result<Read<'t>, ReadE
                 ),
             ));
         }
-        converted.push((sequence, Association::from_p_value(pos, value)));
+        converted.push((sequence, p_value_point(pos, value, written, &mut zeros)));
     }
     Ok(Read {
         points: converted,
         p_values,
         names: Vec::new(),
+        zeros,
+        test: None,
+        left_out: Vec::new(),
+        quantity: named.map(|name| measured(name, p_values)),
     })
+}
+
+/// The point a p-value is drawn at, `-log10` of it, where `written` is the
+/// p-value as its file writes it and `value` what it parsed to.
+///
+/// A p-value below what a double holds parses to 0, or to a fraction of the
+/// smallest normal double, and is read off its text instead: BOLT-LMM writes
+/// `3.9E-400` for a strong hit, which was drawn at the floor of a double, at
+/// -log10 307.65 beside a `1e-300` and on top of a `2.1E-1234`. A p-value of
+/// 0 has no logarithm and is floored as [`Association::from_p_value`] floors
+/// it, counted in `zeros` for the reader to be told.
+fn p_value_point(pos: u64, value: f64, written: &str, zeros: &mut usize) -> Association {
+    if value < f64::MIN_POSITIVE {
+        match minus_log10(written) {
+            Some(strength) => return Association::new(pos, strength),
+            None => *zeros += 1,
+        }
+    }
+    Association::from_p_value(pos, value)
+}
+
+/// `-log10` of a number written in decimal, as `3.9E-400` or `0.0004`, read
+/// off its digits and its exponent rather than off the double it parses to,
+/// so a number too small for a double keeps its size. `None` for a number
+/// that is nought, which has no logarithm, and for text that is not a
+/// decimal number of nought or more.
+fn minus_log10(written: &str) -> Option<f64> {
+    let written = written.trim();
+    let (digits, exponent) = match written.split_once(['e', 'E']) {
+        Some((digits, exponent)) => (digits, exponent.parse::<i64>().ok()?),
+        None => (written, 0),
+    };
+    let digits = digits.strip_prefix('+').unwrap_or(digits);
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let decimal = |part: &str| part.chars().all(|c| c.is_ascii_digit());
+    if !decimal(whole) || !decimal(fraction) || whole.len() + fraction.len() == 0 {
+        return None;
+    }
+    // The number is 0.d1d2d3... times ten to the power of where its first
+    // digit that is not a 0 stands, so its logarithm is that power and the
+    // logarithm of a number between a tenth and one, which a double holds.
+    let all = format!("{whole}{fraction}");
+    let first = all.find(|c| c != '0')?;
+    let significant = &all[first..];
+    let leading: f64 = format!("0.{}", &significant[..significant.len().min(17)])
+        .parse()
+        .ok()?;
+    let power = whole.len() as i64 - first as i64 + exponent;
+    Some(-(leading.log10() + power as f64))
 }
 
 /// A header written behind a `#`, as PLINK 2 writes `#CHROM POS ID ... P`,
@@ -947,12 +1196,9 @@ fn association_rows<'t>(text: &'t str, rows: Rows<'_>) -> Result<Read<'t>, ReadE
 /// what one is above a table of two or three columns. Here it is the header
 /// only when it names what a scan is drawn from, so a comment stays one.
 fn hashed_header(text: &str) -> Option<(usize, Wide)> {
-    let (line, head) = text
-        .strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .lines()
+    let (line, head) = super::split_lines(text.strip_prefix('\u{feff}').unwrap_or(text))
         .enumerate()
-        .map(|(index, line)| (index + 1, line.trim_end_matches('\r')))
+        .map(|(index, line)| (index + 1, line))
         .find(|(_, line)| !line.trim().is_empty() && !line.starts_with("##"))?;
     let names = columns(head);
     if !head.starts_with('#') || names.len() <= 3 {
@@ -1039,16 +1285,23 @@ fn association_columns(text: &str) -> Option<(usize, usize, Option<usize>)> {
 /// header gives the columns.
 ///
 /// PLINK writes `CHR SNP BP A1 ... P`, PLINK 2 `#CHROM POS ID ... P`, REGENIE
-/// `CHROM GENPOS ... LOG10P`, BOLT `SNP CHR BP ... P_BOLT_LMM`, GEMMA
-/// `chr rs ps ... p_wald`, SAIGE `CHR POS ... p.value`, and the GWAS Catalog
-/// `chromosome base_pair_location ... p_value`: a position and a p-value, or
-/// its logarithm, are in every one of them, and are found by their names.
+/// `CHROM GENPOS ... LOG10P`, BOLT `SNP CHR BP ... P_BOLT_LMM_INF P_BOLT_LMM`,
+/// GEMMA `chr rs ps ... p_wald`, SAIGE `CHR POS ... p.value`, and the GWAS
+/// Catalog `chromosome base_pair_location ... p_value`: a position and a
+/// p-value, or its logarithm, are in every one of them, and are found by their
+/// names. Of BOLT's p-values, `P_BOLT_LMM` is read where it is there, as BOLT
+/// recommends, and `P_BOLT_LMM_INF` where it is not.
 struct Wide {
     sequence: Option<usize>,
     position: usize,
     value: usize,
     p_values: bool,
     id: Option<usize>,
+    /// The column naming the test each row is, `TEST` as PLINK, PLINK 2 and
+    /// REGENIE write it.
+    test: Option<usize>,
+    /// What the value column measures, by its name.
+    quantity: String,
 }
 
 impl Wide {
@@ -1078,10 +1331,16 @@ impl Wide {
             "contig",
         ]);
         // A p-value first, since a table holding both was written to be read
-        // by it, and the logarithm of one after.
-        let (value, p_values) = names
-            .iter()
-            .position(|name| names_p_values(name.trim()))
+        // by it, and the logarithm of one after. BOLT-LMM writes three: the
+        // linear regression's, P_LINREG, where asked for its verbose
+        // statistics, then the infinitesimal model's, P_BOLT_LMM_INF, and
+        // last the one it recommends wherever it computed it, P_BOLT_LMM.
+        // Taken as the first, the infinitesimal model's was drawn and the
+        // one the table is read by was passed over without a word.
+        let bolt = |name: &str| lower.iter().position(|named| named == name);
+        let (value, p_values) = bolt("p_bolt_lmm")
+            .or_else(|| bolt("p_bolt_lmm_inf"))
+            .or_else(|| names.iter().position(|name| names_p_values(name.trim())))
             .map(|at| (at, true))
             .or_else(|| {
                 lower
@@ -1106,10 +1365,16 @@ impl Wide {
             value,
             p_values,
             id,
+            test: find(&["test"]),
+            quantity: measured(names[value].trim(), p_values),
         })
     }
 
     /// The rows after the header, which is on line `header`.
+    ///
+    /// Where the table names a test on each row, the rows of one test are
+    /// drawn, chosen by [`Wide::drawn_test`] from every row of the file, so
+    /// a window drawn of it draws the test the whole file does.
     fn read<'t>(
         &self,
         text: &'t str,
@@ -1119,9 +1384,11 @@ impl Wide {
         let widest = self
             .position
             .max(self.value)
-            .max(self.sequence.unwrap_or(0));
-        let mut points = Vec::new();
-        let mut names = Vec::new();
+            .max(self.sequence.unwrap_or(0))
+            .max(self.test.unwrap_or(0));
+        let mut read: Vec<WideRow<'t>> = Vec::new();
+        // Every test the file names, in the order it first names them.
+        let mut tests: Vec<&'t str> = Vec::new();
         for (line, row) in lines(text).filter(|(line, _)| *line != header) {
             let fields = columns(row);
             if fields.len() <= widest {
@@ -1134,6 +1401,18 @@ impl Wide {
                     ),
                 ));
             }
+            // Before the row is known to be drawn: which test is drawn is
+            // settled by every row of the file, not by the window's.
+            let test = self.test.map(|at| {
+                let test = fields[at].trim();
+                tests
+                    .iter()
+                    .position(|known| *known == test)
+                    .unwrap_or_else(|| {
+                        tests.push(test);
+                        tests.len() - 1
+                    })
+            });
             let sequence = self.sequence.map(|at| fields[at].trim());
             if !rows.on(sequence) {
                 continue;
@@ -1144,32 +1423,141 @@ impl Wide {
             }
             // A test the tool could not run is written as NA, and has nothing
             // to draw.
-            let value = fields[self.value].trim();
-            if matches!(value, "" | "." | "-" | "NA" | "na" | "nan" | "NaN") {
+            let written = fields[self.value].trim();
+            if matches!(written, "" | "." | "-" | "NA" | "na" | "nan" | "NaN") {
                 continue;
             }
-            let value: f64 = number(value, "value", line)?;
-            if let Some(name) = self.id.and_then(|at| fields.get(at)) {
-                names.push((pos, name.trim().to_string()));
-            }
-            if !self.p_values {
-                points.push((sequence, Association::new(pos, value)));
-                continue;
-            }
-            if !(0.0..=1.0).contains(&value) {
-                return Err(ReadError::at(
-                    line,
-                    format!("a p-value lies between 0 and 1, not {value}"),
-                ));
-            }
-            points.push((sequence, Association::from_p_value(pos, value)));
+            let value: f64 = number(written, "value", line)?;
+            let name = self
+                .id
+                .and_then(|at| fields.get(at))
+                .map(|name| name.trim());
+            let mut zero = 0;
+            let point = if self.p_values {
+                if !(0.0..=1.0).contains(&value) {
+                    return Err(ReadError::at(
+                        line,
+                        format!("a p-value lies between 0 and 1, not {value}"),
+                    ));
+                }
+                p_value_point(pos, value, written, &mut zero)
+            } else {
+                Association::new(pos, value)
+            };
+            read.push(WideRow {
+                sequence,
+                point,
+                test,
+                name,
+                zero: zero > 0,
+            });
         }
+        let drawn = self.drawn_test(&tests, header)?;
+        let read: Vec<WideRow<'t>> = read
+            .into_iter()
+            .filter(|row| drawn.is_none() || row.test == drawn)
+            .collect();
         Ok(Read {
-            points,
+            names: read
+                .iter()
+                .filter_map(|row| Some((row.point.pos, row.name?.to_string())))
+                .collect(),
+            zeros: read.iter().filter(|row| row.zero).count(),
+            points: read.iter().map(|row| (row.sequence, row.point)).collect(),
             p_values: self.p_values,
-            names,
+            quantity: Some(self.quantity.clone()),
+            test: drawn.map(|at| tests[at].to_string()),
+            left_out: match drawn {
+                Some(at) => tests
+                    .iter()
+                    .enumerate()
+                    .filter(|(other, _)| *other != at)
+                    .map(|(_, test)| test.to_string())
+                    .collect(),
+                None => Vec::new(),
+            },
         })
     }
+
+    /// Which of the tests a table's `TEST` column names is drawn, as an
+    /// index into `tests`: `None` where it names one or none, so every row
+    /// is drawn, and `ADD` where it names more.
+    ///
+    /// PLINK writes a row for each covariate after each variant's own, as
+    /// `TEST` `AGE` or `PC1`, unless `--glm`, `--linear` or `--logistic` was
+    /// told `hide-covar`; `genotypic` adds `DOMDEV` and `GENO_2DF`, and
+    /// REGENIE writes an interaction's tests. Every row was drawn, so each
+    /// covariate's test, at p = 1e-40 at every variant, made every variant a
+    /// genome-wide hit. `ADD` is the variant's additive test, the one a scan
+    /// is of. A table whose tests include none called that names what it
+    /// holds, since which of them a scan is of is the reader's question.
+    fn drawn_test(&self, tests: &[&str], header: usize) -> Result<Option<usize>, ReadError> {
+        if tests.len() < 2 {
+            return Ok(None);
+        }
+        if let Some(at) = tests
+            .iter()
+            .position(|test| test.eq_ignore_ascii_case("ADD"))
+        {
+            return Ok(Some(at));
+        }
+        let shown: Vec<&str> = tests.iter().take(6).copied().collect();
+        let named = match tests.len() - shown.len() {
+            0 => format!(
+                "{} and {}",
+                shown[..shown.len() - 1].join(", "),
+                shown[shown.len() - 1]
+            ),
+            more => format!("{} and {more} more", shown.join(", ")),
+        };
+        Err(ReadError::at(
+            header,
+            format!(
+                "the TEST column names {} tests, {named}, and a scan is drawn from one, the \
+                 additive test ADD, which is not among them; keep the rows of the test to \
+                 draw, as awk 'NR == 1 || ${} == \"{}\"' does",
+                tests.len(),
+                self.test.map_or(1, |at| at + 1),
+                tests[0]
+            ),
+        ))
+    }
+}
+
+/// A row of a wide table, read and not yet known to be drawn: the point it
+/// draws, the sequence it is on, the test it is as an index into the tests
+/// the file names, the variant's name, and whether its p-value was a 0.
+struct WideRow<'t> {
+    sequence: Option<&'t str>,
+    point: Association,
+    test: Option<usize>,
+    name: Option<&'t str>,
+    zero: bool,
+}
+
+/// What a column of values measures, as a scan's axis is titled: `-log10 p`
+/// for p-values, which are drawn as that, and for a column of their logarithm
+/// already taken; any other column's own name, as written.
+fn measured(name: &str, p_values: bool) -> String {
+    if p_values || names_minus_log10_p(name) {
+        "-log10 p".to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+/// Whether a column name says it holds `-log10` of a p-value: REGENIE's
+/// `LOG10P`, which REGENIE defines as that, and a name that writes the minus,
+/// as `-log10(p)`, `mlog10p` and `neglog10p` do. A name such as
+/// `log10_pvalue` does not say which sign it is, and keeps its own name.
+fn names_minus_log10_p(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    let squashed: String = lower.chars().filter(char::is_ascii_alphanumeric).collect();
+    let minus = lower.starts_with('-')
+        || ["m", "n", "neg", "minus"]
+            .iter()
+            .any(|sign| squashed.starts_with(&format!("{sign}log")));
+    squashed == "log10p" || (minus && squashed.contains("log") && squashed.contains('p'))
 }
 
 /// Whether a column name says it holds p-values, or q-values, which a scan
@@ -1273,7 +1661,9 @@ fn consequence(info: &str, alt: &str) -> Option<String> {
 ///
 /// `BCSQ`, from `bcftools csq`, puts the consequence first instead, marks a
 /// consequence it is unsure of with a leading `*`, and writes pointer entries
-/// such as `@761154` that carry no fields of their own.
+/// such as `@761154` that carry no fields of their own: a call with nothing
+/// but those takes the consequence of the site they point to, which
+/// [`variants`] reads there.
 ///
 /// `CSQ`, which VEP writes unless told otherwise, is read as [`Vep::read`]
 /// reads it.
@@ -1336,8 +1726,7 @@ impl Vep {
     /// declares none: no `CSQ` line, or one that does not say its `Format`.
     fn declared(text: &str) -> Option<Vep> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let line = text
-            .lines()
+        let line = super::split_lines(text)
             .take_while(|line| line.starts_with('#'))
             .find(|line| line.starts_with("##INFO=<ID=CSQ,"))?;
         let (_, format) = line.split_once("Format:")?;
@@ -1730,6 +2119,45 @@ chrA\t60\t.\tC\tA\t.\t.\tANN=A|missense_variant|MODERATE|g
         }
     }
 
+    /// Two changes in one codon, as `bcftools csq` annotates them: the
+    /// consequence the two make together at the first, and a pointer to it at
+    /// the second. The second was drawn as a plain substitution, in a colour
+    /// and a key entry of its own, as if nothing had annotated it.
+    #[test]
+    fn a_call_bcftools_csq_points_elsewhere_takes_the_consequence_there() {
+        let text = "\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1
+chr1\t113\t.\tT\tA\t50\tPASS\tBCSQ=missense|G1|T1|protein_coding|+|5S>5N|113T>A+114C>A\tGT:BCSQ\t1|1:3
+chr1\t114\t.\tC\tA\t50\tPASS\tBCSQ=@113\tGT:BCSQ\t1|1:3
+";
+        let calls = variants(text, &Region::parse("chr1:101-130").unwrap()).unwrap();
+        let named: Vec<Option<&str>> = calls.iter().map(|call| call.category.as_deref()).collect();
+        assert_eq!(named, [Some("missense"), Some("missense")]);
+        // A window that starts between the two still reads the site it
+        // points to, which is in the text though outside the window.
+        let window = Region::parse("chr1:114-130").unwrap();
+        let calls = variants(text, &window).unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].category.as_deref(), Some("missense"));
+        // And says how far a read through an index has to reach for it.
+        assert_eq!(
+            pointed_window(text, &window),
+            Some(Region::new("chr1", 112, 130).unwrap())
+        );
+        assert_eq!(
+            pointed_window(text, &Region::parse("chr1:101-130").unwrap()),
+            None
+        );
+        // The ranking deals no colour to a shape no call is drawn as.
+        assert_eq!(ranked_file(text), ["missense"]);
+        // Of several consequences at the site, the one naming this site.
+        let two = "chr1\t113\t.\tT\tA\t.\t.\tBCSQ=synonymous|G1|T2|protein_coding|+|4L|113T>A,\
+                   missense|G1|T1|protein_coding|+|5S>5N|113T>A+114C>A\n\
+                   chr1\t114\t.\tC\tA\t.\t.\tBCSQ=@113\n";
+        let calls = variants(two, &Region::parse("chr1:101-130").unwrap()).unwrap();
+        assert_eq!(calls[1].category.as_deref(), Some("missense"));
+    }
+
     #[test]
     fn bcftools_csq_puts_the_consequence_first_instead() {
         let text = "chrIV\t900\t.\tC\tT\t.\t.\tBCSQ=@899,*missense|YDL0|YDL0W|protein_coding\n";
@@ -2031,6 +2459,83 @@ locus\t0.4
         }
     }
 
+    /// A p-value below what a double holds parses to 0. Floored there, a
+    /// `3.9e-400` and a `2.1e-1234` were both drawn at -log10 307.65, under
+    /// the axis's top of 400 and less than two pixels above a `1e-300`, so
+    /// the strongest hit looked like the weakest of the three.
+    #[test]
+    fn a_p_value_too_small_for_a_double_is_read_off_its_digits() {
+        let region = Region::parse("1:1-500").unwrap();
+        let text = "CHR\tBP\tP\n1\t100\t1e-300\n1\t200\t3.9e-400\n1\t300\t2.1e-1234\n1\t400\t0.5\n";
+        let table = association_table(text, &region).unwrap();
+        let values: Vec<f64> = table.points.iter().map(|point| point.value).collect();
+        let wanted = [
+            300.0,
+            400.0 - 3.9f64.log10(),
+            1234.0 - 2.1f64.log10(),
+            0.5f64.log10().abs(),
+        ];
+        for (value, wanted) in values.iter().zip(wanted) {
+            assert!((value - wanted).abs() < 1e-9, "{values:?}");
+        }
+        assert_eq!(table.zeros, 0);
+
+        // A tool's own table, as BOLT-LMM writes a strong hit, reads the same.
+        let bolt = "SNP\tCHR\tBP\tP_BOLT_LMM\nrs1\t1\t100\t3.9E-400\nrs2\t1\t200\t1E-310\n";
+        let table = association_table(bolt, &region).unwrap();
+        assert!((table.points[0].value - 399.408_935_392_973_9).abs() < 1e-9);
+        assert!(
+            (table.points[1].value - 310.0).abs() < 1e-9,
+            "{:?}",
+            table.points
+        );
+
+        // A 0 has no logarithm: drawn at the floor, and counted.
+        let zero = "CHR\tBP\tP\n1\t100\t0\n1\t200\t0.0e0\n1\t300\t1e-5\n";
+        let table = association_table(zero, &region).unwrap();
+        assert_eq!(table.zeros, 2);
+        assert!((table.points[0].value - 307.652_655_568_588_8).abs() < 1e-9);
+        assert_eq!(genome_associations(zero).unwrap().zeros, 2);
+    }
+
+    /// What a scan's values measure is what its header calls them: a
+    /// REGENIE scan holds -log10 p as a PLINK one does once converted, and
+    /// an FST or a score is called what it is. Only p-values were titled, so
+    /// a REGENIE scan across a genome read off no title beside a PLINK one
+    /// titled -log10 p, and an FST was a column of numbers with no name.
+    #[test]
+    fn a_scan_says_what_its_values_measure_by_its_header() {
+        let region = Region::parse("1:1-1000").unwrap();
+        let quantity = |table: &str| association_table(table, &region).unwrap().quantity;
+        let regenie = "CHROM GENPOS ID ALLELE0 ALLELE1 A1FREQ N TEST BETA SE CHISQ LOG10P EXTRA\n\
+                       1 150 rs1 A G 0.1 900 ADD 0.1 0.01 3.2 7.5 NA\n";
+        assert_eq!(quantity(regenie).as_deref(), Some("-log10 p"));
+        assert_eq!(
+            genome_associations(regenie).unwrap().quantity.as_deref(),
+            Some("-log10 p")
+        );
+        let plink = "CHR SNP BP A1 P\n1 rs1 150 A 0.5\n";
+        assert_eq!(quantity(plink).as_deref(), Some("-log10 p"));
+        for (name, measured) in [
+            ("FST", "FST"),
+            ("score", "score"),
+            ("-log10(p)", "-log10 p"),
+            ("mlog10p", "-log10 p"),
+            ("neglog10p", "-log10 p"),
+            ("pvalue", "-log10 p"),
+            ("log10_pvalue", "log10_pvalue"),
+            ("P_log10", "P_log10"),
+            ("PIP", "PIP"),
+        ] {
+            let three = format!("chrom\tpos\t{name}\n1\t100\t0.5\n");
+            assert_eq!(quantity(&three).as_deref(), Some(measured), "{name}");
+            let two = format!("pos\t{name}\n100\t0.5\n");
+            assert_eq!(quantity(&two).as_deref(), Some(measured), "{name}");
+        }
+        // A table with no header says nothing of what it holds.
+        assert_eq!(quantity("1\t100\t2.5\n"), None);
+    }
+
     #[test]
     fn a_p_value_outside_nought_to_one_is_refused_on_its_line() {
         // A column named P that holds -log10 values: converting 8.49 would
@@ -2089,6 +2594,99 @@ locus\t0.4
         // A wide header naming nothing to draw says what it did name.
         let error = association_table("A B C D\n1 2 3 4\n", &region).unwrap_err();
         assert!(error.to_string().contains("A B C D"), "{error}");
+    }
+
+    /// PLINK given covariates writes a row for each of them after each
+    /// variant's own test, as PLINK 2 does here. Every row was drawn, so the
+    /// covariates' tests, at 1e-40 and 1e-20 at both variants, made both of
+    /// them genome-wide hits, and their own tests sat on the floor.
+    #[test]
+    fn a_table_of_several_tests_is_drawn_from_the_additive_one() {
+        let region = Region::parse("1:1-3000").unwrap();
+        let plink2 = "#CHROM\tPOS\tID\tREF\tALT\tA1\tTEST\tOBS_CT\tBETA\tSE\tT_STAT\tP\n\
+                      1\t1000\trs1\tA\tG\tG\tADD\t900\t0.01\t0.1\t0.1\t0.9\n\
+                      1\t1000\trs1\tA\tG\tG\tAGE\t900\t0.5\t0.01\t50\t1e-40\n\
+                      1\t1000\trs1\tA\tG\tG\tPC1\t900\t0.3\t0.01\t30\t1e-20\n\
+                      1\t2000\trs2\tA\tG\tG\tADD\t900\t0.02\t0.1\t0.2\t0.8\n\
+                      1\t2000\trs2\tA\tG\tG\tAGE\t900\t0.5\t0.01\t50\t1e-40\n\
+                      1\t2000\trs2\tA\tG\tG\tPC1\t900\t0.3\t0.01\t30\t1e-20\n";
+        let table = association_table(plink2, &region).unwrap();
+        let drawn: Vec<(u64, f64)> = table
+            .points
+            .iter()
+            .map(|point| (point.pos, (point.value * 1e6).round() / 1e6))
+            .collect();
+        assert_eq!(drawn, [(999, 0.045757), (1_999, 0.09691)]);
+        assert_eq!(table.test.as_deref(), Some("ADD"));
+        assert_eq!(table.left_out, ["AGE", "PC1"]);
+        assert_eq!(table.names, [(999, "rs1".into()), (1_999, "rs2".into())]);
+        // Across the genome, and in PLINK 1.9's own spacing, the same.
+        let read = genome_associations(plink2).unwrap();
+        assert_eq!(read.sequences[0].1.len(), 2);
+        assert_eq!(read.left_out, ["AGE", "PC1"]);
+        let plink = " CHR    SNP     BP   A1       TEST    NMISS         OR         STAT            P \n\
+                     \x20  1    rs1    100    A        ADD     1000      1.01       0.50       0.6171\n\
+                     \x20  1    rs1    100    A        AGE     1000      1.05      12.00      3.5e-33\n\
+                     \x20  1    rs1    100    A        SEX     1000      0.80      -8.00      1.2e-15\n";
+        let table = association_table(plink, &region).unwrap();
+        assert_eq!(table.points.len(), 1);
+        assert!(table.points[0].value < 1.0, "{:?}", table.points);
+
+        // One test throughout, whatever it is called, is every row, and
+        // nothing is said to be left out.
+        let dominant = plink
+            .replace("ADD", "DOM")
+            .replace("AGE", "DOM")
+            .replace("SEX", "DOM");
+        let table = association_table(&dominant, &region).unwrap();
+        assert_eq!(table.points.len(), 3);
+        assert_eq!(table.test, None);
+        assert!(table.left_out.is_empty());
+
+        // Several tests and none of them ADD: which one a scan is of is not
+        // the reader's to guess, and the refusal names them and how to keep
+        // one.
+        let error = association_table(&plink.replace("ADD", "DOM"), &region).unwrap_err();
+        assert_eq!(error.line, 1);
+        assert!(
+            error.to_string().contains(
+                "names 3 tests, DOM, AGE and SEX, and a scan is drawn from one, the additive \
+                 test ADD, which is not among them; keep the rows of the test to draw, as awk \
+                 'NR == 1 || $5 == \"DOM\"' does"
+            ),
+            "{error}"
+        );
+    }
+
+    /// BOLT-LMM writes the infinitesimal model's p-value before the one it
+    /// recommends, and with `--verboseStats` the linear regression's before
+    /// both. The first was drawn: a hit at 1e-20 under P_BOLT_LMM sat at 0.3,
+    /// and a 0.9 at 10.
+    #[test]
+    fn bolt_lmm_is_drawn_from_the_p_value_it_recommends() {
+        let region = Region::parse("1:1-300").unwrap();
+        let strengths = |table: &str| -> Vec<f64> {
+            association_table(table, &region)
+                .unwrap()
+                .points
+                .iter()
+                .map(|point| (point.value * 1e6).round() / 1e6)
+                .collect()
+        };
+        let bolt = "SNP\tCHR\tBP\tGENPOS\tALLELE1\tALLELE0\tA1FREQ\tF_MISS\tBETA\tSE\t\
+                    P_BOLT_LMM_INF\tCHISQ_BOLT_LMM\tP_BOLT_LMM\n\
+                    rs1\t1\t100\t0\tA\tG\t0.1\t0\t0.1\t0.01\t0.5\t20\t1e-20\n\
+                    rs2\t1\t200\t0\tA\tG\t0.1\t0\t0.1\t0.01\t1e-10\t2000\t0.9\n";
+        assert_eq!(strengths(bolt), [20.0, 0.045757]);
+        let verbose = "SNP CHR BP CHISQ_LINREG P_LINREG BETA SE CHISQ_BOLT_LMM_INF \
+                       P_BOLT_LMM_INF CHISQ_BOLT_LMM P_BOLT_LMM\n\
+                       rs1 1 100 30 1e-7 0.1 0.01 20 1e-5 20 1e-20\n";
+        assert_eq!(strengths(verbose), [20.0]);
+        // With the infinitesimal model alone, its p-value and not the linear
+        // regression's.
+        let infinitesimal = "SNP CHR BP CHISQ_LINREG P_LINREG BETA SE CHISQ_BOLT_LMM_INF \
+                             P_BOLT_LMM_INF\nrs1 1 100 30 1e-7 0.1 0.01 20 1e-5\n";
+        assert_eq!(strengths(infinitesimal), [5.0]);
     }
 
     /// PLINK 2 writes its header behind a `#`, where every other reader here
@@ -2494,6 +3092,26 @@ locus\t0.4
             1,
             "the same rule keeps the same rows"
         );
+    }
+
+    /// A row whose REF touches the window and whose alleles differ only
+    /// before it is no call of the window, though the same row's other allele
+    /// may be.
+    #[test]
+    fn an_allele_that_changes_nothing_in_the_window_is_left_out() {
+        let rows = "chr1\t97\t.\tCTTT\tGTTT\t.\t.\tAF=0.5\tGT\t0/1\t0/0\t1/1\n";
+        let region = Region::parse("chr1:100-200").unwrap();
+        assert!(variants(&cohort(rows), &region).unwrap().is_empty());
+        let read = genotypes(&cohort(rows), &region, None).unwrap();
+        assert!(read.sites.is_empty());
+        assert_eq!(read.records, 1);
+        let two = "chr1\t97\t.\tCTTT\tGTTT,C\t.\t.\tAF=0.5,0.25\tGT\t0/1\t0/0\t2/2\n";
+        let calls = variants(&cohort(two), &region).unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].value, Some(0.25));
+        assert_eq!(calls[0].category.as_deref(), Some("deletion"));
+        let read = genotypes(&cohort(two), &region, None).unwrap();
+        assert_eq!(read.sites.len(), 1);
     }
 
     /// The largest POS a file can write is one base from the top of the

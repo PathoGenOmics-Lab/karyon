@@ -603,6 +603,58 @@ fn a_logo_glyph_is_stretched_to_its_box() {
     assert!(stream.contains("/F1 20 Tf\n<0024> Tj"), "{stream}");
 }
 
+/// The letter of a flat column of a logo is a sliver twenty times as wide as
+/// it is tall, and poppler draws nothing for a glyph stretched that far. It is
+/// painted as its outline, in the box the text would fill, and the text is
+/// still there, drawn as nothing, to be searched and copied.
+#[test]
+fn a_letter_stretched_past_what_readers_draw_is_painted_as_its_outline() {
+    let mut svg = SvgWriter::new();
+    // T is 1,251 units of 2,048 in Liberation Sans Bold, its bar from 23 to
+    // 1,229 of them and 1,409 up, set at 7 pixels and asked to fill 152.
+    svg.glyph(10.0, 40.0, 152.0, 7.0, "T", "#e41a1c");
+    let pdf = convert(&svg.finish(200.0, 50.0, "none", "sans-serif"));
+    let stream = content(&pdf);
+    let (painted, set) = stream.split_once("h\nf\n").expect("an outline, filled");
+    let set = &set[..set.find("ET").expect("the text")];
+    assert!(
+        set.contains("3 Tr\n") && set.contains("<0037> Tj"),
+        "{stream}"
+    );
+    let points: Vec<[f64; 2]> = painted
+        .lines()
+        .filter(|line| line.ends_with(" m") || line.ends_with(" l"))
+        .map(|line| {
+            let mut numbers = line.split(' ').map(|word| word.parse().unwrap_or(f64::NAN));
+            [numbers.next().unwrap(), numbers.next().unwrap()]
+        })
+        .collect();
+    assert_eq!(points.len(), 8, "{stream}");
+    let across = 152.0 / 1251.0;
+    let corners = [
+        [10.0 + 23.0 * across, 40.0 - 7.0 * 1409.0 / 2048.0],
+        [10.0 + 1229.0 * across, 40.0],
+    ];
+    for axis in [0, 1] {
+        let of = |point: &[f64; 2]| point[axis];
+        let low = points.iter().map(of).fold(f64::MAX, f64::min);
+        let high = points.iter().map(of).fold(f64::MIN, f64::max);
+        for (edge, corner) in [(low, corners[0][axis]), (high, corners[1][axis])] {
+            assert!((edge - corner).abs() < 0.05, "{edge} is not {corner}");
+        }
+    }
+    assert_eq!(copied(&pdf, &embedded(&pdf)), ["T"]);
+
+    // Stretched less, it is text and nothing else.
+    let mut svg = SvgWriter::new();
+    svg.glyph(10.0, 40.0, 41.0, 7.0, "T", "#e41a1c");
+    let stream = content(&convert(&svg.finish(200.0, 50.0, "none", "sans-serif")));
+    assert!(
+        !stream.contains("3 Tr\n") && !stream.contains(" l\n"),
+        "{stream}"
+    );
+}
+
 #[test]
 fn a_label_turned_minus_ninety_reads_upwards() {
     let mut svg = SvgWriter::new();

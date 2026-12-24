@@ -16,33 +16,35 @@ karyon reads.slow5 -o signal.svg
 ![The same figure on the dark page](../assets/start/signal-dark.svg){ .k-dark width="720" height="156" }
 </figure>
 
-The ruler counts samples, and the current is in picoamperes, put there with the
-read's own digitisation, offset and range. The first read of the file is drawn
-and named in the margin, and the command says how many others the file holds.
+<div class="k-changes" markdown>
+
+The same file, drawn another way:
+
+- **Another read** `karyon reads.slow5 --read read_2 -o signal.svg`
+  By its name. Without one, the first of the file is drawn.
+- **Add the bases** `karyon reads.slow5 --with-moves moves.sam -o signal.svg`
+  Each base over the current it was called from, from the basecaller's SAM or BAM.
+- **Part of the read** `karyon sample:1-500 reads.slow5 -o signal.svg`
+  The place is `sample`, a colon and the samples.
+- **Another colour** `karyon reads.slow5 --color '#d55e00' -o signal.svg`
+  Any colour, as a hex code.
+
+</div>
+
+The ruler counts samples, and the current is in picoamperes. The read is named
+in the margin, and the command says how many others the file holds.
 
 ## Your file
 
-SLOW5 is text. A BLOW5 file is the same in binary, and `slow5tools view`
-writes it as text. A file of plain numbers, one sample after another, is read
-too, as picoamperes already.
+- **BLOW5** is the same in binary. `slow5tools view` writes it as SLOW5.
+- **Plain numbers**, one sample after another, are read too, as picoamperes.
+- **The bases** need the basecaller's move table, which Dorado writes with
+  `--emit-moves`. A base too narrow for its letter is a dot, and karyon says how
+  to letter them all.
 
-The bases the basecaller called come from its SAM or BAM, as Dorado writes it
-with `--emit-moves`: its move table puts each base over the stretch of
-current it was called from. A base too narrow for its letter at the figure's
-width is a dot, and the command says how many are, which window of samples
-letters every base in it and how many of the read's bases that is, as
-`sample:1-304 letters the 14 of the read's 114 bases in it`, and how wide a
-figure of the whole read letters every one, as `--width 6200`.
+## Files and options
 
-## Change it
-
-| To | Write |
-|:--|:--|
-| Another read | `--read read_2` |
-| The bases the basecaller called, over the current | `--with-moves moves.sam` |
-| Part of the read | `sample:1-500` as the place, before the file |
-| Another colour | `--color '#d55e00'` |
-
-The example files: [reads.slow5](../data/reads.slow5), and
-[moves.sam](../data/moves.sam) for the bases. Every option:
-`karyon help squiggle`, or the [command line reference](../guide/cli.md).
+- **Example files**: [reads.slow5](../data/reads.slow5), and
+  [moves.sam](../data/moves.sam) for the bases.
+- **Every option**: `karyon help squiggle`, or the
+  [command line reference](../guide/cli.md).

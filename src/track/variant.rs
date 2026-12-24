@@ -64,8 +64,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::region::Region;
 use crate::scale::Scale;
-use crate::style::{legible_ticks, Emphasis, QuantitativeAxis, Symbol};
+use crate::style::{cut_ticks, legible_ticks, Emphasis, QuantitativeAxis, Symbol};
 use crate::svg::Anchor;
 use crate::theme::Theme;
 use crate::track::axis::group_thousands;
@@ -89,7 +90,10 @@ pub enum VariantStyle {
 #[must_use = "a variant draws nothing until it is in a track"]
 #[non_exhaustive]
 pub struct Variant {
-    /// Position, 0-based. A VCF line at `POS` becomes `POS - 1`.
+    /// Position, 0-based. A VCF line at `POS` becomes `POS - 1`. A call at a
+    /// position before the figure's window whose [`Variant::alleles`] differ
+    /// at a base inside it, as a deletion's do, is drawn at the first base of
+    /// the window.
     pub pos: u64,
     /// Height of the stem, in the units of the track maximum. `None` draws a
     /// full-height stem, which is what you want when the variant has no
@@ -133,6 +137,62 @@ impl Variant {
         self.category = Some(category.into());
         self
     }
+
+    /// Where in `region` the call is drawn, or `None` where it changes
+    /// nothing there; see [`stands_at`].
+    pub(crate) fn stands_in(&self, region: &Region) -> Option<u64> {
+        let (reference, alternate) = self
+            .alleles
+            .as_ref()
+            .map_or(("", ""), |(reference, alternate)| {
+                (reference.as_str(), alternate.as_str())
+            });
+        stands_at(self.pos, reference, alternate, region)
+    }
+}
+
+/// Where in `region` a call anchored at `pos` is drawn: at its anchor, or at
+/// the region's first base where the anchor lies before it and what
+/// `reference` and `alternate` differ by reaches in. `None` for a call that
+/// changes no base of the region.
+///
+/// A deletion is written with the base before the ones it takes, so a window
+/// that starts at the first of those holds the whole of it and not its `POS`.
+/// Such a call was read, named in the key and measured on the axis, and drawn
+/// nowhere.
+pub(crate) fn stands_at(
+    pos: u64,
+    reference: &str,
+    alternate: &str,
+    region: &Region,
+) -> Option<u64> {
+    if region.contains(pos) {
+        return Some(pos);
+    }
+    if pos > region.start() {
+        return None;
+    }
+    // What the alleles share is no change. It is taken off their ends first
+    // and off their starts after, which leaves a deletion inside a repeat
+    // where a VCF aligns it, at the repeat's start.
+    let (reference, alternate) = (reference.as_bytes(), alternate.as_bytes());
+    let alike = |(a, b): &(&u8, &u8)| a.eq_ignore_ascii_case(b);
+    let shortest = reference.len().min(alternate.len());
+    let tail = reference
+        .iter()
+        .rev()
+        .zip(alternate.iter().rev())
+        .take_while(alike)
+        .count();
+    let head = reference
+        .iter()
+        .zip(alternate)
+        .take(shortest - tail)
+        .take_while(alike)
+        .count();
+    let from = pos.saturating_add(head as u64);
+    let to = pos.saturating_add((reference.len() - tail) as u64);
+    (from < to && from < region.end() && to > region.start()).then(|| region.start())
 }
 
 /// Variants drawn as lollipops or ticks, coloured by category.
@@ -343,6 +403,21 @@ impl VariantTrack {
         }
     }
 
+    /// Whether a call `kept` keeps stands past `ceiling`, which its stem is
+    /// drawn up to and no further.
+    fn past(&self, ceiling: f64, kept: impl Fn(&Variant) -> bool) -> bool {
+        self.style == VariantStyle::Lollipop
+            && self
+                .variants
+                .iter()
+                .filter(|variant| kept(variant))
+                .any(|variant| {
+                    variant
+                        .value
+                        .is_some_and(|value| value.is_finite() && value > ceiling)
+                })
+    }
+
     fn value_ceiling(&self) -> Option<f64> {
         self.variants
             .iter()
@@ -395,19 +470,32 @@ impl VariantTrack {
     }
 }
 
+/// The stems a key of several rows leaves, in pixels, where the band is tall
+/// enough to have had them under a key of one.
+const STEMS: f64 = 40.0;
+
 impl Track for VariantTrack {
     fn noun(&self) -> &str {
         "variant calls"
     }
 
     fn height(&self, scale: &Scale) -> f64 {
-        if self.keyed() {
-            let theme = Theme::default();
-            self.height
-                .max(self.legend(&theme).height(scale.width(), &theme) + self.radius + 2.0)
-        } else {
-            self.height
+        self.height_in(scale, &Theme::default())
+    }
+
+    // In the theme it is drawn in, since the words of the key wrap in it.
+    fn height_in(&self, scale: &Scale, theme: &Theme) -> f64 {
+        if !self.keyed() {
+            return self.height;
         }
+        // The stems keep the room a key of one row leaves them, up to
+        // `STEMS`, however many rows it wraps onto: in a figure the width of
+        // a journal's column the second row came out of the stems, which had
+        // 17 pixels left to tell a fraction of 0.1 from one of 1.
+        let key = self.legend(theme).height(scale.width(), theme);
+        let row = self.legend(theme).height(f64::INFINITY, theme);
+        let stems = (self.height - row - self.radius).clamp(2.0, STEMS);
+        self.height.max(key + self.radius + stems)
     }
 
     fn label(&self) -> Option<&str> {
@@ -418,12 +506,26 @@ impl Track for VariantTrack {
         self.has_scale().then_some(self.title.as_deref()).flatten()
     }
 
+    /// Room for the labels of the axis, the `+` of a pinned top a call runs
+    /// past among them wherever one does.
     fn y_axis_width(&self, theme: &Theme) -> f64 {
         if !self.has_scale() {
             return 0.0;
         }
         let (floor, ceiling) = self.value_range();
-        self.axis.label_room(floor, ceiling, theme.font_size - 1.0) + 8.0
+        let past = self.past(ceiling, |_| true);
+        let (_, labels) = cut_ticks(
+            &self.axis,
+            self.axis.values(floor, ceiling),
+            (floor, ceiling),
+            (false, past),
+        );
+        let size = theme.font_size - 1.0;
+        labels
+            .iter()
+            .map(|label| crate::svg::text_width(label, size))
+            .fold(0.0f64, f64::max)
+            + 8.0
     }
 
     fn draw(&self, ctx: &mut DrawContext<'_>) {
@@ -478,8 +580,18 @@ impl Track for VariantTrack {
             baseline - ((value - floor) / (ceiling - floor)).clamp(0.0, 1.0) * stem_room
         };
 
+        // A pinned top below a call in view draws it at the top, as a call
+        // of the top's value: a fraction of 2 under a pin of 1 was drawn as
+        // a 1. The top label says `1+`, and each call cut short carries a
+        // bar across its head at the top.
+        let cut = self.past(ceiling, |variant| variant.stands_in(ctx.region).is_some());
         let size = ctx.theme.font_size - 1.0;
-        let ticks = self.axis.values(floor, ceiling);
+        let (ticks, labels) = cut_ticks(
+            &self.axis,
+            self.axis.values(floor, ceiling),
+            (floor, ceiling),
+            (false, cut),
+        );
         let shown = legible_ticks(&ticks, y_of, size);
         if self.has_scale() {
             // The height a variant at the ceiling reaches, which is where the
@@ -521,7 +633,7 @@ impl Track for VariantTrack {
             }
             if ctx.axis.w > 0.0 {
                 let right = ctx.axis.right() - 4.0;
-                for (value, label) in ticks.iter().zip(self.axis.labels(&ticks)) {
+                for (value, label) in ticks.iter().zip(labels) {
                     if !shown.contains(value) {
                         continue;
                     }
@@ -572,13 +684,13 @@ impl Track for VariantTrack {
         let heads: Vec<(f64, f64)> = self
             .variants
             .iter()
-            .filter(|variant| ctx.region.contains(variant.pos))
-            .map(|variant| {
+            .filter_map(|variant| {
+                let pos = variant.stands_in(ctx.region)?;
                 let top = variant
                     .value
                     .filter(|value| value.is_finite())
                     .map_or(baseline - stem_room, y_of);
-                (ctx.scale.x_center(variant.pos), top)
+                Some((ctx.scale.x_center(pos), top))
             })
             .collect();
         let moved = if self.style == VariantStyle::Lollipop {
@@ -593,10 +705,10 @@ impl Track for VariantTrack {
         let mut at = 0;
 
         for variant in &self.variants {
-            if !ctx.region.contains(variant.pos) {
+            let Some(pos) = variant.stands_in(ctx.region) else {
                 continue;
-            }
-            let x = ctx.scale.x_center(variant.pos);
+            };
+            let x = ctx.scale.x_center(pos);
             let slot = slot_of(variant.category.as_deref());
             let color: &str = match slot {
                 Some(index) => palette
@@ -666,6 +778,27 @@ impl Track for VariantTrack {
                         ctx.theme.surface(),
                         ctx.theme.tokens.hairline,
                     );
+                    // Past the top, a bar across the head in the alert
+                    // colour, or in the ink where the head is in it already.
+                    if variant
+                        .value
+                        .is_some_and(|value| value.is_finite() && value > ceiling)
+                    {
+                        let alert = ctx.theme.color(1);
+                        let ink = if color.eq_ignore_ascii_case(alert) {
+                            ctx.theme.foreground.as_str()
+                        } else {
+                            alert
+                        };
+                        ctx.svg.line(
+                            head - radius * 1.8,
+                            top,
+                            head + radius * 1.8,
+                            top,
+                            ink,
+                            ctx.theme.tokens.stroke * 1.25,
+                        );
+                    }
                     let written = variant
                         .alleles
                         .as_ref()
@@ -971,7 +1104,39 @@ fn format_value(value: f64) -> String {
 mod tests {
     use super::*;
     use crate::figure::Figure;
-    use crate::region::Region;
+
+    /// A key that wraps takes its rows from the band's height and not from the
+    /// stems, so two calls of different fractions are told apart in a figure
+    /// the width of a journal's column. A band asked to be tall is left as
+    /// asked, and one row of key changes nothing.
+    #[test]
+    fn a_key_of_several_rows_leaves_the_stems_their_room() {
+        let calls: Vec<Variant> = ["missense_variant", "synonymous_variant", "stop_gained"]
+            .iter()
+            .zip([50, 150, 250])
+            .map(|(kind, at)| Variant::new(at).value(0.5).category(*kind))
+            .collect();
+        let track = VariantTrack::new(calls);
+        let theme = Theme::default();
+        let region = Region::new("chr1", 0, 400).unwrap();
+        let room = |track: &VariantTrack, width: f64| {
+            let scale = Scale::new(&region, 0.0, width);
+            let key = track.legend(&theme).height(width, &theme);
+            track.height(&scale) - key - track.radius
+        };
+        let wide = room(&track, 900.0);
+        for width in [110.0, 140.0, 200.0, 300.0] {
+            assert!(
+                room(&track, width) >= wide.min(STEMS),
+                "{width}: {} of {wide}",
+                room(&track, width)
+            );
+        }
+        let height = |track: &VariantTrack, width| track.height(&Scale::new(&region, 0.0, width));
+        assert_eq!(height(&track, 900.0), track.height);
+        let tall = track.clone().height(200.0);
+        assert_eq!(height(&tall, 110.0), 200.0);
+    }
 
     /// The title names what the stems measure, and there is nothing to
     /// title where no stem measures anything.
@@ -1001,6 +1166,75 @@ mod tests {
             None,
             "no value, no scale, no title"
         );
+    }
+
+    /// A window of exactly the bases a deletion takes starts one base past
+    /// its `POS`. The call was named in the key and measured on the axis and
+    /// drawn nowhere; it is drawn at the first of them on the page.
+    #[test]
+    fn a_deletion_that_reaches_into_the_window_is_drawn_at_its_first_base() {
+        let calls = [Variant::new(19)
+            .value(0.25)
+            .category("deletion")
+            .alleles("GAAA", "G")];
+        let drawn = |from: u64, to: u64, style: VariantStyle| {
+            Figure::new(Region::new("chr1", from, to).unwrap())
+                .push(VariantTrack::new(calls.clone()).style(style))
+                .to_svg()
+        };
+        let stem = |svg: &str| -> Option<f64> {
+            let (_, mark) = svg.split_once("GAAA&gt;G")?;
+            let (_, x) = mark.split_once("<line x1=\"")?;
+            x.split('"').next()?.parse().ok()
+        };
+        // The deleted bases, 21 to 23, and a window that opens on the last.
+        for (from, to) in [(20, 23), (22, 40)] {
+            let svg = drawn(from, to, VariantStyle::Lollipop);
+            let region = Region::new("chr1", from, to).unwrap();
+            // The rule under the band, which starts where the window does.
+            let (_, rule) = svg.split_once("<line x1=\"").unwrap();
+            let left: f64 = rule.split('"').next().unwrap().parse().unwrap();
+            let x = stem(&svg).unwrap_or_else(|| panic!("no call in {svg}"));
+            let base = (882.0 - left) / region.len() as f64;
+            assert!((x - left - base / 2.0).abs() < 1.0, "{x} from {left}");
+            assert!(svg.contains("<title>variant, 20 GAAA&gt;G, deletion, "));
+            assert_ne!(
+                drawn(from, to, VariantStyle::Tick).matches("<line").count(),
+                Figure::new(region)
+                    .push(VariantTrack::new(Vec::new()).style(VariantStyle::Tick))
+                    .to_svg()
+                    .matches("<line")
+                    .count()
+            );
+        }
+        // Past the last base it takes there is nothing of it.
+        assert_eq!(stem(&drawn(23, 40, VariantStyle::Lollipop)), None);
+    }
+
+    /// Where a call stands: at its anchor wherever that is in view, at the
+    /// window's first base where a base it changes is, and nowhere where only
+    /// what its alleles share is.
+    #[test]
+    fn a_call_stands_where_it_changes_the_window() {
+        let at = |reference: &str, alternate: &str, from: u64, to: u64| {
+            let region = Region::new("chr1", from, to).unwrap();
+            stands_at(19, reference, alternate, &region)
+        };
+        assert_eq!(at("GAAA", "G", 10, 30), Some(19));
+        assert_eq!(at("GAAA", "G", 20, 23), Some(20));
+        assert_eq!(at("gaaa", "G", 22, 30), Some(22));
+        assert_eq!(at("GAAA", "G", 23, 30), None);
+        // Two of four bases of a repeat gone, which are its first two.
+        assert_eq!(at("GAAAA", "GAA", 20, 21), Some(20));
+        assert_eq!(at("GAAAA", "GAA", 22, 30), None);
+        assert_eq!(at("AC", "GT", 20, 30), Some(20));
+        assert_eq!(at("AC", "GC", 20, 30), None);
+        // A base inserted after the anchor, an allele with no letters to
+        // compare, and a call that was given no alleles.
+        assert_eq!(at("C", "CTT", 20, 30), None);
+        assert_eq!(at("GAAA", "*", 20, 30), Some(20));
+        assert_eq!(at("", "", 20, 30), None);
+        assert_eq!(at("GAAA", "G", 5, 19), None);
     }
 
     /// One colour for every call takes the palette off the marks and the key,
@@ -1177,6 +1411,30 @@ mod tests {
         let theme = Theme::light();
         let track = VariantTrack::new(vec![Variant::new(1)]).max(1.0);
         assert!(track.y_axis_width(&theme) > 0.0);
+    }
+
+    /// A call past a pinned top was drawn as a call of the top's value, a
+    /// fraction of 2 under a pin of 1 exactly like a 1. The top label says
+    /// `1+`, and the call's head carries a bar.
+    #[test]
+    fn a_call_past_a_pinned_top_says_so() {
+        let calls = vec![Variant::new(100).value(0.5), Variant::new(500).value(2.0)];
+        let svg = Figure::new(Region::new("chr1", 0, 1_000).unwrap())
+            .push(VariantTrack::new(calls.clone()).max(1.0))
+            .to_svg();
+        assert!(svg.contains(">1+</text>"), "{svg}");
+        let alert = format!("stroke=\"{}\"", Theme::light().color(1));
+        assert_eq!(svg.matches(&alert).count(), 1, "{svg}");
+        // Out of view, or under a pin above it, nothing is said.
+        let short = Figure::new(Region::new("chr1", 0, 400).unwrap())
+            .push(VariantTrack::new(calls.clone()).max(1.0))
+            .to_svg();
+        assert!(!short.contains("+</text>"), "{short}");
+        let high = Figure::new(Region::new("chr1", 0, 1_000).unwrap())
+            .push(VariantTrack::new(calls).max(2.0))
+            .to_svg();
+        assert!(!high.contains("+</text>"), "{high}");
+        assert_eq!(high.matches(&alert).count(), 0);
     }
 
     #[test]

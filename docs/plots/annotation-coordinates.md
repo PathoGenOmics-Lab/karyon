@@ -26,32 +26,32 @@ codons, and a key to the colours.
 
 <div class="k-plots" markdown>
 
--   [![A depth profile, a reference band, the rpoB gene with its resistance-determining region as a second, stranded feature on a row of its own, and variant calls](../assets/figures/example.svg){ width="900" height="305" loading="lazy" }](../tracks/annotation.md#featuretrack)
+-   [![The genes of a plasmid as arrows, blue on the forward strand and pink on the reverse, packed into two rows over a ruler](../assets/start/card-features.svg){ .k-light .k-card width="400" height="97" loading="lazy" }![The genes of a plasmid as arrows, blue on the forward strand and pink on the reverse, packed into two rows over a ruler](../assets/start/card-features-dark.svg){ .k-dark .k-card width="400" height="97" loading="lazy" }](../tracks/annotation.md#featuretrack)
 
     **[Features](../tracks/annotation.md#featuretrack)**
     Intervals from BED or GFF3 packed into as few rows as the zoom allows, with strand shown by an arrowhead and by the strand colours the other tracks use.
 
--   [![Three transcription units over the ESX-1 genes of M. tuberculosis, each a bent arrow at its start site with a hairpin or a bar at its end, one of them leaderless, above the gene models](../assets/figures/example-transcripts.svg){ width="880" height="217" loading="lazy" .k-wide }](../tracks/annotation.md#transcriptionunittrack)
+-   [![Three transcription units over a gene cluster, each a bent arrow at its start site with a hairpin or a bar at its end, above the gene models](../assets/cards/transcripts.svg){ .k-light .k-card width="400" height="201" loading="lazy" }![Three transcription units over a gene cluster, each a bent arrow at its start site with a hairpin or a bar at its end, above the gene models](../assets/cards/transcripts-dark.svg){ .k-dark .k-card width="400" height="201" loading="lazy" }](../tracks/annotation.md#transcriptionunittrack)
 
     **[Transcription units](../tracks/annotation.md#transcriptionunittrack)**
     One RNA from its start site through its leader to its terminator, so the genes in a feature track beneath it read as transcribed together.
 
--   [![Six reading frames across three and a half kilobases, stop codons as ticks and open stretches as bars, forward frames above the line and reverse frames below](../assets/figures/example-frames.svg){ width="880" height="171" loading="lazy" .k-wide }](../tracks/annotation.md#orftrack)
+-   [![A gene above its six reading frames, stop codons as ticks and open stretches as bars, the forward frames in blue and the reverse in pink](../assets/start/card-orfs.svg){ .k-light .k-card width="400" height="202" loading="lazy" }![A gene above its six reading frames, stop codons as ticks and open stretches as bars, the forward frames in blue and the reverse in pink](../assets/start/card-orfs-dark.svg){ .k-dark .k-card width="400" height="202" loading="lazy" }](../tracks/annotation.md#orftrack)
 
     **[Six reading frames](../tracks/annotation.md#orftrack)**
     Stops and open stretches in all six frames, worked out from the sequence alone; requiring a start codon is a separate switch, off by default.
 
--   [![Two figures over the rpoB locus, each ending in a coordinate ruler labelled in kilobases: depth, annotation and allele frequencies above, a centred strand-composition score below](../assets/figures/example-visual-system.svg){ width="835" height="564" loading="lazy" }](../tracks/scales-keys.md#axistrack)
+-   [![Two genes above a ruler with round labels in kilobases](../assets/start/card-ruler.svg){ .k-light .k-card width="400" height="97" loading="lazy" }![Two genes above a ruler with round labels in kilobases](../assets/start/card-ruler-dark.svg){ .k-dark .k-card width="400" height="97" loading="lazy" }](../tracks/scales-keys.md#axistrack)
 
     **[Coordinate ruler](../tracks/scales-keys.md#axistrack)**
     Round, 1-based tick labels in one unit for the whole ruler: the numbers you would type into a genome browser.
 
--   [![rpoB codons 439 to 465 numbered and translated, with variant lollipops over codons 445 and 450 and a base ruler underneath](../assets/figures/example-codons.svg){ width="880" height="170" loading="lazy" .k-wide }](../tracks/scales-keys.md#codontrack)
+-   [![Variant calls over fourteen codons of a gene, the codons numbered and translated beneath the bases](../assets/start/card-codons.svg){ .k-light .k-card width="400" height="246" loading="lazy" }![Variant calls over fourteen codons of a gene, the codons numbered and translated beneath the bases](../assets/start/card-codons-dark.svg){ .k-dark .k-card width="400" height="246" loading="lazy" }](../tracks/scales-keys.md#codontrack)
 
     **[Codon ruler](../tracks/scales-keys.md#codontrack)**
     Codons numbered and translated along a coding sequence, counting from the far end on the reverse strand, so a change can be named by its residue.
 
--   [![One gene cluster in three genomes joined by identity ribbons, with a legend band beneath it: a filled swatch for the deleted block, an identity ramp and an outline for genes with no match](../assets/figures/example-cluster.svg){ width="880" height="258" loading="lazy" }](../tracks/scales-keys.md#legendtrack)
+-   [![Six elements along a sequence in three colours, and a legend under them naming the exon, the repeat and the enhancer](../assets/cards/legend.svg){ .k-light .k-card width="400" height="108" loading="lazy" }![Six elements along a sequence in three colours, and a legend under them naming the exon, the repeat and the enhancer](../assets/cards/legend-dark.svg){ .k-dark .k-card width="400" height="108" loading="lazy" }](../tracks/scales-keys.md#legendtrack)
 
     **[Legend](../tracks/scales-keys.md#legendtrack)**
     A key as a band of its own, placed where you push it and wrapped onto another row rather than dropping an entry.

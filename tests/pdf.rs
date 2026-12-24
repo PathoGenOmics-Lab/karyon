@@ -300,12 +300,16 @@ fn the_checker_catches_a_file_broken_in_each_way_it_checks() {
 
 /// Every figure the project commits, in order.
 ///
-/// Both folders are in every checkout, which is where this runs: the
+/// The folders are in every checkout, which is where this runs: the
 /// published crate carries neither the figures nor these tests.
 fn committed_figures() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut figures = Vec::new();
-    for (folder, fewest) in [("assets", 40), ("docs/assets/start", 20)] {
+    for (folder, fewest) in [
+        ("assets", 40),
+        ("docs/assets/start", 20),
+        ("docs/assets/cards", 60),
+    ] {
         let entries =
             fs::read_dir(root.join(folder)).unwrap_or_else(|error| panic!("{folder}: {error}"));
         let before = figures.len();

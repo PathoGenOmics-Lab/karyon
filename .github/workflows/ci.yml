@@ -157,7 +157,7 @@ jobs:
           cargo clippy --manifest-path playground/Cargo.toml --all-targets -- -D warnings
           cargo test --manifest-path playground/Cargo.toml
           cargo build --release --target wasm32-unknown-unknown \
-            --manifest-path playground/Cargo.toml
+            --manifest-path playground/Cargo.toml --lib --examples
       # The page draws its own picture of a tree, in JavaScript that no Rust
       # test reaches. It went a whole branch drawing branches that hung from
       # nothing, so it is checked here by being run.
@@ -167,6 +167,10 @@ jobs:
         run: node tests/tree-radio.test.js
       - name: Check the page's bridge
         run: node tests/karyon-wasm.test.js
+      # Every example of the playground at every setting its controls offer,
+      # over the module built above.
+      - name: Check the playground's examples
+        run: node playground/tests/examples.test.js
       - name: Docs
         run: cargo doc --no-deps
         env:
@@ -277,8 +281,8 @@ jobs:
       # going quietly unrendered the way those six did.
       - name: Render every figure
         run: |
-          examples="association circular copy_number evolutionary_surveillance
-                    gallery genomewide ideogram locus logo maps msa niche
+          examples="association cards circular copy_number
+                    evolutionary_surveillance gallery genomewide ideogram locus logo maps msa niche
                     pangenome phylo_dnds phylo_map phylogenetics pileup reading
                     regulation selection selection_atlas shapes snps synteny
                     visual_system"
@@ -292,8 +296,12 @@ jobs:
             exit 1
           fi
 
+          # The gallery's cards go straight into the site, which is the only
+          # place that shows them.
           for example in $examples; do
-            cargo run --example "$example" -- assets
+            folder=assets
+            if [ "$example" = cards ]; then folder=docs/assets/cards; fi
+            cargo run --example "$example" -- "$folder"
           done
       # `git diff` compares against the index, so a figure that was never
       # added is not stale to it, it is invisible. One arrived that way: the
@@ -308,8 +316,8 @@ jobs:
           sh docs/data/draw.sh "$PWD/target/release/karyon"
       - name: Fail if the committed figures are stale or missing
         run: |
-          git add --intent-to-add assets docs/assets/start
-          git diff --exit-code -- assets docs/assets/start
+          git add --intent-to-add assets docs/assets/start docs/assets/cards
+          git diff --exit-code -- assets docs/assets/start docs/assets/cards
       # The documentation site serves its own copies, because MkDocs only
       # serves what is under docs/. They are the same files and drift the
       # same way.

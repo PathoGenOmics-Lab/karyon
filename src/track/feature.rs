@@ -126,7 +126,18 @@ pub(crate) fn feature_title(feature: &Feature) -> String {
         title.push(')');
     }
     title.push_str(", ");
-    title.push_str(&span_label(feature.start, feature.end));
+    if feature.end < feature.start {
+        // Round the origin of a circular sequence, which a ring draws: the
+        // span pushed its end up to its start, and said `4,400,001 to
+        // 4,400,001` of a gene of twelve thousand bases.
+        title.push_str(&format!(
+            "{} to {} across the origin",
+            group_thousands(feature.start.saturating_add(1)),
+            group_thousands(feature.end.max(1))
+        ));
+    } else {
+        title.push_str(&span_label(feature.start, feature.end));
+    }
     let strand = strand_label(feature.strand);
     if !strand.is_empty() {
         title.push_str(", ");
@@ -1107,11 +1118,15 @@ impl Track for FeatureTrack {
     }
 
     fn height(&self, scale: &Scale) -> f64 {
-        // The theme only affects the height through the width of the labels,
-        // and the default font size is what the figure will use unless the
-        // caller changed it. Slight label crowding is a better failure mode
-        // than threading the theme through every height computation.
-        let (_, rows) = self.layout(scale, &Theme::default());
+        self.height_in(scale, &Theme::default())
+    }
+
+    /// The rows the features pack into with their names set in `theme`, which
+    /// is the packing [`Track::draw`] makes. Counted in the default theme and
+    /// drawn in the figure's, larger names took rows the band had no room for
+    /// and half the genes of a figure for slides were clipped away.
+    fn height_in(&self, scale: &Scale, theme: &Theme) -> f64 {
+        let (_, rows) = self.layout(scale, theme);
         rows as f64 * self.row_height + (rows.saturating_sub(1)) as f64 * self.row_gap
     }
 

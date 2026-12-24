@@ -797,17 +797,18 @@ pub(super) fn draw_unrooted_track(track: &TreeTrack, ctx: &mut DrawContext<'_>) 
             let angle = geometry.outward(&scene, *node);
             let (x, y) = geometry.tip_anchor(&scene, *node, angle);
             let right = angle.cos() >= 0.0;
+            let rotation = if right {
+                angle.to_degrees()
+            } else {
+                angle.to_degrees() + 180.0
+            };
             let ink = painted.as_ref().map_or_else(
                 || ctx.theme.muted.clone(),
                 |painted| painted.ink(&track.tree, *node, track.folded(), ctx.theme),
             );
             ctx.svg.text_rotated(
-                (x, y + size * 0.32),
-                if right {
-                    angle.to_degrees()
-                } else {
-                    angle.to_degrees() + 180.0
-                },
+                centred_on((x, y), rotation, size),
+                rotation,
                 &terminal_label(&track.tree, *node, track.folded(), &track.fold_names),
                 &ink,
                 size,

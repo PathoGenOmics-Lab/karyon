@@ -22,12 +22,14 @@
     return document.querySelector("[data-karyon-" + name + "]");
   }
 
+  // The page prints the command a terminal takes, and the program is handed
+  // the words after its own name.
   function command() {
-    return el.command.textContent;
+    return el.command.textContent.replace(/^\s*karyon\s+/, "");
   }
 
   function setCommand(text) {
-    el.command.textContent = text;
+    el.command.textContent = "karyon " + text;
   }
 
   function say(region, rest) {

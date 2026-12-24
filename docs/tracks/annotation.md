@@ -208,3 +208,5 @@ Open means a run of at least `min_codons` codons with no stop in it. Thirty is t
 Whether an open frame starts at a methionine is a separate question and a separate switch. `require_start` is off by default because the first thing a six-frame map is read for is where the stops are not, and a frame whose start lies off the left of the view is still open.
 
 The frames are numbered against the sequence you hand over, not against the chromosome: frame `-1` is read from the far end of that slice. Hand it the bases of the region on display, as `--orfs` does, and the reverse frames are those of what is on screen, which is what every ORF finder does. `orfs()` and `stops()` return the same findings as numbers.
+
+Zoomed out until several stops of a lane share a pixel column, one tick is drawn in it, and one mark for the open frames under a pixel wide, so a whole bacterial genome is about a megabyte of SVG rather than forty.

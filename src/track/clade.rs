@@ -435,6 +435,19 @@ impl Track for CladeTrack {
             ctx.svg.line(band.x, y, band.right(), y, &wire, 0.6);
         }
 
+        // Where a name has been written, the ones inside their blocks first, so
+        // that a name beside its block is never laid over one that has no
+        // other place to go.
+        let mut written: Vec<Rect> = self
+            .order
+            .iter()
+            .filter_map(|index| {
+                let (block, placed) = (&self.blocks[*index], self.placed[*index]?);
+                let spot = self.name_spot(ctx, band, block, placed)?;
+                spot.inside.then(|| spot.boxes[0])
+            })
+            .collect();
+        let mut unwritten = 0usize;
         for (slot, index) in self.order.iter().enumerate() {
             let Some(placed) = self.placed[*index] else {
                 continue;
@@ -444,7 +457,15 @@ impl Track for CladeTrack {
                 .color
                 .clone()
                 .unwrap_or_else(|| theme.color(slot).to_string());
-            self.draw_block(ctx, block, placed, &color, &names);
+            unwritten += usize::from(!self.draw_block(
+                ctx,
+                band,
+                block,
+                placed,
+                &color,
+                &names,
+                &mut written,
+            ));
         }
 
         let mut notes: Vec<String> = Vec::new();
@@ -453,6 +474,9 @@ impl Track for CladeTrack {
         }
         if self.unplaced() > 0 {
             notes.push(format!("{} blocks unplaced", self.unplaced()));
+        }
+        if unwritten > 0 {
+            notes.push(format!("+{unwritten} unlabelled"));
         }
         if !notes.is_empty() {
             ctx.svg.text(
@@ -526,16 +550,14 @@ impl CladeTrack {
         title
     }
 
-    fn draw_block(
+    /// Where a block lies across the window, its width floored, or `None` where
+    /// it is out of view.
+    fn block_span(
         &self,
-        ctx: &mut DrawContext<'_>,
+        ctx: &DrawContext<'_>,
+        band: Rect,
         block: &CladeBlock,
-        placed: Placed,
-        color: &str,
-        rows: &[String],
-    ) {
-        let band = ctx.band;
-        let theme = ctx.theme;
+    ) -> Option<(f64, f64)> {
         let x0 = ctx.scale.x(block.start);
         let x1 = ctx.scale.x(block.end);
         let (x0, x1) = if x1 - x0 < self.min_block {
@@ -544,9 +566,70 @@ impl CladeTrack {
         } else {
             (x0, x1)
         };
-        if x1 < band.x - 2.0 || x0 > band.right() + 2.0 {
-            return;
-        }
+        (x1 >= band.x - 2.0 && x0 <= band.right() + 2.0).then_some((x0, x1))
+    }
+
+    /// Where a block's name can be written: inside the block where it is wide
+    /// enough, and otherwise above it and then below. `None` for a block with
+    /// no name to write or out of view.
+    ///
+    /// A ten kilobase deletion on a four megabase axis is two pixels wide, so
+    /// at genome scale no block ever holds its own name. Beside it the name
+    /// still points at it, and the alternative is a figure with every label
+    /// missing.
+    fn name_spot(
+        &self,
+        ctx: &DrawContext<'_>,
+        band: Rect,
+        block: &CladeBlock,
+        placed: Placed,
+    ) -> Option<NameSpot> {
+        let name = block.name.as_ref().filter(|_| self.show_block_names)?;
+        let (x0, x1) = self.block_span(ctx, band, block)?;
+        let size = ctx.theme.font_size;
+        let width = text_width(name, size);
+        let (left, right) = (x0.max(band.x), x1.min(band.right()));
+        let mid = ((left + right) / 2.0).clamp(
+            band.x + width / 2.0,
+            (band.right() - width / 2.0).max(band.x + width / 2.0),
+        );
+        let top = self.row_centre(band, placed.first) - self.row_height / 2.0;
+        let bottom = self.row_centre(band, placed.last) + self.row_height / 2.0;
+        // The box of a line of text whose baseline is at `y`.
+        let line = |y: f64| Rect {
+            x: mid - width / 2.0,
+            y: y - size,
+            w: width,
+            h: size,
+        };
+        let inside = right - left >= width + 8.0;
+        let boxes = if inside {
+            vec![line((top + bottom) / 2.0 + size * 0.35)]
+        } else {
+            [top - 2.0, bottom + size]
+                .into_iter()
+                .map(line)
+                .filter(|at| at.y >= band.y && at.bottom() <= band.bottom())
+                .collect()
+        };
+        Some(NameSpot { inside, boxes })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_block(
+        &self,
+        ctx: &mut DrawContext<'_>,
+        band: Rect,
+        block: &CladeBlock,
+        placed: Placed,
+        color: &str,
+        rows: &[String],
+        written: &mut Vec<Rect>,
+    ) -> bool {
+        let theme = ctx.theme;
+        let Some((x0, x1)) = self.block_span(ctx, band, block) else {
+            return true;
+        };
 
         let top = self.row_centre(band, placed.first) - self.row_height / 2.0;
         let bottom = self.row_centre(band, placed.last) + self.row_height / 2.0;
@@ -587,47 +670,29 @@ impl CladeTrack {
         ctx.svg
             .rect_outline(x0, top, x1 - x0, bottom - top, color, 1.0);
 
-        if self.show_block_names {
-            if let Some(name) = &block.name {
-                let size = theme.font_size;
-                let width = text_width(name, size);
-                let (left, right) = (x0.max(band.x), x1.min(band.right()));
-                let mid = ((left + right) / 2.0).clamp(
-                    band.x + width / 2.0,
-                    (band.right() - width / 2.0).max(band.x + width / 2.0),
-                );
-                if right - left >= width + 8.0 {
-                    ctx.svg.text(
-                        mid,
-                        (top + bottom) / 2.0 + size * 0.35,
-                        name,
-                        &theme.foreground,
-                        size,
-                        Anchor::Middle,
-                    );
-                } else {
-                    // A ten kilobase deletion on a four megabase axis is two
-                    // pixels wide, so at genome scale no block ever holds its
-                    // own name. Beside it the name still points at it, and the
-                    // alternative is a figure with every label missing.
-                    let above = top - 2.0;
-                    let below = bottom + size;
-                    let y = if above - size >= band.y {
-                        Some(above)
-                    } else if below <= band.bottom() {
-                        Some(below)
+        let mut named = true;
+        if let (Some(name), Some(spot)) = (&block.name, self.name_spot(ctx, band, block, placed)) {
+            // One inside its block is on the list already, and is the only
+            // name that can be there.
+            let free = |at: &&Rect| spot.inside || !written.iter().any(|other| overlap(at, other));
+            match spot.boxes.iter().find(free).copied() {
+                Some(at) => {
+                    let ink = if spot.inside {
+                        &theme.foreground
                     } else {
-                        None
+                        written.push(at);
+                        &theme.muted
                     };
-                    if let Some(y) = y {
-                        ctx.svg
-                            .text(mid, y, name, &theme.muted, size, Anchor::Middle);
-                    }
+                    let (mid, y) = (at.x + at.w / 2.0, at.bottom());
+                    ctx.svg
+                        .text(mid, y, name, ink, theme.font_size, Anchor::Middle);
                 }
+                None => named = false,
             }
         }
 
         ctx.svg.end_group();
+        named
     }
 
     /// Whether the leaf on `row` is one of the block's taxa.
@@ -642,6 +707,19 @@ impl CladeTrack {
             .map(|name| block.taxa.iter().any(|taxon| taxon == name))
             .unwrap_or(false)
     }
+}
+
+/// Where the name of a block can be written, best place first, as the boxes its
+/// line of text would fill.
+struct NameSpot {
+    /// Whether the block is wide enough to hold it.
+    inside: bool,
+    boxes: Vec<Rect>,
+}
+
+/// Whether two boxes share more than an edge.
+fn overlap(a: &Rect, b: &Rect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
 /// Row of every leaf, by name, in the order the tree lays them out.
@@ -720,6 +798,77 @@ mod tests {
 
     fn scale() -> Scale {
         Scale::new(&Region::new("chr", 0, 10_000).unwrap(), 0.0, 900.0)
+    }
+
+    /// The headings of the metadata columns move the rows down, and the blocks
+    /// with them. Left where they were, a block stood four rows above the taxa
+    /// that carry it.
+    #[test]
+    fn blocks_stay_on_their_rows_under_the_headings_of_a_sample_sheet() {
+        let region = Region::new("chr", 0, 1_000).unwrap();
+        let theme = Theme::light();
+        let drawn = |track: CladeTrack| {
+            let head = track.traits.heading_height();
+            let svg = Figure::new(region.clone())
+                .show_region_label(false)
+                .theme(theme.clone())
+                .push(track)
+                .to_svg();
+            // The one block is outlined in the first colour, over its rows.
+            let outline = svg
+                .split("<rect ")
+                .find(|rect| rect.contains("fill=\"none\"") && rect.contains(theme.color(0)))
+                .unwrap();
+            let top: f64 = outline
+                .split("y=\"")
+                .nth(1)
+                .and_then(|after| after.split('"').next())
+                .unwrap()
+                .parse()
+                .unwrap();
+            let row: f64 = svg
+                .split("<text ")
+                .find(|text| text.contains(">C</text>"))
+                .and_then(|text| text.split("y=\"").nth(1))
+                .and_then(|after| after.split('"').next())
+                .unwrap()
+                .parse()
+                .unwrap();
+            (head, row - top)
+        };
+        let track = || CladeTrack::new(tree(), vec![CladeBlock::new(200, 700, ["C", "D"])]);
+        let sheet = crate::read::sheet::Sheet::parse("sample\tlineage\nC\tL1\nD\tL2\n");
+        let sheet = Traits::from_sheet(&sheet.unwrap()).strips(["lineage"]);
+        let (none, bare) = drawn(track());
+        let (head, under) = drawn(track().traits(sheet));
+        assert!(none == 0.0 && head > 0.0);
+        assert!((bare - under).abs() < 1e-6, "{bare} and {under}");
+    }
+
+    /// Two blocks too narrow for their names, side by side: one is named above
+    /// and the other below, and a third, with nowhere left, is counted.
+    #[test]
+    fn names_beside_blocks_are_not_written_over_each_other() {
+        let named = |count: usize| {
+            let blocks = (0..count)
+                .map(|at| {
+                    let start = 5_000 + at as u64 * 60;
+                    CladeBlock::new(start, start + 20, ["C", "D"]).name(format!("deletion {at}"))
+                })
+                .collect();
+            Figure::new(Region::new("chr", 0, 10_000).unwrap())
+                .push(CladeTrack::new(tree(), blocks))
+                .to_svg()
+        };
+        let two = named(2);
+        assert!(two.contains(">deletion 0</text>") && two.contains(">deletion 1</text>"));
+        assert!(!two.contains("unlabelled"));
+        let four = named(4);
+        let written = |at: &usize| four.contains(&format!(">deletion {at}</text>"));
+        assert_eq!((0..4).filter(written).count(), 2);
+        assert!(four.contains(">+2 unlabelled</text>"));
+        // Every block still says its name to a pointer.
+        assert_eq!(four.matches("<title>deletion ").count(), 4);
     }
 
     #[test]

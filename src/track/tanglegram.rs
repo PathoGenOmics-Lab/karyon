@@ -39,7 +39,7 @@
 //! neighbouring track could be sorted into. A tanglegram is read on its own.
 
 use crate::scale::Scale;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::style::LinePattern;
 use crate::svg::{fit_text, num, text_width, Anchor};
@@ -71,7 +71,8 @@ pub enum TangleLabels {
     Left,
     /// Write one name beside the right tree.
     Right,
-    /// Write names at both ends of every tie, the clearest tracing view.
+    /// Write names at both ends of every tie, the clearest tracing view, and
+    /// beside every tip that has none.
     #[default]
     Both,
 }
@@ -530,11 +531,15 @@ impl Track for TanglegramTrack {
         (!legend.is_empty()).then_some(legend)
     }
 
-    fn height(&self, _scale: &Scale) -> f64 {
+    fn height(&self, scale: &Scale) -> f64 {
+        self.height_in(scale, &Theme::default())
+    }
+
+    fn height_in(&self, _scale: &Scale, theme: &Theme) -> f64 {
         // The names sit above the trees, so they are part of the height. Left
         // out, the last tip of an eight tip pair fell past the bottom of the
         // band and the clip took it.
-        self.rows() as f64 * self.row_height + self.header(&Theme::default())
+        self.rows() as f64 * self.row_height + self.header(theme)
     }
 
     fn label(&self) -> Option<&str> {
@@ -750,6 +755,42 @@ impl Track for TanglegramTrack {
             }
         }
 
+        // A tip with no tie is named as the others are, since the names were
+        // written with the ties: the tips one tree has and the other has not
+        // were the only ones a reader could not name.
+        for (tree, right, shown) in [
+            (&self.left, false, left_labels),
+            (&self.right, true, right_labels),
+        ] {
+            if !shown {
+                continue;
+            }
+            let tied: BTreeSet<usize> = ties
+                .iter()
+                .map(|(_, from, to)| if right { *to } else { *from })
+                .collect();
+            for (row, name) in tree.leaf_names().iter().enumerate() {
+                if name.is_empty() || tied.contains(&row) {
+                    continue;
+                }
+                let (x, anchor) = if right {
+                    (x1 - 4.0, Anchor::End)
+                } else {
+                    (x0 + 4.0, Anchor::Start)
+                };
+                ctx.svg.begin_titled(&format!("{name}, unmatched"));
+                ctx.svg.text(
+                    x,
+                    tip_first + row as f64 * self.row_height + name_size * 0.35,
+                    &fit_text(name, (label_room - 9.0).max(1.0), name_size),
+                    &ctx.theme.muted,
+                    name_size,
+                    anchor,
+                );
+                ctx.svg.end_group();
+            }
+        }
+
         for (tree, mirror) in [(&self.left, false), (&self.right, true)] {
             let area = Rect {
                 x: if mirror { band.right() - side } else { band.x },
@@ -913,6 +954,40 @@ mod tests {
             .push(TanglegramTrack::new(one, two))
             .to_svg();
         assert!(svg.contains("2 unmatched"), "a missing line goes unseen");
+    }
+
+    #[test]
+    fn a_tip_with_no_tie_is_named_beside_its_own_tree() {
+        let draw = |labels: TangleLabels| {
+            let one = Tree::parse_newick("((A,B),(C,(D,E)));").unwrap();
+            let two = Tree::parse_newick("((A,C),(B,(E,F)));").unwrap();
+            Figure::new(region())
+                .show_region_label(false)
+                .push(TanglegramTrack::new(one, two).labels(labels))
+                .to_svg()
+        };
+        // Its row, as the tips that are joined: the fourth of the left tree and
+        // the fifth of the right, on the side the tree is on.
+        let place = |svg: &str, name: &str| -> Option<(f64, f64)> {
+            let text = svg
+                .split("<text")
+                .find(|text| text.contains(&format!(">{name}</text>")))?;
+            let number = |key: &str| -> f64 {
+                let value = text.split(&format!(" {key}=\"")).nth(1).unwrap();
+                value.split('"').next().unwrap().parse().unwrap()
+            };
+            Some((number("x"), number("y")))
+        };
+        let both = draw(TangleLabels::Both);
+        let (d, f) = (place(&both, "D").unwrap(), place(&both, "F").unwrap());
+        let a = place(&both, "A").unwrap();
+        assert_eq!((d.0, d.1 - a.1), (a.0, 48.0));
+        assert!(f.0 > d.0 + 100.0 && f.1 - a.1 == 64.0, "{d:?} {f:?}");
+        assert!(both.contains("<title>D, unmatched</title>"));
+        // And on the side whose names were asked for, as every other.
+        let left = draw(TangleLabels::Left);
+        assert!(place(&left, "D").is_some() && place(&left, "F").is_none());
+        assert!(place(&draw(TangleLabels::None), "D").is_none());
     }
 
     #[test]

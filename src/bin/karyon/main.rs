@@ -27,6 +27,7 @@
 
 use karyon::cli::{args, stack};
 
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -254,8 +255,9 @@ fn said_for(kind: args::Kind, flag: &str) -> Option<&'static str> {
 "
         }
         (Kind::Manhattan, "--label") => {
-            "    --label <TEXT>       the name in the left gutter. A column of p-values is
-                         titled -log10 p under it already
+            "    --label <TEXT>       the name in the left gutter. The axis is titled under
+                         it by the table's header already: -log10 p for
+                         p-values and LOG10P, or the column's own name, FST
 "
         }
         (Kind::CopyNumber, "--sample") => {
@@ -332,13 +334,16 @@ fn said_for(kind: args::Kind, flag: &str) -> Option<&'static str> {
         }
         (Kind::Manhattan, "--max") => {
             "    --max <V>            the top of the scale, pinned, so figures drawn apart
-                         are read off one ceiling
+                         are read off one ceiling; a point past it is struck
+                         along the top and the top label reads 10+, and a
+                         --threshold above it is said on standard error
 "
         }
         (Kind::Windows, "--max") => {
             "    --max <V>            the top of the scale, and the bottom as far below the
                          line, as 2 for a scale from -2 to 2, so figures drawn
-                         apart are read off one scale
+                         apart are read off one scale; a window past an end is
+                         struck along it, and the end reads 2+ or ≤-2
 "
         }
         (Kind::Matrix | Kind::Heatmap, "--max") => {
@@ -357,7 +362,8 @@ fn said_for(kind: args::Kind, flag: &str) -> Option<&'static str> {
         }
         (Kind::Pairs, "--max") => {
             "    --max <V>            the value drawn at full colour, as 0.5 to read weak
-                         linkage; an r² is read against 1 until told
+                         linkage; an r² is read against 1 until told. A pair
+                         past it carries a dot, and the key reads 0.5+
 "
         }
         (_, "--max-rows") => {
@@ -430,8 +436,11 @@ fn help_on(topic: &str) -> Result<String, String> {
     }
     // `--circular` only where the track has a ring: a tree's help naming it
     // would offer a flag the tree is refused with. `--panel-columns` only
-    // where the track is drawn over a place, the panels it lays out being
-    // places; a tree's help kept under sixty lines without it.
+    // where the track is drawn over a place, its own or one written, the
+    // panels it lays out being places; a tree's help kept under sixty lines
+    // without it, and an alignment's left it out though it lays out two.
+    // `--shade` only where the track is laid on the coordinates: a tree's, a
+    // variable-site panel's and an ideogram's offered the flag they refuse.
     let mut options = vec![
         "--title",
         "--width",
@@ -443,10 +452,12 @@ fn help_on(topic: &str) -> Result<String, String> {
         "--no-legend",
         "--same-scale",
     ];
-    if kind.needs_region() {
+    if kind.needs_region() || kind.own_place() {
         options.push("--panel-columns");
     }
-    options.push("--shade");
+    if !kind.takes_no_place() && kind != args::Kind::Ideogram {
+        options.push("--shade");
+    }
     if kind.ring() {
         options.push("--circular");
     }
@@ -549,6 +560,18 @@ fn format_track(topic: &str) -> Option<(String, args::Kind)> {
     let (file, called, kind) = named(topic.to_string(), topic.to_string())
         .filter(|_| word.contains('.'))
         .or_else(|| named(format!("file.{word}"), format!("a .{word}")))?;
+    // A format karyon does not read is answered with the command that writes
+    // the text of it a track reads, before that track's help: `karyon help
+    // cram` said a .cram named on its own is a --coverage track, and every
+    // track refuses one.
+    let named_file = if word.contains('.') {
+        topic.to_string()
+    } else {
+        format!("FILE.{word}")
+    };
+    if let Some(line) = unread(&word, &named_file) {
+        return Some((line, kind));
+    }
     let others: Vec<&str> = args::Kind::ALL
         .iter()
         .filter(|other| **other != kind && other.could_read(&file))
@@ -563,6 +586,35 @@ fn format_track(topic: &str) -> Option<(String, args::Kind)> {
         }
     }
     Some((line, kind))
+}
+
+/// What `karyon help` says of a format karyon does not read, named by its
+/// extension, as `cram`, or by a file's name: that it is not read, and the
+/// command that writes the text a track reads, which is piped in as `-`.
+fn unread(word: &str, file: &str) -> Option<String> {
+    let ending = word
+        .strip_suffix(".gz")
+        .unwrap_or(word)
+        .rsplit('.')
+        .next()
+        .unwrap_or(word);
+    Some(match ending {
+        "cram" => format!(
+            "a .cram is not read here: samtools depth -a -r REGION {file} writes its depth as \
+             --coverage reads it, and samtools view -h {file} REGION its reads as --pileup and \
+             --split-reads read them, each piped in as -"
+        ),
+        "cool" => format!(
+            "a .cool is not read here, being cooler's HDF5: cooler dump --join -r REGION {file} \
+             writes its contacts as the BEDPE --pairs reads, piped in as -"
+        ),
+        "mcool" => format!(
+            "a .mcool is not read here, being cooler's HDF5: cooler ls {file} lists its \
+             resolutions, and cooler dump --join -r REGION {file}::/resolutions/N writes one of \
+             them as the BEDPE --pairs reads, piped in as -"
+        ),
+        _ => return None,
+    })
 }
 
 /// What `karyon help all` prints: every track and every option, in full.
@@ -586,10 +638,11 @@ under the last track laid on the coordinates unless --axis puts one elsewhere
 or --no-axis leaves it out, and unless nothing in the figure is laid on the
 coordinates: a phylogeny is not, so a stack of trees gets no ruler measuring a
 window it is not drawn in, and a figure made only of --tree, --tanglegram and
---snps tracks takes no region at all. An alignment, a table over time or over
-the sites of a gene, and a read's signal are their own place: named nowhere,
-the figure is laid over all of it, and its ruler counts columns, weeks, sites
-or samples rather than bases. With no place, --manhattan, --coverage,
+--snps tracks takes no region at all, nor --axis, which would measure nothing
+in it. An alignment, a table over time or over the sites of a gene, and a
+read's signal are their own place: named nowhere, the figure is laid over all
+of it, and its ruler counts columns, weeks, sites or samples rather than
+bases, and stands where --axis does. With no place, --manhattan, --coverage,
 --windows, --copy-number and --heatmap tracks are drawn across the whole
 genome: every sequence they name, end to end, in the order chromosomes are
 counted, each as long as the furthest any file reaches on it, or as long as a
@@ -879,9 +932,12 @@ TRACK OPTIONS, each describing the track before it, once
                          recombination rate or a scan, as 100 for a depth; of
                          windows, with the bottom as far below the line; and
                          the value a matrix, a heatmap or pairs draw at full
-                         colour, as 1 for an r²
-    --color <HEX>        as in '#d55e00'; after calls, every call in it, each
-                         consequence keeping its shape, of which there are four
+                         colour, as 1 for an r². What runs past it is struck
+                         along the edge, or dotted, and the end reads 100+
+    --color <HEX>        as in '#d55e00', or a colour's name, as darkred, or
+                         rgb(213,94,0); what is no colour is refused. After
+                         calls, every call in it, each consequence keeping its
+                         shape, of which there are four
     --genetic-code <N>   the NCBI translation table a codon ruler reads, as 2
                          for vertebrate mitochondria; by default the one the
                          annotation's CDS names, or 1, whose residues 11 shares
@@ -891,7 +947,9 @@ TRACK OPTIONS, each describing the track before it, once
 
 FIGURE OPTIONS
     --title <TEXT>
-    --width <PX>         900 by default
+    --width <PX>         900 by default; one too narrow for the figure's margins,
+                         names and tracks is raised to the narrowest that
+                         holds them, and says so
     --theme <NAME>       light or dark
     --background <HEX>   the colour under the figure, as in '#fbfaff', for a
                          page or a slide of another colour than the theme's
@@ -934,9 +992,9 @@ FIGURE OPTIONS
                          column. Every sheet of the figure takes them
     -o, --output <FILE>  the file the figure is written to, standard output by
                          default. A name ending in .pdf is written as PDF and
-                         any other as SVG; one ending in .png, .eps or another
-                         format is refused, and the message names a tool that
-                         makes it from one of them. A PDF embeds the
+                         any other as SVG; one ending in .png, .eps, .gz or
+                         another format is refused, and the message names a
+                         tool that makes it from one of them. A PDF embeds the
                          Liberation faces its text is set in
     -h, --help
     -V, --version
@@ -1002,8 +1060,8 @@ EXAMPLE
 ";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
+    let stdout = io::stdout();
+    match words(std::env::args_os().skip(1)).and_then(|args| run(&args, &mut stdout.lock())) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("karyon: {message}");
@@ -1012,34 +1070,51 @@ fn main() -> ExitCode {
     }
 }
 
-/// Everything `main` does, with the errors still values.
-fn run(args: &[String]) -> Result<(), String> {
+/// The words of the command line as text, or the first that is not UTF-8,
+/// named.
+///
+/// The parser reads text, and `std::env::args` panics on a word that is not
+/// one, so a label typed in Latin-1 or a file named in a legacy encoding was a
+/// panic and exit 101 rather than a line saying which word it was. The word is
+/// written as Rust writes it, with the bytes that are not UTF-8 as `\xE9`.
+fn words(args: impl IntoIterator<Item = OsString>) -> Result<Vec<String>, String> {
+    args.into_iter()
+        .map(|word| {
+            word.into_string().map_err(|word| {
+                format!(
+                    "{word:?} is not UTF-8, which karyon reads every word of its command line \
+                     as; a file named so can be renamed, or linked to under a name that is"
+                )
+            })
+        })
+        .collect()
+}
+
+/// Everything `main` does, with the errors still values, and what it prints
+/// written to `out`, which is standard output.
+fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     // Nothing at all is someone finding out what this is, and the answer is
     // the help rather than an error telling them to ask for it.
     if args.is_empty() {
-        print!("{SHORT}");
-        return Ok(());
+        return standard_output(out, SHORT);
     }
     let request = args::parse(args).map_err(|error| error.to_string())?;
     let invocation = match request {
-        args::Request::Help => {
-            print!("{SHORT}");
-            return Ok(());
-        }
+        args::Request::Help => return standard_output(out, SHORT),
         args::Request::HelpOn(topic) => {
             let (pointer, help) = help_or_format(&topic)?;
             if let Some(pointer) = pointer {
                 eprintln!("karyon: {pointer}");
             }
-            print!("{help}");
-            return Ok(());
+            return standard_output(out, &help);
         }
         args::Request::Version => {
-            println!("karyon {}", karyon::VERSION);
-            return Ok(());
+            return standard_output(out, &format!("karyon {}\n", karyon::VERSION))
         }
-        args::Request::Completions(shell) => return standard_output(&completions::script(shell)),
-        args::Request::Manual => return standard_output(&manual::page()),
+        args::Request::Completions(shell) => {
+            return standard_output(out, &completions::script(shell))
+        }
+        args::Request::Manual => return standard_output(out, &manual::page()),
         args::Request::Draw(invocation) => invocation,
         // Request is #[non_exhaustive] and this program is a crate of its own,
         // so it needs an arm for a request it was written without. Built with
@@ -1067,23 +1142,36 @@ fn run(args: &[String]) -> Result<(), String> {
             for note in &pdf.notes {
                 eprintln!("karyon: {}: {note}", path.display());
             }
-            pdf.save(path)
-                .map_err(|error| format!("{}: {error}", path.display()))?
+            pdf.save(path).map_err(|error| unwritten(path, &error))?
         }
-        Some(path) => {
-            fs::write(path, svg).map_err(|error| format!("{}: {error}", path.display()))?
-        }
-        None => standard_output(&svg)?,
+        Some(path) => fs::write(path, svg).map_err(|error| unwritten(path, &error))?,
+        None => standard_output(out, &svg)?,
     }
     Ok(())
 }
 
-/// Writes `text` to standard output, and says why where it cannot. A figure,
-/// a script and the manual page are piped as often as not, and `print!`
-/// panics on a pipe its reader closed.
-fn standard_output(text: &str) -> Result<(), String> {
-    let stdout = io::stdout();
-    let mut out = stdout.lock();
+/// Why a figure could not be written to `path`: the folder it goes in where
+/// that is what is missing, since "no such file" of a file about to be made
+/// says nothing.
+fn unwritten(path: &std::path::Path, error: &io::Error) -> String {
+    match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() && !folder.exists() => format!(
+            "{}: there is no folder {}; make it first",
+            path.display(),
+            folder.display()
+        ),
+        _ => format!("{}: {error}", path.display()),
+    }
+}
+
+/// Writes `text` to `out`, standard output, and says why where it cannot.
+///
+/// Everything the program prints goes through here: a figure, a script, the
+/// manual page, the help and the version are piped as often as not, as
+/// `karyon help all | head` pipes them, and `print!` panics on a pipe whose
+/// reader has gone. The help and the version were printed so, and died with a
+/// panic and exit 101 where the figure said why in one line and exited 1.
+fn standard_output(out: &mut dyn Write, text: &str) -> Result<(), String> {
     out.write_all(text.as_bytes())
         .and_then(|()| out.flush())
         .map_err(|error| format!("standard output: {error}"))
@@ -1093,9 +1181,53 @@ fn standard_output(text: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// `run` with what it prints kept rather than written to standard output.
+    fn ran(args: &[String]) -> Result<String, String> {
+        let mut out = Vec::new();
+        run(args, &mut out)?;
+        Ok(String::from_utf8(out).expect("karyon prints UTF-8"))
+    }
+
     #[test]
     fn help_is_printed_rather_than_a_figure() {
-        assert!(run(&["--help".to_string()]).is_ok());
+        assert_eq!(ran(&["--help".to_string()]).unwrap(), SHORT);
+    }
+
+    /// Everything printed goes to one writer that says where it failed, as a
+    /// figure always did. The help and the version went through `print!`,
+    /// which panics on a pipe whose reader has gone, so `karyon --version |
+    /// true` and `karyon help all | head -1` died with a panic and exit 101.
+    #[test]
+    fn a_pipe_whose_reader_has_gone_is_an_error_and_not_a_panic() {
+        struct Gone;
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        for line in [
+            "",
+            "--help",
+            "-V",
+            "--version",
+            "help",
+            "help all",
+            "help coverage",
+            "help hic",
+            "man",
+            "completions zsh",
+        ] {
+            let words: Vec<String> = line.split_whitespace().map(String::from).collect();
+            let error = run(&words, &mut Gone).expect_err(line);
+            assert!(error.starts_with("standard output: "), "{line:?}: {error}");
+        }
+        assert_eq!(
+            ran(&["-V".to_string()]).unwrap(),
+            format!("karyon {}\n", karyon::VERSION)
+        );
     }
 
     #[test]
@@ -1111,7 +1243,7 @@ mod tests {
                 .map(|word| word.to_string())
                 .chain([out.display().to_string()])
                 .collect();
-            run(&argv).unwrap();
+            ran(&argv).unwrap();
             fs::read(out).unwrap()
         };
         for name in ["fig.pdf", "FIG.PDF"] {
@@ -1124,9 +1256,28 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// A word that is not UTF-8, as a label typed in Latin-1 or a file named
+    /// in a legacy encoding, is named in the refusal; `std::env::args`
+    /// panicked on one, and the program died with exit 101.
+    #[cfg(unix)]
+    #[test]
+    fn a_word_that_is_not_utf8_is_named_and_not_a_panic() {
+        use std::os::unix::ffi::OsStringExt;
+        let line = ["rpoB", "reads.bam", "--label"]
+            .map(OsString::from)
+            .into_iter()
+            .chain([OsString::from_vec(b"caf\xe9".to_vec())]);
+        let error = words(line).unwrap_err();
+        assert!(error.starts_with(r#""caf\xE9" is not UTF-8"#), "{error}");
+        assert_eq!(
+            words(["rpoB", "caf\u{e9}"].map(OsString::from)).unwrap(),
+            ["rpoB", "caf\u{e9}"]
+        );
+    }
+
     #[test]
     fn a_command_line_that_makes_no_sense_is_an_error_and_not_a_panic() {
-        let error = run(&["--nonsense".to_string()]).unwrap_err();
+        let error = ran(&["--nonsense".to_string()]).unwrap_err();
         assert!(error.contains("unknown flag"), "{error}");
     }
 
@@ -1281,7 +1432,7 @@ mod tests {
                 "chr1:1-10 {} {file} {flag} {value} {flag} {value}",
                 kind.dashed()
             );
-            let error = run(&line
+            let error = ran(&line
                 .split_whitespace()
                 .map(String::from)
                 .collect::<Vec<_>>())
@@ -1297,7 +1448,7 @@ mod tests {
             ("-o", "a.svg"),
         ] {
             let line = format!("chr1:1-10 {flag} {value} {flag} {value}");
-            let error = run(&line
+            let error = ran(&line
                 .split_whitespace()
                 .map(String::from)
                 .collect::<Vec<_>>())
@@ -1344,8 +1495,10 @@ mod tests {
         assert!(!scan.contains("phylogeny"), "{scan}");
         assert!(scan.contains("p = 5e-8"), "{scan}");
         // A --label of -log10 p printed the title twice, and the help did not
-        // say the axis has one.
-        assert!(scan.contains("titled -log10 p under it already"), "{scan}");
+        // say the axis has one, nor that it is the header's.
+        assert!(scan.contains("titled under"), "{scan}");
+        assert!(scan.contains("-log10 p for"), "{scan}");
+        assert!(scan.contains("p-values and LOG10P"), "{scan}");
         // `--max` is a top on one track, both ends on another and a colour on
         // a third, and each is told only its own.
         let windows = help_on("windows").unwrap();
@@ -1397,6 +1550,34 @@ mod tests {
         assert!(coverage.contains("--panel-columns,"), "{coverage}");
         assert!(!help_on("tree").unwrap().contains("--panel-columns"));
         assert!(coverage.contains("--shade,"), "{coverage}");
+        // `--panel-columns` wherever the track is drawn over a place, its
+        // own or one written, and `--shade` wherever it is laid on the
+        // coordinates: an alignment's help left the first out, though two
+        // panels of an alignment draw, and a tree's offered the second,
+        // which a figure of trees refuses.
+        for kind in args::Kind::ALL {
+            let help = help_on(kind.flag()).unwrap();
+            let columns = kind.needs_region() || kind.own_place();
+            assert_eq!(help.contains("--panel-columns"), columns, "{help}");
+            let shaded = !matches!(
+                kind,
+                args::Kind::Tree | args::Kind::Tanglegram | args::Kind::Snps | args::Kind::Ideogram
+            );
+            assert_eq!(help.contains("--shade"), shaded, "{help}");
+        }
+        for track in [
+            "msa",
+            "logo",
+            "frequencies",
+            "phylodynamics",
+            "selection",
+            "squiggle",
+        ] {
+            assert!(
+                help_on(track).unwrap().contains("--panel-columns,"),
+                "{track}"
+            );
+        }
         // And `--circular` where the track has a ring, and not where it is
         // refused.
         assert!(coverage.contains("--circular,"), "{coverage}");
@@ -1505,8 +1686,8 @@ mod tests {
 
     /// What two readers looked for on the page they started from and found on
     /// another or nowhere. `--shade` was offered on the whole-genome page
-    /// alone; the codons row did not say its CDS comes from the annotation on
-    /// the line, so `genes.gff3` was kept there by guesswork; and a page
+    /// alone; the change that numbers the codons did not say its CDS comes from
+    /// the annotation on the line, so `genes.gff3` was kept there by guesswork; and a page
     /// titled `Many samples in windows` was opened for sample sheets and was a
     /// heatmap with no word of where they are.
     #[test]
@@ -1514,20 +1695,24 @@ mod tests {
         const READS: &str = include_str!("../../../docs/your-data/reads.md");
         const SAMPLES: &str = include_str!("../../../docs/your-data/samples.md");
         const NAV: &str = include_str!("../../../mkdocs.yml");
-        let table = READS
-            .split_once("## Change it")
-            .expect("the reads page has a table of changes")
-            .1;
-        let rows: Vec<&str> = table.lines().filter(|line| line.starts_with('|')).collect();
+        // Each change is its command on one line and what to know of it under.
+        let changes: Vec<&str> = READS
+            .split_once("class=\"k-changes\"")
+            .and_then(|(_, rest)| rest.split_once("</div>"))
+            .expect("the reads page has a list of changes")
+            .0
+            .split("\n- ")
+            .skip(1)
+            .collect();
         assert!(
-            rows.iter().any(|row| names(row, "--shade")),
+            changes.iter().any(|change| names(change, "--shade")),
             "the reads page offers no --shade"
         );
-        let codons = rows
+        let codons = changes
             .iter()
-            .find(|row| names(row, "--codons"))
-            .expect("a row numbers the codons");
-        assert!(codons.contains("is read from `genes.gff3`"), "{codons}");
+            .find(|change| names(change, "--codons"))
+            .expect("a change numbers the codons");
+        assert!(codons.contains("CDS in `genes.gff3`"), "{codons}");
         assert!(
             READS
                 .split_whitespace()
@@ -1621,12 +1806,48 @@ mod tests {
             Some("genes.gtf.gz named on its own is a --features track")
         );
         assert_eq!(help, help_on("features").unwrap());
+        // A format karyon does not read is said to be so, with the command
+        // that writes the text a track reads, before that track's help: `help
+        // cram` said a .cram named on its own is a --coverage track, which
+        // refuses one, as every track does.
+        for (topic, said, track) in [
+            (
+                "cram",
+                "a .cram is not read here: samtools depth -a -r REGION FILE.cram writes its \
+                 depth as --coverage reads it, and samtools view -h FILE.cram REGION its reads \
+                 as --pileup and --split-reads read them, each piped in as -",
+                "coverage",
+            ),
+            (
+                "aln.cram",
+                "a .cram is not read here: samtools depth -a -r REGION aln.cram writes its \
+                 depth as --coverage reads it, and samtools view -h aln.cram REGION its reads \
+                 as --pileup and --split-reads read them, each piped in as -",
+                "coverage",
+            ),
+            (
+                ".cool",
+                "a .cool is not read here, being cooler's HDF5: cooler dump --join -r REGION \
+                 FILE.cool writes its contacts as the BEDPE --pairs reads, piped in as -",
+                "pairs",
+            ),
+            (
+                "contacts.mcool",
+                "a .mcool is not read here, being cooler's HDF5: cooler ls contacts.mcool lists \
+                 its resolutions, and cooler dump --join -r REGION \
+                 contacts.mcool::/resolutions/N writes one of them as the BEDPE --pairs reads, \
+                 piped in as -",
+                "pairs",
+            ),
+        ] {
+            let (pointer, help) = help_or_format(topic).unwrap();
+            assert_eq!(pointer.as_deref(), Some(said), "{topic}");
+            assert_eq!(help, help_on(track).unwrap(), "{topic}");
+        }
         // Every extension a file named on its own is placed by, with its dot
         // or without, is its track's help and no more.
         for word in [
             "hic",
-            "cool",
-            "mcool",
             "bw",
             "bigwig",
             "bb",
@@ -1641,7 +1862,6 @@ mod tests {
             "gff3",
             "bed",
             "bam",
-            "cram",
             "sam",
             "paf",
             "slow5",
@@ -1818,14 +2038,14 @@ mod tests {
 
     #[test]
     fn nothing_at_all_and_help_after_a_track_print_help_and_not_an_error() {
-        assert!(run(&[]).is_ok());
+        assert!(ran(&[]).is_ok());
         let line: Vec<String> = "chr1:1-10 --coverage d.bg --help"
             .split_whitespace()
             .map(String::from)
             .collect();
-        assert!(run(&line).is_ok());
-        assert!(run(&["help".to_string(), "tree".to_string()]).is_ok());
-        assert!(run(&["help".to_string(), "nothing".to_string()]).is_err());
+        assert!(ran(&line).is_ok());
+        assert!(ran(&["help".to_string(), "tree".to_string()]).is_ok());
+        assert!(ran(&["help".to_string(), "nothing".to_string()]).is_err());
     }
 
     /// The same loop for the words `--style` takes, against the parser's own
@@ -1850,6 +2070,27 @@ mod tests {
                 "the --style entry does not mention {word}"
             );
         }
+    }
+
+    /// A figure for a folder that is not there says which folder, and any
+    /// other failure what the system said of it.
+    #[test]
+    fn a_figure_for_a_missing_folder_names_the_folder() {
+        let missing = io::Error::from(io::ErrorKind::NotFound);
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        let there = std::env::temp_dir().join("a.svg");
+        assert_eq!(
+            unwritten(std::path::Path::new("no/such/a.svg"), &missing),
+            "no/such/a.svg: there is no folder no/such; make it first"
+        );
+        assert_eq!(
+            unwritten(std::path::Path::new("a.svg"), &denied),
+            format!("a.svg: {denied}")
+        );
+        assert_eq!(
+            unwritten(&there, &denied),
+            format!("{}: {denied}", there.display())
+        );
     }
 
     /// The other direction, which closes the loop. `Kind::dashed` is

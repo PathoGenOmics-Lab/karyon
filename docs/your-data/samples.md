@@ -5,11 +5,8 @@ description: Draw the depth, copy number or methylation of many samples in windo
 
 # A heatmap of many samples
 
-You have a value for many samples in windows along a genome: the depth of each
-sample, a copy number, a methylation level. What is known about each sample,
-its lineage or its country, is a different file, [a sample
-sheet](../guide/formats.md#the-sample-sheet), which `--traits` draws beside
-these rows, or beside the tips of [a tree](tree.md).
+You have a value for many samples in windows along a genome: a depth, a copy
+number, a methylation level.
 
 ```bash
 karyon NC_000962.3 --heatmap depths.tsv --relative \
@@ -21,47 +18,54 @@ karyon NC_000962.3 --heatmap depths.tsv --relative \
 ![The same figure on the dark page](../assets/start/heatmap-dark.svg){ .k-dark width="720" height="602" }
 </figure>
 
-One row per sample and one cell per window, in the order of the tree's tips.
-`--relative` reads each sample against its own median, so 1× is its usual
-depth, drawn pale: a sample sequenced deeper is not a darker row, and what
-changed along the genome is what stands out, a loss in blue and a gain in
-pink. Here one clade lost a stretch, and three samples carry another twice.
+<div class="k-changes" markdown>
 
-`NC_000962.3` is the place, the whole sequence; with no place, the table is
-laid across the whole genome as a bedGraph is, every sequence it names end to
-end in the order chromosomes are counted, so `karyon --heatmap depths.tsv`
-draws this one sequence too. A table of windows does not say how long the
-sequence is, so karyon draws as far as its last window. Where that window is
-cut short of the others, as `bedtools makewindows` and `mosdepth --by` cut the
-one at a sequence's end, that is the end; where every window is whole, karyon
-says it stopped there, and writing the span, as `NC_000962.3:1-4,411,532`,
-sets it yourself.
+The same table, drawn another way:
+
+- **The values as they are** `karyon NC_000962.3 --heatmap depths.tsv --with-tree tree.nwk --label depth -o samples.svg`
+  Leave out `--relative`.
+- **Add the sample sheet** `karyon NC_000962.3 --heatmap depths.tsv --relative --with-tree tree.nwk --label depth --traits samples.tsv -o samples.svg`
+  What you know about each sample, beside its row.
+- **Thinner rows** `karyon NC_000962.3 --heatmap depths.tsv --relative --row-height 6 --with-tree tree.nwk --label depth -o samples.svg`
+  In pixels.
+- **Zoom in** `karyon NC_000962.3:1,300,000-1,600,000 --heatmap depths.tsv --relative --with-tree tree.nwk --label depth -o samples.svg`
+  One stretch of the genome.
+- **Fix the colours** `karyon NC_000962.3 --heatmap depths.tsv --relative --max 3 --with-tree tree.nwk --label depth -o samples.svg`
+  The gain ends at three times the usual depth, so several figures can be compared.
+- **Shade the loss** `karyon NC_000962.3 --heatmap depths.tsv --relative --with-tree tree.nwk --label depth --shade NC_000962.3:1,400,001-1,500,000=lost -o samples.svg`
+  Down the whole figure.
+
+</div>
+
+One row per sample and one cell per window, in the order of the tree.
+`--relative` reads each sample against its own median, so 1× is its usual depth
+and is pale. A loss is blue and a gain is pink. Here one clade lost a stretch,
+and three samples carry another twice.
 
 ## Your table
 
-As `bedtools unionbedg` writes it: a sequence, a start and an end, counted from
-0 as BED is, then one column per sample, named in the header.
+A sequence, a start and an end, then one column per sample, named in the
+header. `bedtools` writes it:
 
 ```bash
 bedtools unionbedg -header -names S01 S02 S03 -i S01.bg S02.bg S03.bg > depths.tsv
 ```
 
-deepTools' `multiBigwigSummary --outRawCounts` writes the same shape, and is
-read too, as is the long form, a sequence, a start, an end, a sample and its
-value to a row.
+- **Also read**: what deepTools' `multiBigwigSummary --outRawCounts` writes, and
+  a long table with a sequence, a start, an end, a sample and its value to a row.
+- **Log ratios**: write `--center 0` in place of `--relative`.
+- **Every sequence**: leave out the place, and all the table names are drawn end
+  to end.
+- **Where the figure ends**: a table does not say how long its sequence is, so
+  the figure ends where the table does, and karyon says so when that may be
+  short of the end. You can write the span yourself, as
+  `NC_000962.3:1-4,411,532`.
+- **What you know about each sample**, its lineage or its country, is another
+  file, [a sample sheet](../guide/formats.md#the-sample-sheet).
 
-## Change it
+## Files and options
 
-| To | Write |
-|:--|:--|
-| The values as they are | leave out `--relative` |
-| Log ratios, read either side of nought | `--center 0` in place of `--relative` |
-| What is known about each sample, beside the rows | `--traits samples.tsv` |
-| Thinner rows | `--row-height 6` |
-| One stretch of the genome | `NC_000962.3:1,300,000-1,600,000` as the place |
-| Read several heatmaps off one colour scale, the gain ending at three times the usual depth | `--max 3` after `--relative` |
-| Shade the stretch the clade lost, down the whole figure | `--shade NC_000962.3:1,400,001-1,500,000=lost` |
-
-The example file: [depths.tsv](../data/depths.tsv), with
-[tree.nwk](../data/tree.nwk). Every option: `karyon help heatmap`, or the
-[command line reference](../guide/cli.md).
+- **Example files**: [depths.tsv](../data/depths.tsv),
+  [tree.nwk](../data/tree.nwk) and [samples.tsv](../data/samples.tsv).
+- **Every option**: `karyon help heatmap`, or the
+  [command line reference](../guide/cli.md).

@@ -44,7 +44,10 @@
 //! made against: [`text_width`](crate::svg::text_width) is never narrower
 //! than Liberation Sans, nor the strong measure than Liberation Sans Bold,
 //! for printable ASCII and the characters beyond it karyon writes, and each
-//! label is anchored with the widths of the face that draws it. Characters
+//! label is anchored with the widths of the face that draws it. A letter
+//! stretched past six times its size, as those of a logo's flattest columns
+//! are, is painted as its outline over the same text drawn invisibly, since
+//! some readers draw nothing for text stretched that far. Characters
 //! none of the faces has are drawn as question marks and named in
 //! [`Pdf::notes`].
 //!
@@ -59,7 +62,9 @@
 //! times it, since a circle is four curves where the SVG writes one element:
 //! the association scan the guide shows, 1,748 circles, is 3.9 times its SVG.
 
-mod color;
+// The command line reads `--color` with the same reader, so a colour it
+// takes is one the PDF can paint and one a browser can.
+pub(crate) mod color;
 mod font;
 #[cfg(test)]
 mod metrics;

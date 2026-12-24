@@ -224,29 +224,29 @@ impl<T> Sequences<T> {
     }
 }
 
-/// How far the last interval on each sequence reached, which is what says
-/// whether the next one overlaps it. The sequence the rows are on now is
-/// kept apart from the others, since a file's rows come a sequence at a time
-/// and a lookup by name for each row of a ten million row file is time spent
-/// on nothing.
+/// The last interval on each sequence, its start and its end, which is what
+/// says whether the next one overlaps it or comes before it. The sequence the
+/// rows are on now is kept apart from the others, since a file's rows come a
+/// sequence at a time and a lookup by name for each row of a ten million row
+/// file is time spent on nothing.
 #[derive(Default)]
 struct Reached<'t> {
-    now: Option<(&'t str, u64)>,
-    earlier: std::collections::HashMap<&'t str, u64>,
+    now: Option<(&'t str, (u64, u64))>,
+    earlier: std::collections::HashMap<&'t str, (u64, u64)>,
 }
 
 impl<'t> Reached<'t> {
-    /// The end of the last interval on `sequence`, where there was one, with
-    /// `end` kept in its place.
-    fn swap(&mut self, sequence: &'t str, end: u64) -> Option<u64> {
+    /// The last interval on `sequence`, where there was one, with `span`
+    /// kept in its place.
+    fn swap(&mut self, sequence: &'t str, span: (u64, u64)) -> Option<(u64, u64)> {
         match &mut self.now {
-            Some((name, reach)) if *name == sequence => Some(std::mem::replace(reach, end)),
+            Some((name, last)) if *name == sequence => Some(std::mem::replace(last, span)),
             _ => {
-                if let Some((name, reach)) = self.now.take() {
-                    self.earlier.insert(name, reach);
+                if let Some((name, last)) = self.now.take() {
+                    self.earlier.insert(name, last);
                 }
                 let before = self.earlier.remove(sequence);
-                self.now = Some((sequence, end));
+                self.now = Some((sequence, span));
                 before
             }
         }
@@ -371,8 +371,25 @@ fn fold(
                 // here rather than guessed at.
                 // Checked a sequence at a time: the first row of the next
                 // sequence starts back at nought, and overlaps nothing.
+                // A row that lies wholly before the one above it overlaps
+                // nothing that row does: the rows are out of order, which
+                // a bedGraph sorted by hand or joined from pieces is, and
+                // samtools depth never is, since its positions only climb.
+                // It was refused as an overlap, which it is not, with the
+                // advice for samtools depth.
                 if asked.is_none() {
-                    if let Some(previous) = reached.swap(fields[0], end) {
+                    if let Some((before, previous)) = reached.swap(fields[0], (start, end)) {
+                        if start < previous && end <= before {
+                            return Err(ReadError::at(
+                                at,
+                                format!(
+                                    "this row, {start} to {end}, comes before the one above \
+                                     it, {before} to {previous}, so the rows are out of order; \
+                                     sort them, as sort -k1,1 -k2,2n does, or pass --format \
+                                     bedgraph, which reads a bedGraph's rows in any order"
+                                ),
+                            ));
+                        }
                         if start < previous {
                             return Err(ReadError::at(
                                 at,
@@ -930,6 +947,32 @@ chr10\t60\t60\t9
         let apart = "chr1\t0\t100\t1\nchr2\t0\t100\t3\nchr1\t100\t150\t2\n";
         let read = genome_spans(apart, None).unwrap().sequences;
         assert_eq!(read[0].1, [(0, 100, 1.0), (100, 150, 2.0)]);
+    }
+
+    /// A row that lies wholly before the one above it overlaps nothing that
+    /// row does: the rows are out of order. It was refused as an overlap,
+    /// with the advice for samtools depth, though no two rows overlap and
+    /// `--format bedgraph` draws the file as its sorted rows draw.
+    #[test]
+    fn rows_out_of_order_are_said_to_be_and_not_to_overlap() {
+        let unsorted = "chr1\t0\t10\t5\nchr1\t20\t30\t2\nchr1\t10\t20\t3\n";
+        let window = region("chr1:1-30");
+        let error = spans(unsorted, &window, None).unwrap_err();
+        assert_eq!(error.line, 3);
+        assert_eq!(
+            error.reason,
+            "this row, 10 to 20, comes before the one above it, 20 to 30, so the rows are \
+             out of order; sort them, as sort -k1,1 -k2,2n does, or pass --format \
+             bedgraph, which reads a bedGraph's rows in any order"
+        );
+        let sorted = "chr1\t0\t10\t5\nchr1\t10\t20\t3\nchr1\t20\t30\t2\n";
+        let mut insisted = spans(unsorted, &window, Some(Format::BedGraph)).unwrap();
+        insisted.sort_by_key(|(start, _, _)| *start);
+        assert_eq!(insisted, spans(sorted, &window, None).unwrap());
+        // A row that goes back over the one above it still overlaps it.
+        let over = "chr1\t0\t10\t5\nchr1\t20\t30\t2\nchr1\t15\t25\t3\n";
+        let error = spans(over, &window, None).unwrap_err();
+        assert!(error.reason.contains("these intervals overlap"), "{error}");
     }
 
     /// A bare value has no sequence to be laid on, and across a genome it

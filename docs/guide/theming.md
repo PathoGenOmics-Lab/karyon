@@ -414,6 +414,8 @@ together. On a figure it never changes the image width or the coordinates, so a
 larger scale makes a taller figure, not a wider one; on a sheet it scales the
 panels as well. The density multiplies only what is inside the tracks, rows,
 bands and marks: `Compact` is `0.84`, `Balanced` `1.0` and `Spacious` `1.14`.
+Each band is drawn whole and scaled whole, so its rows close up or spread with
+it and none is left outside; type follows the visual scale and not the density.
 Both are also settings of their own, `visual_scale(f64)` and `density(Density)`.
 
 `profile` is on `Plot`, `Figure` and `Rings`, where it sets all three, and on
@@ -497,8 +499,10 @@ let depth = CoverageTrack::new(start, values).axis(axis);
 - **A pinned end is taken literally.** Pin the same `range` on figures that will
   be compared.
 - **`AxisFormat::Auto`**, the default, writes compact values with `k` and `M`
-  suffixes. `Fixed(places)` and `Percent(places)` make the unit explicit;
-  `Percent` shows a fraction as a percentage.
+  suffixes, and with the decimals the step between two ticks needs, so 0.025 is
+  not 0.03; past the fourth decimal it writes `5e-5`. `Fixed(places)` and
+  `Percent(places)` make the unit explicit; `Percent` shows a fraction as a
+  percentage.
 
 A `ReferenceLine::new(value)` starts with no label, `Emphasis::Muted` and
 `LinePattern::Dashed`. It is drawn with the stroke width of its emphasis, in the

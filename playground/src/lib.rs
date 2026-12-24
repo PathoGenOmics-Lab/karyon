@@ -127,6 +127,28 @@
 //! out  [u8 ok][u32 len]        1, and the length of what follows
 //!      [u32 count] count x ([u32 len][name])
 //! ```
+//!
+//! # A reader's own files
+//!
+//! A page a reader opens files in has the files and no command. [`opened`]
+//! looks them over and answers with what each is, the sequences and the genes
+//! they name, and a command line that draws them together. A file is `named`
+//! where its name says its track, and a `track` where it needs its flag. The input is a
+//! command line, which is not read and may be empty, and the files, as
+//! [`render`] takes them. The answer is text, a line for each thing found, its
+//! words separated by tabs:
+//!
+//! ```text
+//! file      name  named|track|sheet|index|unknown  its flag  every other flag that reads it
+//! sequence  name  length
+//! gene      name
+//! word      one word of the command, in order
+//! ```
+//!
+//! What a shell prints beside a figure, on standard error, is [`notes`]'s: the
+//! lines the last [`render`] or [`command`] had to say, one a line, and nothing
+//! where it had none. The PDF of a figure is made by a module of its own,
+//! `examples/karyon_pdf.rs`, which a page fetches when it is asked for one.
 
 use std::cell::RefCell;
 
@@ -141,33 +163,10 @@ use karyon::{Region, Theme, Tree};
 // Cargo.toml.
 #[clippy::msrv = "1.74"]
 mod committed;
+mod frame;
+mod opened;
 
-/// Hands the caller a buffer of `len` bytes to write into.
-///
-/// # Safety
-///
-/// The pointer is only valid until it is passed to [`dealloc`] with the same
-/// length. Writing past `len` is the caller's own undefined behaviour.
-#[no_mangle]
-pub extern "C" fn alloc(len: usize) -> *mut u8 {
-    let mut buffer = Vec::with_capacity(len);
-    let ptr = buffer.as_mut_ptr();
-    std::mem::forget(buffer);
-    ptr
-}
-
-/// Gives back a buffer [`alloc`] handed out, or an answer from any of the others.
-///
-/// # Safety
-///
-/// `ptr` must be one this module returned and `len` the length it was made
-/// with, and neither may be used again afterwards.
-#[no_mangle]
-pub unsafe extern "C" fn dealloc(ptr: *mut u8, len: usize) {
-    if !ptr.is_null() && len > 0 {
-        drop(Vec::from_raw_parts(ptr, 0, len));
-    }
-}
+use frame::{answer, framed};
 
 /// Runs one command line over the files the caller supplied.
 ///
@@ -193,7 +192,62 @@ fn run(mut input: &[u8]) -> Result<String, String> {
     let argv = strings(&mut input).ok_or("the command line is not in the shape this expects")?;
     let mut files = page_files(&mut input)?;
     let invocation = invocation(&argv)?;
-    stack::build_files(&invocation, &mut files, remembered).map_err(|error| error.to_string())
+    let drawn = stack::build_files(&invocation, &mut files, remembered);
+    say(&files);
+    drawn.map_err(|error| error.to_string())
+}
+
+thread_local! {
+    /// What the last command drawn had to say beside its figure.
+    static SAID: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Keeps what a command said beside its figure, for [`notes`] to hand over.
+fn say(files: &Page) {
+    SAID.with(|said| said.replace(files.0.notes.clone()));
+}
+
+/// Hands over what a shell would have printed beside the figure the last
+/// [`render`] or [`command`] drew: a note a line, in the order they were said.
+///
+/// Nothing is read from the input, which may be empty.
+#[no_mangle]
+pub extern "C" fn notes(_ptr: *const u8, _len: usize) -> *mut u8 {
+    SAID.with(|said| answer(true, &said.borrow().join("\n")))
+}
+
+/// Looks over the files a reader opened, and writes a command that draws them.
+///
+/// # Safety
+///
+/// `ptr` and `len` must describe a buffer holding a command line, which may be
+/// empty, and the files, as [`render`] reads them.
+#[no_mangle]
+pub unsafe extern "C" fn opened(ptr: *const u8, len: usize) -> *mut u8 {
+    let input = std::slice::from_raw_parts(ptr, len);
+    match looked_over(input) {
+        Ok(told) => answer(true, &told),
+        Err(message) => answer(false, &message),
+    }
+}
+
+/// The whole of what [`opened`] does, with the pointer already gone.
+fn looked_over(mut input: &[u8]) -> Result<String, String> {
+    strings(&mut input).ok_or("the command line is not in the shape this expects")?;
+    // The files in the order they were opened, which is the order the command
+    // stacks two of a kind in, and which the page's files do not keep.
+    let mut names = Vec::new();
+    let mut walk = input;
+    let count = number(&mut walk).ok_or("the file list is not in the shape this expects")?;
+    for _ in 0..count {
+        names.push(text(&mut walk).ok_or("a file name is not in the shape this expects")?);
+        let held = number(&mut walk).ok_or("a file body is not in the shape this expects")?;
+        walk = walk
+            .get(held..)
+            .ok_or("a file body is not in the shape this expects")?;
+    }
+    let mut files = page_files(&mut input)?;
+    Ok(opened::look_over(&mut files, &names).told())
 }
 
 /// A command line, parsed, as a figure to draw.
@@ -421,7 +475,14 @@ fn commanded(mut input: &[u8]) -> Result<String, String> {
     let argv = strings(&mut input).ok_or("the command line is not in the shape this expects")?;
     let mut files = page_files(&mut input)?;
     let look = look(&mut input)?;
-    let mut invocation = invocation(&argv)?;
+    let drawn = commanded_over(&argv, &mut files, look);
+    say(&files);
+    drawn
+}
+
+/// Draws a command line over `files`, the way `look` asks.
+fn commanded_over(argv: &[String], files: &mut Page, look: Look) -> Result<String, String> {
+    let mut invocation = invocation(argv)?;
     // The page's width and ground where the command did not write its own.
     if invocation.width.is_none() {
         invocation.width = look.width;
@@ -433,25 +494,19 @@ fn commanded(mut input: &[u8]) -> Result<String, String> {
     // A circle is a whole sequence, drawn round and whole, through the one
     // builder a shell draws it with, so the page's circle is the shell's.
     if invocation.circular {
-        let circle = stack::build_circle(&invocation, &mut files, theme)
-            .map_err(|error| error.to_string())?;
+        let circle =
+            stack::build_circle(&invocation, files, theme).map_err(|error| error.to_string())?;
         return Ok(circle.to_svg_with_id_prefix(&look.prefix));
     }
     // Several places are a sheet of panels, drawn whole: none of them is a
     // window a page could move.
     if !invocation.more.is_empty() {
-        let sheet = stack::build_sheet(&invocation, &mut files, remembered, theme)
+        let sheet = stack::build_sheet(&invocation, files, remembered, theme)
             .map_err(|error| error.to_string())?;
         return Ok(sheet.to_svg_with_id_prefix(&look.prefix));
     }
-    let built = stack::build_figure(
-        &invocation,
-        &mut files,
-        remembered,
-        theme,
-        look.region.as_ref(),
-    )
-    .map_err(|error| error.to_string())?;
+    let built = stack::build_figure(&invocation, files, remembered, theme, look.region.as_ref())
+        .map_err(|error| error.to_string())?;
     Ok(built.figure.to_svg_with_id_prefix(&look.prefix))
 }
 
@@ -932,27 +987,12 @@ fn strings(input: &mut &[u8]) -> Option<Vec<String>> {
     (0..count).map(|_| text(input)).collect()
 }
 
-/// Packs an answer into the buffer shape the caller reads.
-fn answer(ok: bool, body: &str) -> *mut u8 {
-    framed(ok, body.as_bytes())
-}
-
-/// Packs any bytes into that shape: the flag, the length, and the bytes.
-fn framed(ok: bool, bytes: &[u8]) -> *mut u8 {
-    let mut out = Vec::with_capacity(5 + bytes.len());
-    out.push(u8::from(ok));
-    out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-    out.extend_from_slice(bytes);
-    let ptr = out.as_mut_ptr();
-    std::mem::forget(out);
-    ptr
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::*;
+    use crate::frame::{alloc, dealloc};
 
     /// Builds the input buffer the way the page does, so the protocol is
     /// exercised rather than described.
@@ -1050,6 +1090,117 @@ mod tests {
             }
         }
         out
+    }
+
+    /// The cards that link to the short path are what its script draws, so a
+    /// change to a track redraws them or fails here.
+    #[test]
+    fn every_card_of_the_short_path_is_its_command_drawn_here() {
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+        let script = std::fs::read_to_string(docs.join("data/draw.sh")).unwrap();
+        // A line the script breaks is one command.
+        let script = script.replace("\\\n", " ");
+        let mut cards = 0;
+        for line in script.lines() {
+            let Some(line) = line.strip_prefix("card ") else {
+                continue;
+            };
+            let (name, command) = line.split_once(' ').unwrap();
+            let mut words = command_words(command);
+            words.push("--no-region-label".to_string());
+            let files: Vec<(String, Vec<u8>)> = invocation(&words)
+                .unwrap()
+                .files()
+                .iter()
+                .map(|path| {
+                    let name = path.display().to_string();
+                    let bytes = std::fs::read(docs.join("data").join(&name)).unwrap();
+                    (name, bytes)
+                })
+                .collect();
+            let files: Vec<(&str, Vec<u8>)> = files
+                .iter()
+                .map(|(name, bytes)| (name.as_str(), bytes.clone()))
+                .collect();
+            let argv: Vec<&str> = words.iter().map(String::as_str).collect();
+            for (scheme, ground, ending) in [("light", "#fbfaff", ""), ("dark", "#0d0822", "-dark")]
+            {
+                let live = commanded_on(&argv, &files, scheme, ground, 400, "", "").unwrap();
+                let file = docs.join(format!("assets/start/card-{name}{ending}.svg"));
+                assert!(
+                    live == std::fs::read_to_string(&file).unwrap(),
+                    "{file:?} is not `{command}` drawn in {scheme}"
+                );
+            }
+            cards += 1;
+        }
+        assert_eq!(cards, 28);
+    }
+
+    /// Every other way the short path draws its files works, and draws
+    /// something other than the figure it stands under. Each is a whole
+    /// command, under a name short enough to be a button.
+    #[test]
+    fn every_change_the_short_path_offers_is_drawn_and_changes_the_figure() {
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+        let draw = |page: &std::path::Path, line: &str| {
+            let words = command_words(line);
+            let named =
+                invocation(&words).unwrap_or_else(|error| panic!("{page:?}: {line}: {error}"));
+            let names: Vec<String> = named
+                .files()
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect();
+            let files: Vec<(&str, Vec<u8>)> = names
+                .iter()
+                .map(|name| {
+                    let bytes = std::fs::read(docs.join("data").join(name))
+                        .unwrap_or_else(|_| panic!("{page:?}: {name} is not an example file"));
+                    (name.as_str(), bytes)
+                })
+                .collect();
+            let argv: Vec<&str> = words.iter().map(String::as_str).collect();
+            commanded_on(&argv, &files, "light", "#fbfaff", 720, "", "")
+                .unwrap_or_else(|error| panic!("{page:?}: {line}: {error}"))
+        };
+        let mut tried = 0;
+        for entry in std::fs::read_dir(docs.join("your-data")).unwrap() {
+            let page = entry.unwrap().path();
+            let text = std::fs::read_to_string(&page).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            let mut base = String::new();
+            let mut block = String::new();
+            for (at, line) in lines.iter().enumerate() {
+                if line.starts_with("<figure class=\"k-start\"") {
+                    let close = (0..at).rev().find(|above| lines[*above] == "```").unwrap();
+                    let open = (0..close)
+                        .rev()
+                        .find(|above| lines[*above] == "```bash")
+                        .unwrap();
+                    block = lines[open + 1..close].join("\n");
+                    base = draw(&page, &block);
+                }
+                let Some((name, rest)) = line
+                    .strip_prefix("- **")
+                    .and_then(|rest| rest.split_once("** `karyon "))
+                else {
+                    continue;
+                };
+                let command = format!("karyon {}", rest.strip_suffix('`').unwrap());
+                assert!(name.len() <= 22, "{page:?}: {name} is long for a button");
+                assert!(
+                    !base.is_empty(),
+                    "{page:?}: {command} comes before any figure"
+                );
+                assert!(
+                    draw(&page, &command) != base,
+                    "{page:?}: `{command}` draws what `{block}` does"
+                );
+                tried += 1;
+            }
+        }
+        assert!(tried >= 70, "only {tried} rows were tried");
     }
 
     /// Every figure of the short path is the command printed above it, drawn
@@ -1159,6 +1310,56 @@ mod tests {
         assert!(svg.contains("id=\"k7-"), "no ids of its own");
         assert!(!svg.contains("id=\"karyon-"), "an id without the prefix");
         assert_eq!(placed(&packed_bytes(&argv, &files)).unwrap()[0], 0);
+    }
+
+    /// Calls an export as a page does, and takes its answer apart.
+    fn asked(
+        export: unsafe extern "C" fn(*const u8, usize) -> *mut u8,
+        input: &[u8],
+    ) -> (bool, Vec<u8>) {
+        unsafe {
+            let at = export(input.as_ptr(), input.len());
+            let len =
+                u32::from_le_bytes(std::slice::from_raw_parts(at.add(1), 4).try_into().unwrap());
+            let out = std::slice::from_raw_parts(at, 5 + len as usize).to_vec();
+            dealloc(at, 5 + len as usize);
+            (out[0] == 1, out[5..].to_vec())
+        }
+    }
+
+    /// A page says beside a figure what a shell prints beside it.
+    #[test]
+    fn a_page_is_told_the_notes() {
+        extern "C" fn noted(ptr: *const u8, len: usize) -> *mut u8 {
+            notes(ptr, len)
+        }
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/data");
+        let reads = std::fs::read(docs.join("reads.bam")).unwrap();
+        let files = [("reads.bam", reads)];
+        let argv = ["NC_000962.3:761,100-761,200", "reads.bam"];
+        assert!(asked(render, &packed_bytes(&argv, &files)).0);
+        let (_, said) = asked(noted, &[]);
+        let said = String::from_utf8(said).unwrap();
+        assert!(
+            said.contains("--pileup reads.bam draws its reads"),
+            "{said}"
+        );
+        // The next command has nothing to say, and the last one's note goes.
+        let quiet = [("d.bg", "c1\t0\t1000\t30\n")];
+        assert!(asked(render, &packed(&["c1:1-1,000", "d.bg"], &quiet)).0);
+        assert!(asked(noted, &[]).1.is_empty());
+    }
+
+    /// The files a reader opens come back with a command that draws them, the
+    /// two of a kind in the order they were opened.
+    #[test]
+    fn a_page_is_given_a_command_for_opened_files() {
+        let files = [("z.bg", "c1\t0\t1000\t30\n"), ("a.bg", "c1\t0\t1000\t20\n")];
+        let (ok, told) = asked(opened, &packed(&[], &files));
+        let told = String::from_utf8(told).unwrap();
+        assert!(ok, "{told}");
+        assert!(told.ends_with("word\tz.bg\nword\ta.bg\n"), "{told}");
+        assert!(!asked(opened, &[1]).0);
     }
 
     /// The files a command names are the ones a page fetches, each once.

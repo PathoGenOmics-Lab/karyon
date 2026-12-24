@@ -14,7 +14,7 @@
 //! enough to read.
 
 use crate::scale::Scale;
-use crate::style::{LinePattern, Symbol};
+use crate::style::{scale_numbers, LinePattern, Symbol};
 use crate::svg::{text_exact, text_rounded, text_width, Anchor};
 use crate::theme::{mix, Theme};
 use crate::track::axis::group_thousands;
@@ -84,6 +84,23 @@ impl SelectionSite {
     pub fn rates(mut self, synonymous: f64, nonsynonymous: f64) -> Self {
         self.synonymous = finite_nonnegative(synonymous);
         self.nonsynonymous = finite_nonnegative(nonsynonymous);
+        self
+    }
+
+    /// Adds the synonymous rate alone, for a model that gives no single
+    /// nonsynonymous one: HyPhy's MEME writes `alpha` beside its two classes
+    /// of nonsynonymous rate, `beta-` and `beta+`, and no `beta`.
+    ///
+    /// The classes of [`episodic_rates`](SelectionSite::episodic_rates) are
+    /// drawn against it, and the site has no [`omega`](SelectionSite::omega)
+    /// of its own, so it is left out of the effect strip: a ratio of a mean
+    /// of the two classes would be a number the model did not give, and at a
+    /// site under episodic selection, a small share of strong `beta+`, a
+    /// mean below `alpha` would draw purifying selection where the test found
+    /// the opposite.
+    pub fn synonymous_rate(mut self, synonymous: f64) -> Self {
+        self.synonymous = finite_nonnegative(synonymous);
+        self.nonsynonymous = None;
         self
     }
 
@@ -422,6 +439,26 @@ impl SelectionTrack {
             );
             x += ctx.px(5.0) + text_width(label, size) + ctx.px(12.0);
         }
+        // Keyed where a site in view has evidence and no ratio to colour it.
+        let unrated = self.sites.iter().any(|site| {
+            ctx.region.contains(site.pos)
+                && site.omega().is_none()
+                && self.evidence_value(site).is_some()
+        });
+        if unrated {
+            let label = "no ω";
+            ctx.svg
+                .circle(x, y - ctx.px(3.0), ctx.px(2.7), &ctx.theme.foreground);
+            ctx.svg.text(
+                x + ctx.px(5.0),
+                y,
+                label,
+                &ctx.theme.muted,
+                size,
+                Anchor::Start,
+            );
+            x += ctx.px(5.0) + text_width(label, size) + ctx.px(12.0);
+        }
 
         // The legend states the rule the track selects sites by, so it prints
         // the threshold and not a rounding of it: three decimals turn a
@@ -561,7 +598,11 @@ impl SelectionTrack {
                         self.saturation,
                     )
                 })
-                .unwrap_or_else(|| ctx.theme.accent.clone());
+                // A site with no ratio, as each of MEME's is, in the ink of
+                // the text, which no ratio is drawn in. The accent it took is
+                // the hue of ω < 1 at its deepest, which read as purifying
+                // selection at a site whose test found it episodic.
+                .unwrap_or_else(|| ctx.theme.foreground.clone());
             ctx.svg.begin_titled(&site_title(site));
             ctx.svg.line(
                 x,
@@ -653,24 +694,17 @@ impl SelectionTrack {
             ctx.theme.tokens.hairline,
         );
         let bound = |past: bool, at: &'static str| if past { at } else { "" };
+        let [saturation] = scale_numbers([self.saturation]);
         self.axis_text(
             ctx,
             top + ctx.px(6.0),
-            &format!(
-                "ω {}{}",
-                bound(any_high, "≥ "),
-                text_rounded(self.saturation, 1)
-            ),
+            &format!("ω {}{saturation}", bound(any_high, "≥ ")),
         );
         self.axis_text(ctx, mid + ctx.px(3.0), "ω 1");
         self.axis_text(
             ctx,
             top + height,
-            &format!(
-                "{}1/{}",
-                bound(any_low, "≤ "),
-                text_rounded(self.saturation, 1)
-            ),
+            &format!("{}1/{saturation}", bound(any_low, "≤ ")),
         );
 
         for site in &self.sites {
@@ -979,6 +1013,10 @@ fn site_title(site: &SelectionSite) -> String {
             None => "not estimable".into(),
         };
         parts.push(format!("omega {omega}"));
+    } else if let Some(ds) = site.synonymous {
+        // A synonymous rate alone, as MEME gives one, which the rate classes
+        // after it are read against.
+        parts.push(format!("dS {}", text_exact(ds)));
     }
     if let Some(p) = site.p_value {
         // Exact for the same reason, and one the skyline makes visible: the
@@ -1381,5 +1419,51 @@ mod tests {
             .to_svg();
         assert!(!svg.contains("position 31"));
         assert!(!svg.contains("omega 0"));
+    }
+
+    /// A site of MEME's holds a synonymous rate and two classes, and no ratio
+    /// of its own. Its mark took the accent, the hue of ω < 1 at its deepest,
+    /// which keyed a site found under episodic selection as purifying; it is
+    /// drawn in the ink of the text, keyed as having no ω, and its classes
+    /// over it against its synonymous rate.
+    #[test]
+    fn a_site_with_no_ratio_is_drawn_in_the_ink_of_the_text() {
+        let theme = Theme::light();
+        let site = SelectionSite::new(3)
+            .synonymous_rate(1.2)
+            .p_value(0.01)
+            .episodic_rates(0.3, 5.0, 0.1);
+        assert_eq!(site.omega(), None);
+        let track = SelectionTrack::new(vec![site]);
+        let capsule = |omega| {
+            selection_color(
+                &theme,
+                omega,
+                track.neutral_lower,
+                track.neutral_upper,
+                track.saturation,
+            )
+        };
+        let (under, over) = (capsule(0.3 / 1.2), capsule(5.0 / 1.2));
+        let svg = Figure::new(Region::new("gene", 0, 10).unwrap())
+            .push(track)
+            .to_svg();
+        let mark = svg
+            .split("<title>position 4 | dS 1.2 | p 0.01")
+            .nth(1)
+            .and_then(|after| after.split("</g>").next())
+            .expect("the site's group");
+        assert!(
+            mark.contains(&format!("fill=\"{}\"", theme.foreground)),
+            "{mark}"
+        );
+        assert!(
+            !mark.contains(&format!("fill=\"{}\"", theme.accent)),
+            "{mark}"
+        );
+        assert!(svg.contains(">no ω</text>"), "{svg}");
+        // The classes: one under 1 and one over it, against 1.2.
+        assert!(mark.contains(&format!("fill=\"{under}\"")), "{mark}");
+        assert!(mark.contains(&format!("fill=\"{over}\"")), "{mark}");
     }
 }

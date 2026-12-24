@@ -1009,6 +1009,19 @@ struct DnDsLayer {
     neutral_upper: f64,
     saturation: f64,
     significance: Option<DnDsSignificance>,
+    /// Whether any branch is drawn without a ratio, which is when the key
+    /// says how one looks.
+    missing: bool,
+}
+
+impl DnDsLayer {
+    /// The ratio of the branch above a node, where the tree gives one that
+    /// can be drawn.
+    fn ratio(&self, tree: &Tree, node: usize) -> Option<f64> {
+        tree.annotation(node, &self.key)
+            .and_then(AnnotationValue::as_number)
+            .filter(|value| value.is_finite() && *value >= 0.0)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1647,14 +1660,22 @@ impl TreeTrack {
 
     /// The dN/dS colouring as it is drawn, put together from its settings.
     fn dnds_layer(&self) -> Option<DnDsLayer> {
-        Some(DnDsLayer {
+        let mut layer = DnDsLayer {
             key: self.dnds.clone()?,
             label: self.dnds_label.clone(),
             neutral_lower: self.dnds_neutral_band.0,
             neutral_upper: self.dnds_neutral_band.1,
             saturation: self.dnds_saturation,
             significance: self.dnds_significance.clone(),
-        })
+            missing: false,
+        };
+        layer.missing = self
+            .tree
+            .nodes()
+            .iter()
+            .enumerate()
+            .any(|(node, at)| at.parent.is_some() && layer.ratio(&self.tree, node).is_none());
+        Some(layer)
     }
 
     /// Adds a compact, weighted omega-class capsule to matching branches.
@@ -3375,6 +3396,10 @@ impl Track for TreeTrack {
     }
 
     fn height(&self, scale: &Scale) -> f64 {
+        self.height_in(scale, &Theme::default())
+    }
+
+    fn height_in(&self, scale: &Scale, theme: &Theme) -> f64 {
         match self.projection {
             TreeProjection::Rectangular => {
                 let rows = visible_terminals(&self.tree, self.folded()).len().max(1) as f64;
@@ -3391,13 +3416,13 @@ impl Track for TreeTrack {
                     } else {
                         0.0
                     }
-                    + self.annotation_header_room(scale.width(), &Theme::default())
-                    + self.warning_room(scale.width(), &Theme::default())
+                    + self.annotation_header_room(scale.width(), theme)
+                    + self.warning_room(scale.width(), theme)
             }
             TreeProjection::Circular | TreeProjection::Unrooted => {
-                self.radial_diameter(scale, &Theme::default())
-                    + self.annotation_header_room(scale.width(), &Theme::default())
-                    + self.warning_room(scale.width(), &Theme::default())
+                self.radial_diameter(scale, theme)
+                    + self.annotation_header_room(scale.width(), theme)
+                    + self.warning_room(scale.width(), theme)
             }
         }
     }

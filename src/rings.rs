@@ -64,7 +64,7 @@ use std::path::Path;
 use crate::pdf::Pdf;
 use crate::region::Region;
 use crate::style::{Density, LinePattern, RenderProfile};
-use crate::svg::{fit_text, num, text_rounded, text_width, Anchor, SvgWriter};
+use crate::svg::{finite_within, fit_text, num, text_rounded, text_width, Anchor, SvgWriter};
 use crate::theme::{mix, Theme};
 use crate::track::axis::group_thousands;
 use crate::track::coverage::{Aggregate, CoverageTrack};
@@ -89,10 +89,11 @@ impl Polar {
     /// A mapping of a sequence `length` bases long about `(cx, cy)`.
     ///
     /// `gap` is how many degrees are left blank at twelve o'clock. A little of
-    /// it makes the origin visible as a seam; none of it closes the circle.
+    /// it makes the origin visible as a seam; none of it closes the circle. It
+    /// is held to 0 to 90, and one that is not a number leaves none.
     #[must_use]
     pub fn new(length: u64, cx: f64, cy: f64, gap: f64) -> Self {
-        let gap = gap.clamp(0.0, 90.0).to_radians();
+        let gap = finite_within(gap, 0.0, 90.0, 0.0).to_radians();
         Polar {
             length: length.max(1),
             cx,
@@ -194,7 +195,9 @@ impl Polar {
             self.span(from, to)
         };
         let (inner, outer) = (inner.min(outer).max(0.0), inner.max(outer));
-        let head = head.clamp(0.0, (a1 - a0) / 3.0);
+        // Written as two bounds and not a `clamp`, which stops the program on
+        // a span whose angles are not numbers.
+        let head = head.max(0.0).min((a1 - a0) / 3.0);
         let middle = (inner + outer) / 2.0;
         let point = |angle: f64, radius: f64| {
             let (x, y) = self.at(angle, radius);
@@ -565,15 +568,18 @@ impl Rings {
         }
     }
 
-    /// Sets the diameter of the outermost ring in pixels.
+    /// Sets the diameter of the outermost ring in pixels, 80 at the least. One
+    /// that is not finite is the default, 640.
     pub fn diameter(mut self, diameter: f64) -> Self {
-        self.diameter = diameter.max(80.0);
+        self.diameter = finite_within(diameter, 80.0, f64::MAX, 640.0);
         self
     }
 
-    /// Sets the whitespace around the circle.
+    /// Sets the whitespace around the circle. One that is negative or not
+    /// finite is taken as zero, since it is part of the size of the image and an
+    /// image whose size is not a number is written out empty.
     pub fn margin(mut self, margin: f64) -> Self {
-        self.margin = margin.max(0.0);
+        self.margin = finite_within(margin, 0.0, f64::MAX, 0.0);
         self
     }
 
@@ -581,9 +587,10 @@ impl Rings {
     ///
     /// A couple of degrees makes the origin visible as a seam, which matters:
     /// a closed circle hides the fact that a coordinate system has to start
-    /// somewhere and that the choice was arbitrary. Zero closes it.
+    /// somewhere and that the choice was arbitrary. Zero closes it. The gap is
+    /// held to 90 at the most, and one that is not finite is the default, 2.
     pub fn origin_gap(mut self, degrees: f64) -> Self {
-        self.gap_degrees = degrees.clamp(0.0, 90.0);
+        self.gap_degrees = finite_within(degrees, 0.0, 90.0, 2.0);
         self
     }
 
@@ -690,7 +697,7 @@ impl Rings {
             from,
             to,
             color,
-            opacity: opacity.clamp(0.0, 1.0),
+            opacity: finite_within(opacity, 0.0, 1.0, 0.35),
         });
         self
     }
@@ -1160,6 +1167,12 @@ impl Ring for AxisRing {
 /// is an arc with no point in the muted ink, since it is transcribed into
 /// nothing and its strand says nothing a reader looks for; see
 /// [`Feature::is_genic`].
+///
+/// A feature across the origin is one shape through twelve o'clock, written
+/// either way: with its end below its start, or as GFF3 writes it on a
+/// circular sequence, its end past the end of the sequence, so a gene from
+/// 5,901 to 6,700 on a circle of 6,200 bases runs from 5,901 round to 500.
+/// Its tooltip says it crosses the origin.
 #[derive(Debug, Clone)]
 #[must_use = "a ring draws nothing until it is pushed into a Rings plot"]
 pub struct FeatureRing {
@@ -1269,6 +1282,8 @@ impl Ring for FeatureRing {
         let mut centre_labels: Vec<(f64, f64)> = Vec::new();
 
         for feature in &self.features {
+            let crossing = across_origin(feature, ctx.polar.length());
+            let feature = crossing.as_ref().unwrap_or(feature);
             let genic = feature.is_genic();
             let (lane_inner, lane_outer) = match (self.split_strands, feature.strand) {
                 (true, Strand::Reverse) => (ctx.inner, middle - 0.5),
@@ -1386,6 +1401,30 @@ impl Ring for FeatureRing {
             }
         }
     }
+}
+
+/// `feature` as a ring draws it where it crosses the origin as GFF3 writes a
+/// feature that does on a circular sequence, its end past the end of the
+/// sequence, `length` bases long: the same feature with its end brought round
+/// the origin, below its start, which a ring draws as one shape through
+/// twelve o'clock. `None` for a feature that does not cross it so.
+///
+/// A gene from 5,901 to 6,700 on a plasmid of 6,200 bases was drawn to the
+/// origin and stopped there, its point at twelve o'clock as if it ended
+/// there, and the 500 bases past the origin were not drawn. A feature as long
+/// as the circle or longer goes all the way round it.
+fn across_origin(feature: &Feature, length: u64) -> Option<Feature> {
+    if feature.start >= length || feature.end <= length {
+        return None;
+    }
+    let mut crossing = feature.clone();
+    if feature.end - feature.start >= length {
+        crossing.start = 0;
+        crossing.end = length;
+    } else {
+        crossing.end = feature.end - length;
+    }
+    Some(crossing)
 }
 
 /// The widest an arc of a gene is drawn without a point at its 3' end, in
@@ -2130,6 +2169,45 @@ mod tests {
         assert!(visible.len() > hair.len());
     }
 
+    /// GFF3 writes a feature across the origin of a circular sequence with
+    /// its end past the end of the sequence. The ring drew it to the origin
+    /// and stopped, its point at twelve o'clock and its last 500 bases
+    /// missing, under a tooltip of `5,900 to 6,700` on a circle of 6,200.
+    #[test]
+    fn a_gff3_gene_past_the_end_of_a_circle_runs_on_round_the_origin() {
+        let gff = "##gff-version 3\n##sequence-region pW 1 6200\n\
+                   pW\tsynth\tregion\t1\t6200\t.\t+\t.\tID=pW;Is_circular=true\n\
+                   pW\tsynth\tgene\t5900\t6700\t.\t+\t.\tID=oriSpan;Name=oriSpan\n";
+        let region = Region::new("pW", 0, 6_200).unwrap();
+        let features: Vec<Feature> = crate::read::interval::features(gff, &region, None)
+            .unwrap()
+            .into_iter()
+            .filter(|feature| feature.name.as_deref() == Some("oriSpan"))
+            .collect();
+        assert_eq!((features[0].start, features[0].end), (5_899, 6_700));
+        let svg = Rings::new(6_200)
+            .push(FeatureRing::new(features.clone()))
+            .to_svg();
+        let at = svg
+            .find("<title>oriSpan, 5,900 to 500 across the origin, forward</title>")
+            .unwrap_or_else(|| panic!("{svg}"));
+        let d = svg[at..].split(" d=\"").nth(1).unwrap();
+        let d = &d[..d.find('"').unwrap()];
+        assert_eq!(d.matches('M').count(), 1, "one shape: {d}");
+        // Drawn as the same feature written with its end below its start,
+        // which a ring draws through twelve o'clock with its point past it.
+        let mut wrapped = features[0].clone();
+        wrapped.end = 500;
+        let written = Rings::new(6_200)
+            .push(FeatureRing::new(vec![wrapped]))
+            .to_svg();
+        assert_eq!(written, svg);
+        // A feature that stops at the end of the circle does not cross it.
+        let mut at_end = features[0].clone();
+        at_end.end = 6_200;
+        assert!(across_origin(&at_end, 6_200).is_none());
+    }
+
     #[test]
     fn a_named_feature_across_the_origin_is_drawn_rather_than_panicking() {
         // A gene either side of coordinate zero is ordinary on a circular
@@ -2778,5 +2856,38 @@ mod tests {
         });
         let wrapped = Rings::new(1_000).key("calls", long);
         assert!(wrapped.dimensions().1 > keyed.dimensions().1 + 40.0);
+    }
+
+    /// A setting that is not a number stopped the program at the first gene,
+    /// or came out as an image nothing by nothing.
+    #[test]
+    fn a_setting_that_is_not_finite_draws_the_circle_it_falls_back_to() {
+        let gene = Feature::new(100, 2_000).strand(Strand::Forward);
+        let circle = || {
+            Rings::new(10_000)
+                .push(AxisRing::new())
+                .push(FeatureRing::new(vec![gene.clone()]))
+        };
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(circle().origin_gap(bad).to_svg(), circle().to_svg());
+            assert_eq!(circle().diameter(bad).to_svg(), circle().to_svg());
+            assert_eq!(circle().margin(bad).to_svg(), circle().margin(0.0).to_svg());
+            let link = |opacity| {
+                circle()
+                    .link_colored((0, 900), (5_000, 6_000), None, opacity)
+                    .to_svg()
+            };
+            assert_eq!(link(bad), link(0.35));
+            let arrow = |gap, head| {
+                Polar::new(10_000, 100.0, 100.0, gap).arrow(
+                    (100, 2_000),
+                    (40.0, 60.0),
+                    head,
+                    Strand::Reverse,
+                )
+            };
+            assert_eq!(arrow(bad, 0.1), arrow(0.0, 0.1));
+            assert!(!arrow(0.0, bad).contains("NaN"));
+        }
     }
 }

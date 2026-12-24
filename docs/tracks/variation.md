@@ -57,7 +57,7 @@ Point events along the sequence, drawn as lollipops whose height is a value, or 
 | `.height(70.0)` | Band height in pixels (`--height`) | `55` |
 | `.style(VariantStyle::Tick)` | `Lollipop` or `Tick` (`--style lollipop` or `tick`) | `Lollipop` |
 | `.radius(3.0)` | Radius of a lollipop head | `4` |
-| `.max(1.0)` | Pins the value that reaches the top of the band | the largest value on screen |
+| `.max(1.0)` | Pins the value that reaches the top of the band; where a call in view stands past it, the top label reads `1+` and the call's head carries a bar in the alert colour | the largest value on screen |
 | `.axis(QuantitativeAxis::new())` | Replaces the value axis | automatic |
 | `.show_legend(false)` | Shows or hides the category legend | shown |
 | `.show_scale(false)` | Shows or hides the value axis | shown |
@@ -207,8 +207,11 @@ Structural variant calls as arcs between their two breakpoints, springing from t
 | `.saturating_support(50)` | Read count at which an arc is drawn at full weight | `30` |
 | `.show_footprints(false)` | Shows or hides the bar along the axis under calls that cover sequence | shown |
 | `.show_names(false)` | Shows or hides names over the arcs (`--no-names`) | shown |
+| `.footnote("1 breakend joined to chr2 is not drawn")` | A sentence under the band, which the command line writes where a call in the window has no mark | none |
 
 #### Notes
+
+Colour is the class, and `Figure::key` lists the classes in view, as the command line does under its figure.
 
 The arc is the point. A structural variant is a statement that two positions belong together: the two ends of a deletion, the source and destination of a duplication. A [VariantTrack](#varianttrack) draws one point per call and cannot say that, and a bar spanning the event says only that something happened in the middle, which is usually the one place nothing happened.
 
@@ -408,7 +411,7 @@ One row per sample, one column per site, and a cell saying what that sample had 
 | `.row_height(14.0)` | Height of one row (`--row-height`) | `11` |
 | `.row_gap(2.0)` | Gap between rows, in the page colour | `1` |
 | `.scale(CellScale::Categorical)` | How a value becomes a colour: a one-hue `Sequential` ramp, `Categorical` palette indices, or `Diverging { center, spread }`, two hues either side of a centre (`--center`, and `--relative` about 1) | `Sequential { max: None, hue: None }` |
-| `.missing_color("#bdbdbd")` | Colour of a missing cell | from the theme |
+| `.missing_color("#bdbdbd")` | Colour of a missing cell | a grey half way from the page to `#808080` |
 | `.min_cell_width(4.0)` | Narrowest a cell is drawn, in pixels | `3` |
 | `.show_row_names(false)` | Shows or hides sample names (`--no-names`) | shown |
 | `.tree(tree)` | Draws a phylogeny beside the rows and sorts them to match it | none |
@@ -420,7 +423,7 @@ One row per sample, one column per site, and a cell saying what that sample had 
 
 #### Notes
 
-Three things must look different: a sample that does not carry the allele, a sample that was never typed, and a stretch with no site at all. So the sequential ramp starts a step off the page colour rather than on it, and missing data has its own grey: `f64::NAN` is missing, and zero is a genotype. `Sequential` is one hue from light to dark, because two hues would imply a meaningful middle; `Categorical` reads the value as an index into the palette, for genotypes that name rather than measure.
+Three things must look different: a sample that does not carry the allele, a sample that was never typed, and a stretch with no site at all. So the sequential ramp starts a step off the page colour rather than on it, and missing data has its own grey, with no hue in it and so on no ramp, which the key names where a missing cell is in view: `f64::NAN` is missing, and zero is a genotype. `Sequential` is one hue from light to dark, because two hues would imply a meaningful middle; `Categorical` reads the value as an index into the palette, for genotypes that name rather than measure.
 
 A cell's width is a floor, `min_cell_width`, so it says nothing about how much sequence it covers. A matrix of windows is the other kind: `MatrixTrack::windows` takes a 0-based, half-open span for each column, and each cell covers exactly its window, as the depth of forty samples in windows of 100 kb does on the command line with `--heatmap`. There `--relative` divides each sample by its own median first, so 1× is its usual value and a sample sequenced deeper is not a darker row from end to end.
 
@@ -478,14 +481,14 @@ Association statistics: one point per test, height by significance, a line where
 | `.threshold(6.0)` | Draws a line at this value, labelled with it, and colours what reaches it (`--threshold`, for a file of scores) | none |
 | `.p_value_threshold(1e-6)` | The line at `-log10` of a p-value, labelled `p = 1e-6` (`--threshold`, for a file of p-values) | none |
 | `.genome_wide_threshold()` | The line at `-log10(5e-8)`, about 7.3, labelled `p = 5e-8` (`--threshold genome-wide`) | none |
-| `.threshold_label("FDR 5%")` | Words on the line in place of its value; `""` for none | the value |
+| `.threshold_label("FDR 5%")` | Words on the line in place of its value or its p-value, set before the threshold or after it; `""` for none | the value |
 | `.bands(genome.boundaries())` | Alternates the point colour at each position, for sequences laid end to end | none |
 | `.radius(3.0)` | Radius of a point | `2.2` |
-| `.max(12.0)` | Pins the top of the axis (`--max`) | the tallest point or the threshold, rounded up |
+| `.max(12.0)` | Pins the top of the axis (`--max`); where a point in view runs past it, the top label reads `12+` and the top is struck over it in the alert colour, and a threshold above it, whose line is not drawn, is said in `Figure::notes` | the tallest point or the threshold, rounded up |
 | `.axis(QuantitativeAxis::new())` | Replaces the value axis | automatic |
 | `.color("#9ca3af")` | Colour of points below the line | theme muted grey |
 | `.significant_color("#d55e00")` | Colour of points at or above it | a palette colour |
-| `.axis_title("-log10 p")` | What the axis measures, under the track's name (set by the command line for a file of p-values); left out where the name says the same | none |
+| `.axis_title("-log10 p")` | What the axis measures, under the track's name (set by the command line from the table's header: `-log10 p` for p-values and `LOG10P`, otherwise the column's own name); left out where the name says the same | none |
 | `.unit("x")` | Suffix after the top number, for a unit written as a symbol | none |
 | `.show_scale(false)` | Shows or hides the value axis | shown |
 | `.linkage(lead, r2)` | Colours each point by its r² with the lead variant at `lead`, 0-based, in LocusZoom's five bins, and draws the lead as a purple diamond with its position over it (`--ld`) | one colour |
@@ -497,7 +500,7 @@ Association statistics: one point per test, height by significance, a line where
 
 There is no default threshold, on purpose, and `significant()` returns nothing until there is one. `genome_wide_threshold` is a Bonferroni correction for a million independent tests: the convention in human GWAS, and often the wrong number elsewhere, because the right one follows from how many independent tests were really run, and a shorter genome or stronger linkage leaves far fewer than a million.
 
-`Association::from_p_value` converts a p-value to `-log10(p)`; `Association::new` plots the value as it is. The command line reads the header: a column named as p-values are, `P`, `pvalue`, `p_wald` and the like, is drawn as `-log10` with the axis saying so, and `--threshold` is then a p-value too; any other column, `-log10(p)` or another score, is drawn as written with a `--threshold` in the same units. [The association table](../guide/formats.md#the-association-table) has the whole rule. In Rust, name what the axis measures with `axis_title`.
+`Association::from_p_value` converts a p-value to `-log10(p)`; `Association::new` plots the value as it is. The command line reads the header: a column named as p-values are, `P`, `pvalue`, `p_wald` and the like, is drawn as `-log10` with the axis saying so, and `--threshold` is then a p-value too; any other column, `-log10(p)` or another score, is drawn as written with a `--threshold` in the same units, under its own name, or under `-log10 p` where the name says it is one, as REGENIE's `LOG10P` does. `read::point::association_table` says what the axis is titled in `quantity`. [The association table](../guide/formats.md#the-association-table) has the whole rule. In Rust, name what the axis measures with `axis_title`.
 
 Points are small on purpose, since the plot is read as a texture with towers in it, and a hit gets a ring rather than a bigger disc.
 
@@ -517,8 +520,8 @@ Pairs of places and a value between them: linkage between variants, contacts bet
 | | |
 |:--|:--|
 | Rust | `.add_pairs(pairs)` on `plot()`; `PairTrack::new(pairs)` |
-| Command line | `--pairs FILE`, or a `.ld`, `.bedpe` or `.hic` named on its own, with `--style`, `--threshold`, `--log`, `--max`, `--color`, `--height`, and `--resolution` after a `.hic` |
-| Reads | PLINK's `.ld`, BEDPE, or a table headed `pos1`, `pos2` and a value (`read::pairs::pairs`); a Juicer `.hic`, the map of the window's sequence with itself at one resolution, through its index, as raw counts (`read::hic::contacts`) |
+| Command line | `--pairs FILE`, or a `.ld`, `.vcor`, `.bedpe` or `.hic` named on its own, with `--style`, `--threshold`, `--log`, `--max`, `--color`, `--height`, and `--resolution` after a `.hic` |
+| Reads | PLINK's `.ld`, PLINK 2's `.vcor`, BEDPE, or a table headed `pos1`, `pos2` and a value (`read::pairs::pairs`); a Juicer `.hic`, the map of the window's sequence with itself at one resolution, through its index, as raw counts (`read::hic::contacts`) |
 
 === "Rust"
 
@@ -552,16 +555,17 @@ Pairs of places and a value between them: linkage between variants, contacts bet
 | `.label("r²")` | Names the track in the left gutter (`--label`) | none |
 | `.style(PairStyle::Arcs)` | `Triangle` or `Arcs` (`--style triangle`, `--style arcs`) | `Triangle`; on the command line, `PairStyle::for_pairs` |
 | `.height(200.0)` | Band height in pixels (`--height`) | a triangle as deep as its widest pair, up to `240`; arcs `90` |
-| `.ceiling(1.0)` | The value the ramp saturates at (`--max`, which wins over the r² default) | the largest value drawn; `1` on the command line for an r², r or D' |
+| `.ceiling(1.0)` | The value the ramp saturates at (`--max`, which wins over the r² default); a pair in view past it carries a dot in the ink that reads on it, and the key's end reads `0.5+` (`≤-0.5` below nought) | the largest value drawn; `1` on the command line for an r², r or D' |
 | `.threshold(0.2)` | Draws only the pairs at or above this value (`--threshold`) | every pair |
 | `.log_scale(true)` | Colours on a log scale, `ln(1 + x)` so that nought is the pale end, as a contact map is read; the key says `log(1 + x)` and writes the value half way along (`--log`) | linear |
 | `.color("#d55e00")` | The hue at the top of the ramp (`--color`) | theme accent |
+| `.footnote("1 pair with one place on chr2 is not drawn")` | A sentence under the band, which the command line writes where a pair of the window reaches another sequence | none |
 
 #### Notes
 
 A pair is two stretches, `Pair::spans` for two bins or two anchors, or two single bases, `Pair::new` for two variants. In a triangle each pair is a cell under the point half way between its places, as deep as they are far apart, so a block of variants inherited together is a dark triangle under the stretch it covers. A single base owns the stretch from half way to the place before it to half way to the one after, so the cells tile the triangle whatever the spacing, and each still sits under its own place. The triangle is squeezed to its band where the widest pair is deeper than it, and never stretched.
 
-`PairStyle::for_pairs` chooses a triangle where at least half the places are measured against the next place along, as linkage within a window and contact maps are, and arcs where fewer are, as a handful of epistatic sites or loops. The command line draws linkage as a triangle whatever its window left out. A pair with no value, or under the threshold, is not drawn; every drawn pair carries its places, counted from 1, and its value in a tooltip, up to 2,500 cells. A pair not given is not a cell either: the triangle leaves it as the page, and the pale end of the key is the colour of a pair given at nought. A triangle is as deep as its farthest pair in view, so a contact map listed out to a distance from its diagonal, as a `.hic` keeps only the cells that hold a count, ends at that distance in a jagged edge.
+`PairStyle::for_pairs` chooses a triangle where at least half the places are measured against the next place along, as linkage within a window and contact maps are, and arcs where fewer are, as a handful of epistatic sites or loops. The command line draws linkage as a triangle whatever its window left out. A pair with no value, or under the threshold, is not drawn; every drawn pair carries its places, counted from 1, and its value in a tooltip, up to 2,500 cells. A pair not given is not a cell either: the triangle leaves it as the page, and the pale end of the key is the colour of a pair given at nought. A value below nought, as the signed r PLINK's `--r` writes, is as strong as it is far from nought, in the palette's second hue, and the key runs either side of nought, from `-1` to `1` under a ceiling of 1: on a ramp from nought, -0.95 was paler than 0.05. A triangle is as deep as its farthest pair in view, so a contact map listed out to a distance from its diagonal, as a `.hic` keeps only the cells that hold a count, ends at that distance in a jagged edge.
 
 ## SelectionTrack { #selectiontrack }
 
@@ -633,6 +637,6 @@ A site that crosses the threshold is drawn as a larger diamond instead of a smal
 
 Missing evidence or rates are left out rather than drawn at nought, the exact values you supplied stay in the tooltips, and an infinite ω from `dS = 0` is capped only in the drawn geometry. A ratio past either end of the effect tier is held at that end and drawn open, and the end is then written as a bound, `ω ≥ 8` or `≤ 1/8`, so a held mark does not read as exactly the end.
 
-`SelectionSite::episodic_rates(beta_minus, beta_plus, weight)` keeps the two nonsynonymous rate classes of an episodic model and the weight of the positive one; the evidence mark gets a small two-part capsule and the tooltip keeps all three numbers. A class with no ω to draw is counted by `undrawable_rate_class_count()` rather than painted from an assumed denominator.
+`SelectionSite::episodic_rates(beta_minus, beta_plus, weight)` keeps the two nonsynonymous rate classes of an episodic model and the weight of the positive one; the evidence mark gets a small two-part capsule and the tooltip keeps all three numbers. A class with no ω to draw is counted by `undrawable_rate_class_count()` rather than painted from an assumed denominator. MEME gives a site its synonymous rate, `alpha`, and the two classes, and no single nonsynonymous rate: `SelectionSite::synonymous_rate(alpha)` keeps that rate alone, which the classes are drawn against, and the site has no ω of its own, since a mean of the classes would draw a site under episodic selection, a small share of strong `beta+`, as purifying. A site with no ω is drawn in the ink of the text, keyed `no ω`, and has no mark in the effect tier; the command line leaves that tier out where no site has an ω.
 
 The track draws results that were already fitted. It does not fit a codon model or choose a multiple-testing correction. Positions are 0-based genomic coordinates, so domains, variants and a [CodonTrack](scales-keys.md#codontrack) stack above it without relabelling.

@@ -556,6 +556,11 @@ impl<T: Slot> Plot<T> {
     /// [`Figure::to_svg_with_id_prefix`], or to anything else that wants a
     /// [`Figure`].
     pub fn into_figure(self) -> Figure {
+        self.finish().0
+    }
+
+    /// The figure, and whether the last track in it is the key.
+    fn finish(self) -> (Figure, bool) {
         let plot = self.settle();
         // Appended where something is measured against it. A plot of a bare
         // tree or a tanglegram used to get a ruler along the bottom with a
@@ -571,15 +576,15 @@ impl<T: Slot> Plot<T> {
             plot.figure
         };
         if !plot.wants_key {
-            return figure;
+            return (figure, false);
         }
         // Last, under the ruler, so the key is not taken for a track the
         // ruler measures.
         let key = figure.key();
         if key.is_empty() {
-            figure
+            (figure, false)
         } else {
-            figure.push(LegendTrack::new(key))
+            (figure.push(LegendTrack::new(key)), true)
         }
     }
 
@@ -620,20 +625,32 @@ impl<T: Slot> Plot<T> {
     ///
     /// A save closes the stack. It puts the pending track away and fills in the
     /// axis, so saving twice does not draw two of them, and a track added after
-    /// a save sits below the axis rather than above it.
+    /// a save sits below the axis rather than above it. The key of
+    /// [`Plot::add_key`] is made again by the next save, so it is in the
+    /// colours of the theme that one draws and holds what was added since.
     ///
     /// # Errors
     ///
     /// Returns whatever the write returned.
     pub fn save(self, path: impl AsRef<Path>) -> io::Result<Plot<Empty>> {
-        let figure = self.into_figure();
+        let wants_key = self.wants_key;
+        let (mut figure, keyed) = self.finish();
         let path = path.as_ref();
         if crate::pdf::named_pdf(path) {
             figure.save_pdf(path)?;
         } else {
             figure.save_svg(path)?;
         }
-        Ok(Plot::resume(figure))
+        // A key holds the colours it was made in and not what they stand for,
+        // so the one just drawn is taken off and left to the next save. Kept,
+        // it named every branch of a tree redrawn on a dark ground in the
+        // colours of the light one.
+        if keyed {
+            figure.pop();
+        }
+        let mut plot = Plot::resume(figure);
+        plot.wants_key = wants_key;
+        Ok(plot)
     }
 
     /// Puts the pending track away without adding another.
@@ -1494,6 +1511,34 @@ mod tests {
     }
 
     #[test]
+    fn a_key_saved_again_in_another_theme_is_in_that_theme() {
+        let tree = "((A[&lineage=L1]:1,B[&lineage=L2]:1):1,(C[&lineage=L3]:1,D[&lineage=L4]:1):1);";
+        let stack = || {
+            crate::plot_tree()
+                .add_tree(Tree::parse_annotated_newick(tree).unwrap())
+                .adjust(|track| track.color_by("lineage"))
+                .add_key()
+        };
+        let dir = std::env::temp_dir().join(format!("karyon-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        let plot = stack().save(dir.join("light.svg")).unwrap();
+        let plot = plot
+            .theme(Theme::dark())
+            .save(dir.join("dark.svg"))
+            .unwrap();
+        // And back, with nothing left behind by either.
+        plot.theme(Theme::light())
+            .save(dir.join("again.svg"))
+            .unwrap();
+        let (light, dark, again) = (read("light.svg"), read("dark.svg"), read("again.svg"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(light, stack().to_svg());
+        assert_eq!(dark, stack().theme(Theme::dark()).to_svg());
+        assert_eq!(again, light);
+    }
+
+    #[test]
     fn a_track_added_after_a_save_sits_below_the_axis() {
         let path = std::env::temp_dir().join("karyon_plot_after_save.svg");
         let carried_on = window()
@@ -1880,5 +1925,24 @@ mod tests {
             .add_legend(key())
             .into_figure();
         assert_eq!(context.track_count(), 4, "ideogram, depth, key and ruler");
+    }
+
+    /// The guide says its table has every track the crate ships, and the one
+    /// added last was not in it.
+    #[test]
+    fn the_guide_lists_every_method_that_adds_a_track() {
+        const PAGE: &str = include_str!("../docs/guide/plot.md");
+        let methods: Vec<&str> = include_str!("plot.rs")
+            .split("\n    pub fn add_")
+            .skip(1)
+            .filter_map(|rest| rest.split('(').next())
+            .collect();
+        assert!(methods.len() > 40, "{methods:?}");
+        for method in methods {
+            assert!(
+                PAGE.contains(&format!("| `add_{method}(")),
+                "add_{method} is not in the table of docs/guide/plot.md"
+            );
+        }
     }
 }

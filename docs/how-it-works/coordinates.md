@@ -259,7 +259,9 @@ The same gene, as BED and as GFF3, comes out as the same pair of numbers:
 
     let from_bed = read::interval::features(bed, &region, None)?;
     let from_gff3 = read::interval::features(gff3, &region, None)?;
-    assert_eq!(from_bed, from_gff3); // one gene, whichever file it came from
+    // One gene, whichever file it came from. The GFF3 also says what kind.
+    let span = |gene: &karyon::Feature| (gene.start, gene.end, gene.strand);
+    assert_eq!(span(&from_bed[0]), span(&from_gff3[0]));
     assert_eq!(read::point::variants(vcf, &region)?[0].pos, 761_154);
     ```
 

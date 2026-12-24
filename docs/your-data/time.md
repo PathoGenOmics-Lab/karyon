@@ -5,9 +5,9 @@ description: Draw how often each lineage or mutation was seen over time, with an
 
 # Counts over time
 
-You have counts per week from a surveillance programme, or of mutations per
-passage from an evolution experiment, and perhaps an estimate over the same
-time: a reproductive number, a population size.
+You have counts per week from surveillance, or per passage from an evolution
+experiment, and perhaps an estimate over the same time, such as a reproductive
+number.
 
 ```bash
 karyon --frequencies lineages.tsv \
@@ -19,13 +19,24 @@ karyon --frequencies lineages.tsv \
 ![The same figure on the dark page](../assets/start/time-dark.svg){ .k-dark width="720" height="342" }
 </figure>
 
-No place is named: the tables are their own place, and the ruler counts their
-weeks. Each week's lineages fill the band to 100%, and under them is the
-estimate with its interval and a dashed line at 1. Its axis and its key say
-what the table's header says: `mean`, and `lower to upper` for the band, since
-`reproduction.tsv` does not say a mean of what. A header that names the
-quantity titles the axis with it: a column called `Rt` with `Rt`, and
-EpiEstim's `Mean(R)` with `R`.
+<div class="k-changes" markdown>
+
+The same tables, drawn another way:
+
+- **A line per group** `karyon --frequencies lineages.tsv --style line --phylodynamics reproduction.tsv --threshold 1 -o time.svg`
+  Each lineage read against the whole.
+- **Some of the weeks** `karyon week:10-30 --frequencies lineages.tsv --phylodynamics reproduction.tsv --threshold 1 -o time.svg`
+  The place is `week`, a colon and the weeks.
+- **Only the counts** `karyon --frequencies lineages.tsv -o time.svg`
+  Leave out the estimate.
+- **Only the estimate** `karyon --phylodynamics reproduction.tsv --threshold 1 -o time.svg`
+  Leave out the counts.
+
+</div>
+
+Each week's lineages fill the band to 100%. Under them is the estimate, with its
+interval and a dashed line at 1. No place is needed: the ruler counts the weeks
+of the tables.
 
 ## Your tables
 
@@ -37,24 +48,24 @@ week    lineage  count  total
 1       B.1      6      124
 ```
 
-The columns are found by their names: the time as `week`, `day`, `month`,
-`year` or `time`, the group as `lineage`, `mutation` or `variant`, then `count`
-and `total`. The estimate is a time, a `mean`, `median` or `estimate`, and
-`lower` and `upper` where there is an interval. Tabs, commas or spaces separate
-the columns. A time is a number of weeks, days, months or years, as week 12 or
-year 2015; a skyline in decimal years, as BEAST writes one, is drawn as the
-continuous time it is, to a thousandth of a year.
+The columns are found by name, in any order, split by tabs, commas or spaces:
 
-## Change it
-
-| To | Write |
+| Column | Called |
 |:--|:--|
-| A line per group, each read against the whole | `--style line` after the counts |
-| Some of the weeks | `week:10-30` as the place, before the files |
-| A population size on a log scale | `--phylodynamics skyline.tsv --log` |
-| Only the counts, or only the estimate | leave the other file out |
+| The time | `week`, `day`, `month`, `year` or `time` |
+| The group | `lineage`, `mutation` or `variant` |
+| The counts | `count` and `total` |
+| The estimate | `mean`, `median` or `estimate` |
+| Its interval | `lower` and `upper` |
 
-The example files: [lineages.tsv](../data/lineages.tsv) and
-[reproduction.tsv](../data/reproduction.tsv). Every option:
-`karyon help frequencies` and `karyon help phylodynamics`, or the
-[command line reference](../guide/cli.md).
+- **A time** is a number, as week 12 or year 2015.5. A skyline from BEAST, in
+  decimal years, is read too. Add `--log` for a population size.
+- **The name of the estimate** is its column's: call it `Rt`, and the axis says
+  `Rt`.
+
+## Files and options
+
+- **Example files**: [lineages.tsv](../data/lineages.tsv) and
+  [reproduction.tsv](../data/reproduction.tsv).
+- **Every option**: `karyon help frequencies` and `karyon help phylodynamics`,
+  or the [command line reference](../guide/cli.md).

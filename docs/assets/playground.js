@@ -14,7 +14,7 @@
   // The protocol, the command line parsing and the region arithmetic are in
   // karyon-wasm.js, which the home page runs its own figure over too. Two
   // copies of a protocol are two things that drift.
-  var K = window.karyon;
+  var K = self.karyon;
 
   var el = {};
   var files = [];
@@ -198,7 +198,7 @@
   var EXAMPLES = [
     {
       name: "A locus",
-      bounds: { from: 756999, to: 766999, min: 270 },
+      bounds: { from: 756999, to: 766999, min: 340 },
       controls: [
         { kind: "region" },
         { kind: "choice", flag: "--aggregate", after: "--coverage", label: "How a pixel that covers many bases chooses", options: ["max", "mean", "min"] },
@@ -389,7 +389,7 @@
     },
     {
       name: "Gene neighbourhoods",
-      bounds: { from: 1, to: 19000, min: 1200 },
+      bounds: { from: 1, to: 18600, min: 1800 },
       controls: [
         { kind: "region" },
         { kind: "data", param: "genomes", value: 5, label: "Genomes stacked",
@@ -482,10 +482,10 @@
     },
     {
       name: "Protein domains",
-      bounds: { from: 1, to: 1400, min: 100 },
+      bounds: { from: 1, to: 1400, min: 600 },
       controls: [
         { kind: "region" },
-        { kind: "choice", flag: "--analysis", after: "--domains",
+        { kind: "choice", needed: true, flag: "--analysis", after: "--domains",
           label: "Which member database to believe",
           options: ["Pfam", "SUPERFAMILY", "SMART", "PANTHER"] },
         { kind: "data", param: "proteins", value: 11, label: "Proteins stacked",
@@ -515,7 +515,9 @@
           ["PknA", 431], ["PknB", 626], ["PknD", 664], ["PknE", 565], ["PknF", 472],
           ["PknG", 750], ["PknH", 626], ["PknI", 585], ["PknJ", 583], ["PknK", 1317],
           ["PknL", 429],
-        ].slice(0, count);
+        ];
+        // Three that differ, and the long one, so no stretch is without one.
+        if (count === 3) kinases = [kinases[1], kinases[5], kinases[9]];
         var next = rolls(551903);
         var out = "";
         function row(name, length, database, accession, label, from, to) {
@@ -546,6 +548,10 @@
             row(name, length, "Pfam", "PF13191", "AAA domain", 420, 620);
             row(name, length, "Pfam", "PF00196", "LuxR-type HTH", 1180, 1270);
             row(name, length, "SUPERFAMILY", "SSF52540", "P-loop NTPase", 405, 640);
+            row(name, length, "SUPERFAMILY", "SSF46894", "C-terminal effector", 1160, 1275);
+            row(name, length, "SMART", "SM00382", "AAA", 425, 604);
+            row(name, length, "SMART", "SM00421", "HTH_LUXR", 1184, 1262);
+            row(name, length, "PANTHER", "PTHR16305", "LuxR-type regulator", 880, 1290);
           }
           if (name === "PknD") row(name, length, "Pfam", "PF13360", "PQQ-like propeller", 400, 640);
           if (name === "PknH") row(name, length, "Pfam", "PF14589", "Extracellular domain", 420, 560);
@@ -565,7 +571,7 @@
       bounds: { from: 900, to: 4900, min: 400 },
       controls: [
         { kind: "region" },
-        { kind: "choice", flag: "--context", after: "--bisulfite",
+        { kind: "choice", needed: true, flag: "--context", after: "--bisulfite",
           label: "Which cytosine context was called",
           options: ["CpG", "CHG", "CHH"] },
         { kind: "data", param: "molecules", value: 24, label: "Molecules sequenced",
@@ -1127,7 +1133,7 @@
       bounds: { from: 1, to: 10000, min: 300 },
       controls: [
         { kind: "region" },
-        { kind: "choice", flag: "--modification", after: "--methylation",
+        { kind: "choice", needed: true, flag: "--modification", after: "--methylation",
           label: "Which modified base was counted", options: ["m", "h"] },
         { kind: "choice", flag: "--min-reads", after: "--methylation",
           label: "The fewest reads behind a site for it to be drawn",
@@ -1387,7 +1393,7 @@
     },
     {
       name: "Recombination on a tree",
-      bounds: { from: 1, to: 60000, min: 2000 },
+      bounds: { from: 1, to: 60000, min: 12000 },
       controls: [
         { kind: "region" },
         { kind: "data", param: "blocks", value: 21, label: "Blocks the caller found",
@@ -1429,8 +1435,9 @@
         var tree = "(" + groups.join(",") + ");\n";
 
         var gff = "##gff-version 3\n";
-        var at = 800;
         for (var b = 0; b < count; b++) {
+          // Spread over the whole of it, few or many, so no window is empty.
+          var at = 800 + Math.round(b * 55000 / (count - 1));
           var wide = 600 + Math.floor(next() * 2300);
           var lineage = b % 4;
           var size = 2 + Math.floor(next() * 4);
@@ -1442,8 +1449,6 @@
           }
           gff += "SEQUENCE\tGUBBINS\tCDS\t" + at + "\t" + (at + wide) +
                  "\t0.000\t.\t0\tnode=\"N" + b + "\";taxa=\"" + taxa.join(" ") + "\";\n";
-          at += wide + 200 + Math.floor(next() * 1200);
-          if (at > 58000) at = 800 + Math.floor(next() * 400);
         }
         return [
           { name: "gubbins.gff", body: gff },
@@ -1454,7 +1459,7 @@
     },
     {
       name: "Structural variants",
-      bounds: { from: 1, to: 200000, min: 4000 },
+      bounds: { from: 1, to: 200000, min: 32000 },
       controls: [
         { kind: "region" },
         { kind: "data", param: "kinds", value: "everything, including a breakend", label: "What the caller found",
@@ -1488,7 +1493,8 @@
         var calls = [
           ["DEL", 4000, 9200], ["DUP", 14000, 19500], ["INV", 24000, 31000],
           ["INS", 34000, 34850], ["DEL", 41000, 42200], ["BND", 52000, 141000],
-          ["DUP", 61000, 88000], ["INV", 96000, 99000], ["DEL", 104000, 152000],
+          ["DEL", 56000, 58500], ["DUP", 61000, 88000], ["DEL", 90500, 93000],
+          ["INV", 96000, 99000], ["DEL", 104000, 152000],
           ["INS", 120000, 120600], ["DEL", 160000, 161500], ["INV", 166000, 168500],
           ["DUP", 172000, 178000], ["DEL", 182000, 186400], ["DEL", 190000, 196000],
         ];
@@ -1600,11 +1606,11 @@
     },
     {
       name: "Segmented copy number",
-      bounds: { from: 1, to: 2000000, min: 20000 },
+      bounds: { from: 1, to: 2000000, min: 160000 },
       controls: [
         { kind: "note", label: "A caller's segments, drawn against the ploidy the flag names. Balanced is where the ladder says it is, not where the data averages out. With no --ploidy, a table that splits its calls between two alleles is balanced at two, one of totals at the copies most of the genome carries, and one of log ratios is refused." },
         { kind: "region" },
-        { kind: "choice", flag: "--sample", after: "--copy-number",
+        { kind: "choice", needed: true, flag: "--sample", after: "--copy-number",
           label: "Which sample of the table to draw",
           options: ["diagnosis", "relapse"] },
         { kind: "choice", flag: "--ploidy", after: "--copy-number",
@@ -1658,7 +1664,7 @@
     },
     {
       name: "Per-base model attribution",
-      bounds: { from: 1, to: 4000, min: 60 },
+      bounds: { from: 1, to: 4000, min: 260 },
       controls: [
         { kind: "note", label: "The bases themselves are the bars. A letter above the line is one the model leaned on, and one below is one it pulled away from, so the height is a signed score rather than a count." },
         { kind: "region" },
@@ -2025,7 +2031,7 @@
     },
     {
       name: "Linkage between variants",
-      bounds: { from: 1, to: 30000, min: 2000 },
+      bounds: { from: 1, to: 30000, min: 4500 },
       controls: [
         { kind: "region" },
         { kind: "choice", flag: "--style", after: "--pairs",
@@ -2045,9 +2051,9 @@
         var many = (p && p.variants) || 40;
         var next = rolls(31337);
         var sites = [];
-        for (var i = 0; i < many; i++) sites.push(200 + Math.floor(next() * 29600));
-        sites.sort(function (a, b) { return a - b; });
-        sites = sites.filter(function (site, k) { return k === 0 || site !== sites[k - 1]; });
+        // One in each of as many equal stretches, so the narrowest window the
+        // controls offer has a pair in it wherever it is put.
+        for (var i = 0; i < many; i++) sites.push(200 + Math.floor((i + next()) * 29600 / many));
         var block = function (x) { return x >= 19000 ? 2 : x >= 9000 ? 1 : 0; };
         var out = " CHR_A         BP_A        SNP_A  CHR_B         BP_B        SNP_B           R2\n";
         for (var a = 0; a < sites.length; a++) {
@@ -2106,11 +2112,11 @@
     },
     {
       name: "A peak by linkage",
-      bounds: { from: 1, to: 1000000, min: 20000 },
+      bounds: { from: 460001, to: 855001, min: 20000 },
       controls: [
         { kind: "region" },
         { kind: "choice", flag: "--threshold", after: "--manhattan",
-          label: "The line the scan is read against", options: ["5", "genome-wide"] },
+          label: "The line the scan is read against", options: ["1e-5", "genome-wide"] },
         { kind: "choice", flag: "--height", after: "--manhattan",
           label: "How tall the scan is drawn", options: ["90", "160"] },
       ],
@@ -2204,6 +2210,15 @@
   var current = null;
   var params = {};
 
+  // The files are the reader's own rather than an example's: `own` is what the
+  // program said of them, and `written` the command the page wrote for them,
+  // which is rewritten when a file is added for as long as it is untouched.
+  var own = null;
+  var written = "";
+  // They came with a command from one of the site's pages, so files the reader
+  // opens after them take their place rather than join them.
+  var lent = false;
+
   // What a stretch of the figure's place is counted in: bases along a
   // sequence, and the place's own unit where the place is a table's, as
   // week:1-40 or site:1-300. The command line names such a place after its
@@ -2224,6 +2239,7 @@
     // Written from the command rather than remembered, so a control and the
     // text above it cannot come apart when one of them is edited by hand.
     var strip = el.controls;
+    if (own) { ownControls(strip); return; }
     if (!current || !current.controls) { strip.textContent = ""; return; }
     strip.textContent = "";
 
@@ -2345,8 +2361,10 @@
         var pick = document.createElement("select");
         var now = K.flagOf(el.command.value, spec.flag, spec.after);
         // The empty option is what the flag not being there looks like, and
-        // that is a real state: the program has a default and says so.
-        [""].concat(spec.options).forEach(function (option) {
+        // that is a real state: the program has a default and says so. Not
+        // for a file that holds several of something, which it draws none of
+        // until it is told which.
+        (spec.needed ? [] : [""]).concat(spec.options).forEach(function (option) {
           var o = document.createElement("option");
           o.value = option;
           o.textContent = option || "(the default)";
@@ -2383,11 +2401,38 @@
     box.style.height = Math.min(box.scrollHeight + 2, most) + "px";
   }
 
+  // How much there is to read, which is how long a figure may take.
+  function weight() {
+    return files.reduce(function (sum, file) { return sum + file.body.length; }, 0);
+  }
+
+  // A line for each thing a terminal would print beside the figure: that a BAM
+  // is drawn as its depth, or that a wider figure would letter the bases.
+  function say(lines) {
+    el.said.textContent = "";
+    lines.forEach(function (line) {
+      var p = document.createElement("p");
+      p.textContent = line;
+      el.said.appendChild(p);
+    });
+    el.said.hidden = !lines.length;
+  }
+
+  function saving(on) {
+    [el.svg, el.pdf, el.png].forEach(function (button) { button.disabled = !on; });
+  }
+
   function draw() {
     fitCommand();
     if (!K.ready()) return;
     save();
+    if (!el.command.value.trim()) {
+      nothing();
+      return;
+    }
     var answer = K.run(el.command.value, files, el.plot.clientWidth - 24);
+    say(answer.ok ? K.notes() : []);
+    saving(answer.ok);
 
     if (answer.ok) {
       // Rebuilt rather than reassigned: writing the whole attribute took
@@ -2422,12 +2467,36 @@
       el.region.textContent = "";
       el.status.textContent = "the command did not draw";
       el.status.classList.add("pg-bad");
+      // The controls of the reader's own files are how a command that does
+      // not draw is put right: another place, another track for a file.
+      if (own) retune();
     }
   }
 
+  // An empty command, which is what files nobody can name a track for leave:
+  // the way on is under the figure's place, a menu beside each file.
+  function nothing() {
+    el.plot.className = "pg-plot pg-blank";
+    el.plot.removeAttribute("role");
+    el.plot.removeAttribute("aria-label");
+    el.plot.textContent = own && own.files.length
+      ? "These files do not say what they hold. Choose how each is drawn below, " +
+        "or write the command."
+      : "Open your files, drop them here, or start from an example.";
+    drawn = null;
+    el.region.textContent = "";
+    el.status.textContent = files.length + (files.length === 1 ? " file" : " files");
+    el.status.classList.remove("pg-bad");
+    say([]);
+    saving(false);
+    retune();
+  }
+
+  // A figure of a few megabytes of reads takes longer than a keystroke, so
+  // the more there is to read the longer the page waits for the next one.
   function soon() {
     clearTimeout(pending);
-    pending = setTimeout(draw, 200);
+    pending = setTimeout(draw, weight() > 2e7 ? 900 : 200);
   }
 
   // ---------------------------------------------------------------------
@@ -2439,6 +2508,22 @@
   function move(next) {
     el.command.value = next;
     draw();
+  }
+
+  // The command over a window that can be moved. A figure placed by the name
+  // of a gene or a sequence has a window and does not write it, so a drag or a
+  // key had nothing to move: the program is asked where the figure is, once,
+  // and the command says it from there on.
+  function windowed() {
+    var text = el.command.value;
+    if (K.locus(text) || !drawn) return text;
+    var names = files.map(function (file) { return file.name; });
+    if (K.places(text, names).length > 1) return text;
+    var where = K.commandRegion(K.words(text), files);
+    if (!where.ok || !where.moves) return text;
+    var at = K.locus(where.region);
+    var place = at ? at.seq + ":" + K.grouped(at.start) + "-" + K.grouped(at.end) : where.region;
+    return K.setPlace(text, place, names);
   }
 
   function interactive(on) {
@@ -2461,7 +2546,7 @@
     var moved = event.clientX - origin.x;
     if (Math.abs(moved) < 1) return;
     origin.x = event.clientX;
-    move(K.within(K.panned(el.command.value, moved / Math.max(1, el.plot.clientWidth)), bounds()));
+    move(K.within(K.panned(windowed(), moved / Math.max(1, el.plot.clientWidth)), bounds()));
   }
 
   function onUp(event) {
@@ -2480,7 +2565,7 @@
     event.preventDefault();
     var box = el.plot.getBoundingClientRect();
     var at = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
-    move(K.within(K.zoomed(el.command.value, event.deltaY > 0 ? 1.25 : 0.8, at), bounds()));
+    move(K.within(K.zoomed(windowed(), event.deltaY > 0 ? 1.25 : 0.8, at), bounds()));
   }
 
   // ---------------------------------------------------------------------
@@ -2503,10 +2588,251 @@
   function show(index) {
     save();
     active = Math.max(0, Math.min(index, files.length - 1));
-    el.file.value = files.length ? files[active].body : "";
-    el.file.disabled = !files.length;
-    showing = files.length ? files[active] : null;
+    var file = files.length ? files[active] : null;
+    // A file held as bytes is a BAM, or a text too long to edit in a page. It
+    // is shown for what it is and never written back from the editor, which
+    // would put this sentence in its place.
+    var bytes = file && typeof file.body !== "string";
+    el.file.value = !file ? "" : bytes ? described(file) : file.body;
+    el.file.disabled = !file;
+    el.file.readOnly = !!bytes;
+    showing = file && !bytes ? file : null;
     tabs();
+  }
+
+  function size(bytes) {
+    if (bytes < 1000) return bytes + " bytes";
+    if (bytes < 1e6) return (bytes / 1e3).toFixed(bytes < 1e4 ? 1 : 0) + " KB";
+    return (bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0) + " MB";
+  }
+
+  // What the editor shows of a file it does not edit: how big it is, and its
+  // first lines where it is text.
+  function described(file) {
+    var head = file.body.subarray(0, 4000);
+    if (head.indexOf(0) >= 0 || head[0] === 0x1f) {
+      return file.name + ", " + size(file.body.length) + ", read as it is.";
+    }
+    var lines = new TextDecoder().decode(head).split("\n").slice(0, 20);
+    return lines.join("\n") + "\n\n" + file.name + ", " + size(file.body.length) +
+      ": too long to edit here, so these are its first lines.";
+  }
+
+  // ---------------------------------------------------------------------
+  // The reader's own files
+  // ---------------------------------------------------------------------
+
+  // The most a page holds. The program is given every file whole at every
+  // figure, and past this a browser tab starts to run out of room.
+  var MOST = 300e6;
+  // The longest text the editor holds, past which typing in it is slow.
+  var EDITABLE = 1e6;
+
+  // A file's body as the page keeps it: text the editor can hold, or bytes.
+  function bodyOf(buffer) {
+    var bytes = new Uint8Array(buffer);
+    if (bytes.length > EDITABLE || bytes.indexOf(0) >= 0 || bytes[0] === 0x1f) return bytes;
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch (error) {
+      return bytes;
+    }
+  }
+
+  // Opens files the reader picked or dropped: in place of an example's, and
+  // beside their own where they have some, a new one of the same name taking
+  // the old one's place.
+  function open(list) {
+    var picked = Array.prototype.slice.call(list);
+    if (!picked.length) return;
+    var held = own && !lent ? weight() : 0;
+    var more = picked.reduce(function (sum, file) { return sum + file.size; }, 0);
+    if (held + more > MOST) {
+      el.status.textContent = "these files are " + size(held + more) + ", and this page holds " +
+        size(MOST) + ": cut them down first, as the notes under the tool show";
+      el.status.classList.add("pg-bad");
+      return;
+    }
+    el.status.textContent = "reading " + picked.length + (picked.length === 1 ? " file" : " files") + "…";
+    el.status.classList.remove("pg-bad");
+    Promise.all(picked.map(function (file) {
+      return file.arrayBuffer().then(function (buffer) {
+        return { name: file.name, body: bodyOf(buffer) };
+      });
+    })).then(function (read) {
+      save();
+      var kept = own && !lent ? files : [];
+      read.forEach(function (file) {
+        var at = kept.findIndex(function (held) { return held.name === file.name; });
+        if (at >= 0) kept[at] = file; else kept.push(file);
+      });
+      // The editor may be holding a file of the example's.
+      showing = null;
+      files = kept;
+      current = null;
+      if (!own || lent) { written = ""; el.command.value = ""; }
+      lent = false;
+      show(files.indexOf(read[0]));
+      lookOver(read.map(function (file) { return file.name; }));
+    }).catch(function (error) {
+      el.status.textContent = "a file could not be read: " + error.message;
+      el.status.classList.add("pg-bad");
+    });
+  }
+
+  // A command sent here from another page of the site, in the address after
+  // `#draw=`, with the example files it names fetched from beside that page.
+  // False where the address carries none.
+  function sent() {
+    var at = /^#draw=(.+)$/.exec(window.location.hash);
+    if (!at) return false;
+    var text;
+    try { text = decodeURIComponent(at[1]); } catch (error) { return false; }
+    K.load().then(function () {
+      var named = K.commandFiles(K.words(text));
+      if (!named.ok) throw new Error(named.body);
+      return Promise.all(named.files.map(function (name) {
+        return fetch(K.data(name)).then(function (response) {
+          if (!response.ok) throw new Error(name + " is not one of the site's example files");
+          return response.arrayBuffer();
+        }).then(function (buffer) { return { name: name, body: bodyOf(buffer) }; });
+      }));
+    }).then(function (read) {
+      showing = null;
+      current = null;
+      files = read;
+      written = "";
+      lent = true;
+      el.command.value = text;
+      show(0);
+      lookOver([]);
+    }).catch(function (error) {
+      if (!drawn) draw();
+      el.status.textContent = "the command in the address was not opened: " + error.message;
+      el.status.classList.add("pg-bad");
+    });
+    return true;
+  }
+
+  // Asks the program what the files are and writes the command that draws
+  // them, or, over a command the reader has changed, adds the tracks of the
+  // files that are new to the end of it.
+  function lookOver(fresh) {
+    var before = el.command.value.trim();
+    own = { files: [], sequences: [], genes: [] };
+    if (!K.ready()) return;
+    // The heavy part is the first figure, and a page that is about to stop
+    // for it says so first.
+    el.status.textContent = "reading the files…";
+    setTimeout(function () {
+      var found = K.opened(files);
+      if (!found.ok) {
+        el.status.textContent = found.body;
+        el.status.classList.add("pg-bad");
+        return;
+      }
+      own = found;
+      if (before === written.trim()) {
+        el.command.value = written = K.join(found.command);
+      } else {
+        found.files.forEach(function (file) {
+          if (file.role !== "track" && file.role !== "named") return;
+          if (fresh.indexOf(file.name) < 0) return;
+          if (K.drawnBy(el.command.value, file.name) !== null) return;
+          var flag = file.role === "named" ? "" : file.flag;
+          el.command.value = K.setDrawnBy(el.command.value, file.name, flag);
+        });
+      }
+      home = el.command.value;
+      draw();
+    }, 20);
+  }
+
+  function control(name) {
+    var row = document.createElement("label");
+    row.className = "pg-control";
+    var said = document.createElement("span");
+    said.className = "pg-control-name";
+    said.textContent = name;
+    row.appendChild(said);
+    return row;
+  }
+
+  // The controls the reader's own files bring: where the figure is, and the
+  // track each file is drawn by.
+  function ownControls(strip) {
+    // Left alone while the reader is typing in it: a figure redrawn under a
+    // half-written gene would take the box away.
+    if (strip.contains(document.activeElement) && document.activeElement.id === "pg-place") return;
+    strip.textContent = "";
+    var names = files.map(function (file) { return file.name; });
+    var tracks = own.files.filter(function (file) { return file.role !== "index"; });
+    if (own.sequences.length) {
+      var where = control("Place");
+      var box = document.createElement("input");
+      box.type = "text";
+      box.id = "pg-place";
+      box.setAttribute("list", "pg-places");
+      box.spellcheck = false;
+      box.autocomplete = "off";
+      box.placeholder = own.genes.length ? "a gene, a sequence or a region" : "a sequence or a region";
+      box.value = K.places(el.command.value, names).join(" ");
+      var list = document.createElement("datalist");
+      list.id = "pg-places";
+      own.sequences.slice(0, 500).forEach(function (sequence) {
+        var option = document.createElement("option");
+        option.value = sequence.name;
+        option.label = "sequence, " + K.grouped(sequence.length) + " bases";
+        list.appendChild(option);
+      });
+      own.genes.forEach(function (gene) {
+        var option = document.createElement("option");
+        option.value = gene;
+        list.appendChild(option);
+      });
+      box.addEventListener("change", function () {
+        var typed = box.value.trim();
+        var was = K.places(el.command.value, names);
+        // Several places are written as they are; one takes the first's place.
+        var text = el.command.value;
+        was.forEach(function () { text = K.setPlace(text, "", names); });
+        box.blur();
+        move((typed ? typed + " " : "") + text);
+      });
+      where.appendChild(box);
+      where.appendChild(list);
+      strip.appendChild(where);
+    }
+    tracks.forEach(function (file) {
+      var row = control(file.name);
+      var pick = document.createElement("select");
+      pick.setAttribute("aria-label", "How " + file.name + " is drawn");
+      var now = K.drawnBy(el.command.value, file.name);
+      // A file joined to another's track, as a sheet or a tree beside rows,
+      // is in the command and is no track of its own.
+      var joined = now === null && K.words(el.command.value).indexOf(file.name) >= 0;
+      var options = [];
+      if (joined) options.push(["joined", "beside another track"]);
+      var flags = [file.flag].concat(file.others).filter(Boolean);
+      flags.forEach(function (flag) { options.push([flag, flag.slice(2)]); });
+      options.push(["", "not drawn"]);
+      options.forEach(function (option) {
+        var o = document.createElement("option");
+        o.value = option[0];
+        o.textContent = option[1];
+        pick.appendChild(o);
+      });
+      pick.value = joined ? "joined" : now === null ? "" : now || file.flag;
+      pick.addEventListener("change", function () {
+        if (pick.value === "joined") return;
+        // Its own track is what a file named on its own is drawn by.
+        var flag = pick.value === "" ? null : pick.value;
+        if (flag === file.flag && file.role === "named") flag = "";
+        move(K.setDrawnBy(el.command.value, file.name, flag));
+      });
+      row.appendChild(pick);
+      strip.appendChild(row);
+    });
   }
 
   function tabs() {
@@ -2526,10 +2852,23 @@
 
       var rename = function () {
         var name = prompt("Name of this file, as the command calls it", file.name);
-        if (name) { file.name = name.trim(); tabs(); draw(); }
+        if (!name) return;
+        // The command of a reader's own files goes on naming them.
+        if (own) {
+          el.command.value = K.join(K.words(el.command.value).map(function (word) {
+            return word === file.name ? name.trim() : word;
+          }));
+        }
+        file.name = name.trim();
+        tabs();
+        if (own) lookOver([]); else draw();
       };
       var drop = function () {
         files.splice(index, 1);
+        if (own) {
+          el.command.value = K.setDrawnBy(el.command.value, file.name, null);
+          own.files = own.files.filter(function (seen) { return seen.name !== file.name; });
+        }
         show(Math.min(active, files.length - 1));
         draw();
         var next = el.tabs.querySelector(".pg-tab");
@@ -2594,6 +2933,9 @@
 
   function load(example) {
     current = example;
+    own = null;
+    written = "";
+    lent = false;
     params = {};
     (example.controls || []).forEach(function (spec) {
       if (spec.kind !== "data") return;
@@ -2823,17 +3165,105 @@
     if (lastFocus) lastFocus.focus();
   }
 
-  function exportSvg() {
-    if (!drawn) return;
-    var blob = new Blob([drawn], { type: "image/svg+xml" });
+  // What a saved figure is called: the place it is of, or its first file.
+  function called() {
+    var names = files.map(function (file) { return file.name; });
+    var place = K.places(el.command.value, names).join("-");
+    var first = K.words(el.command.value).filter(function (word) { return names.indexOf(word) >= 0; })[0];
+    var name = place || (first || "karyon").replace(/\.gz$/, "").replace(/\.[^.]*$/, "");
+    return name.replace(/,/g, "").replace(/[^\w.-]+/g, "_").slice(0, 80) || "karyon";
+  }
+
+  function saved(blob, ending) {
     var url = URL.createObjectURL(blob);
     var link = document.createElement("a");
     link.href = url;
-    link.download = "karyon.svg";
+    link.download = called() + ending;
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function saveSvg() {
+    if (drawn) saved(new Blob([drawn], { type: "image/svg+xml" }), ".svg");
+  }
+
+  function savePdf() {
+    if (!drawn) return;
+    el.pdf.disabled = true;
+    K.pdf(drawn)
+      .then(function (bytes) { saved(new Blob([bytes], { type: "application/pdf" }), ".pdf"); })
+      .catch(function (error) {
+        el.status.textContent = "the PDF was not made: " + error.message;
+        el.status.classList.add("pg-bad");
+      })
+      .then(function () { el.pdf.disabled = !drawn; });
+  }
+
+  // Three pixels to each of the figure's, which is sharp on a projector, and
+  // fewer where the whole would be more than a browser gives a canvas.
+  function savePng() {
+    if (!drawn) return;
+    var url = URL.createObjectURL(new Blob([drawn], { type: "image/svg+xml" }));
+    var picture = new Image();
+    picture.onload = function () {
+      var most = 16000 / Math.max(picture.naturalWidth, picture.naturalHeight);
+      var scale = Math.min(3, most);
+      var canvas = document.createElement("canvas");
+      canvas.width = Math.round(picture.naturalWidth * scale);
+      canvas.height = Math.round(picture.naturalHeight * scale);
+      canvas.getContext("2d").drawImage(picture, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      canvas.toBlob(function (blob) { if (blob) saved(blob, ".png"); }, "image/png");
+    };
+    picture.onerror = function () { URL.revokeObjectURL(url); };
+    picture.src = url;
+  }
+
+  // The command as a terminal takes it, broken where the page broke it.
+  function copyCommand() {
+    var line = "karyon " + el.command.value.trim();
+    var told = function (words) {
+      el.copy.textContent = words;
+      setTimeout(function () { el.copy.textContent = "Copy for a terminal"; }, 1600);
+    };
+    if (!navigator.clipboard) { told("Copying needs https"); return; }
+    navigator.clipboard.writeText(line).then(
+      function () { told("Copied"); },
+      function () { told("Not copied"); }
+    );
+  }
+
+  // Files dropped anywhere on the tool are opened, and while they are held
+  // over it the tool says so. The count is of the elements entered, since each
+  // one the pointer crosses sends a leave as well as an enter.
+  function dropping() {
+    var over = 0;
+    var carries = function (event) {
+      return event.dataTransfer && Array.prototype.indexOf.call(event.dataTransfer.types, "Files") >= 0;
+    };
+    el.app.addEventListener("dragenter", function (event) {
+      if (!carries(event)) return;
+      event.preventDefault();
+      over++;
+      el.app.classList.add("pg-dropping");
+    });
+    el.app.addEventListener("dragover", function (event) {
+      if (carries(event)) event.preventDefault();
+    });
+    el.app.addEventListener("dragleave", function (event) {
+      if (!carries(event)) return;
+      over = Math.max(0, over - 1);
+      if (!over) el.app.classList.remove("pg-dropping");
+    });
+    el.app.addEventListener("drop", function (event) {
+      if (!carries(event)) return;
+      event.preventDefault();
+      over = 0;
+      el.app.classList.remove("pg-dropping");
+      open(event.dataTransfer.files);
+    });
   }
 
   // Where the splitter sits, as a number, so the keyboard and the pointer move
@@ -2886,7 +3316,8 @@
 
   function start() {
     var ids = ["app", "bar", "panes", "split", "command", "file", "tabs", "plot",
-               "status", "region", "draw", "live", "reset", "layout", "export",
+               "status", "region", "draw", "live", "reset", "layout", "svg",
+               "pdf", "png", "copy", "open", "picked", "said",
                "full", "examples", "picker", "search", "controls"];
     ids.forEach(function (name) { el[name] = document.getElementById("pg-" + name); });
     el.pickerBody = document.getElementById("pg-picker-body");
@@ -2954,7 +3385,18 @@
       );
       draw();
     });
-    el.export.addEventListener("click", exportSvg);
+    el.svg.addEventListener("click", saveSvg);
+    el.pdf.addEventListener("click", savePdf);
+    el.png.addEventListener("click", savePng);
+    el.copy.addEventListener("click", copyCommand);
+    el.open.addEventListener("click", function () { el.picked.click(); });
+    el.picked.addEventListener("change", function () {
+      open(el.picked.files);
+      // Cleared, so the same file picked again is a change again.
+      el.picked.value = "";
+    });
+    dropping();
+    window.addEventListener("hashchange", sent);
     el.full.addEventListener("click", function () {
       if (document.fullscreenElement) document.exitFullscreen();
       else if (el.app.requestFullscreen) el.app.requestFullscreen();
@@ -2968,10 +3410,10 @@
       if (!el.live.checked) return;
       var step = 0.1;
       var edge = bounds();
-      if (event.key === "ArrowLeft") move(K.within(K.panned(el.command.value, step), edge));
-      else if (event.key === "ArrowRight") move(K.within(K.panned(el.command.value, -step), edge));
-      else if (event.key === "+" || event.key === "=") move(K.within(K.zoomed(el.command.value, 0.8, 0.5), edge));
-      else if (event.key === "-" || event.key === "_") move(K.within(K.zoomed(el.command.value, 1.25, 0.5), edge));
+      if (event.key === "ArrowLeft") move(K.within(K.panned(windowed(), step), edge));
+      else if (event.key === "ArrowRight") move(K.within(K.panned(windowed(), -step), edge));
+      else if (event.key === "+" || event.key === "=") move(K.within(K.zoomed(windowed(), 0.8, 0.5), edge));
+      else if (event.key === "-" || event.key === "_") move(K.within(K.zoomed(windowed(), 1.25, 0.5), edge));
       else return;
       event.preventDefault();
     });
@@ -2992,13 +3434,15 @@
     });
 
     el.draw.disabled = true;
+    saving(false);
     interactive(false);
     load(EXAMPLES[0]);
 
     K.load()
       .then(function () {
         el.draw.disabled = false;
-        draw();
+        // Files opened before the program arrived are looked over now.
+        if (own) lookOver([]); else if (!sent()) draw();
       })
       .catch(function (error) {
         el.status.textContent = "the program did not load: " + error.message;
@@ -3019,7 +3463,11 @@
       });
   }
 
-  if (document.readyState === "loading") {
+  // A test runs every example and every setting of its controls with no page
+  // round it, and asks for the list instead.
+  if (typeof document === "undefined") {
+    self.karyonExamples = { examples: EXAMPLES, opensAs: opensAs };
+  } else if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", start);
   } else {
     start();

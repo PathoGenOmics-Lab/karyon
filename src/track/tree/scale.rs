@@ -7,7 +7,7 @@
 //! distortion is least rather than wherever there is room.
 
 use super::*;
-use crate::style::time_ticks;
+use crate::style::{scale_numbers, time_ticks};
 
 pub(super) fn nice_scale_length(span: f64) -> Option<f64> {
     if !span.is_finite() || span <= 0.0 {
@@ -39,9 +39,12 @@ pub(super) fn draw_scale_bar(
     if !pixels.is_finite() || pixels <= 0.0 {
         return;
     }
+    // As exactly as its own size asks: at three decimals, the bar of a tree
+    // of close isolates, a few changes in millions of sites, read 0.
+    let [written] = scale_numbers([value]);
     let label = match &bar.unit {
-        Some(unit) => format!("{} {unit}", text_rounded(value, 3)),
-        None => text_rounded(value, 3),
+        Some(unit) => format!("{written} {unit}"),
+        None => written,
     };
     let title = format!("branch length scale {label}");
     let tick = ctx.theme.tokens.tick_length.max(3.0);

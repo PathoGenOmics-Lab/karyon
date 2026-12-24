@@ -9,15 +9,18 @@
    over a new window; a tree, a map, a circle or a sheet of panels zooms as a
    picture. Anything the figure names on a mark, it says under the pointer.
 
-   A figure is drawn on exactly what is behind it, the page or the card it
-   sits in, in that page's light or dark, so it is part of the page rather
-   than a picture laid on it.
+   A figure is drawn on exactly what is behind it, in that page's light or
+   dark, so it is part of the page rather than a picture laid on it. A figure
+   inside a link is a card's picture, and stays the picture it is.
 
    A figure a page prints the command for, drawn in advance under it in the
    page's light and in its dark, is drawn the same way from that command, over
    the example files the site publishes under data/: the program's own parser
    says which files the command reads, and they are fetched when the figure
-   comes near.
+   comes near. Each row of the table under it that says what to write for a
+   change has the whole command in its `data-try`, and a button that draws it
+   in the figure's place and puts it in the block above, ready to copy. The
+   command on show can be opened in the playground, with its files, to edit.
 
    The file stays in the page as it was written, and is what shows with
    JavaScript off or if the program never arrives. Nothing is fetched but the
@@ -37,6 +40,11 @@
      ruler has nothing left to label. And how far in a picture can go. */
   var MIN_SPAN = K.MIN_SPAN || 60;
   var MAX_PICTURE_ZOOM = 8;
+
+  /* A figure along the genome with less than this for its data, in pixels, is
+     drawn wider, to leave it that much more. */
+  var TIGHT = 170;
+  var ROOM = 280;
 
   /* A figure starts drawing this far before it scrolls into view, so it is
      there by the time the reader is. */
@@ -169,8 +177,9 @@
     return fetches[name];
   }
 
-  function Command(argv) {
+  function Command(argv, text) {
     this.argv = argv;
+    this.text = text;
     this.files = null;
     this.ready = null;
   }
@@ -197,7 +206,6 @@
     this.stem = stem;
     this.source = options.source || new Committed(stem);
     this.alt = img.getAttribute("alt") || "";
-    this.thumb = !!options.thumb;
     this.wide = !!options.wide;
     this.prefix = "k" + ++serial + "-";
     this.home = null;
@@ -213,8 +221,7 @@
     this.drag = null;
 
     var host = document.createElement("div");
-    host.className = "k-fig" + (this.thumb ? " k-fig--thumb" : "");
-    if (img.classList.contains("k-wide")) host.classList.add("k-fig--wide");
+    host.className = "k-fig";
     host.dataset.state = "waiting";
     var stage = document.createElement("div");
     stage.className = "k-fig__stage";
@@ -228,7 +235,7 @@
     this.host = host;
     this.stage = stage;
 
-    if (!this.thumb) this.controls();
+    this.controls();
   }
 
   Figure.prototype.controls = function () {
@@ -249,10 +256,15 @@
       (this.wide
         ? '<button type="button" class="k-fig__key" data-act="close" aria-label="Close">&times;</button>'
         : '<button type="button" class="k-fig__key" data-act="open" aria-label="Open larger">Larger</button>') +
-      '<button type="button" class="k-fig__key" data-act="save" aria-label="Save this view as SVG">SVG</button>';
+      '<button type="button" class="k-fig__key" data-act="save" aria-label="Save this view as SVG">SVG</button>' +
+      (this.source.text && !this.wide
+        ? '<a class="k-fig__key k-fig__key--go" data-edit title="Open this command and its files in the playground">Edit</a>'
+        : "");
     host.appendChild(bar);
     this.bar = bar;
     this.where = bar.querySelector(".k-fig__where");
+    this.edit = bar.querySelector("[data-edit]");
+    this.point();
 
     bar.addEventListener("click", function (event) {
       var key = event.target.closest("[data-act]");
@@ -303,12 +315,39 @@
     );
   };
 
+  /* The way to the playground with the command that is on show. */
+  Figure.prototype.point = function () {
+    if (this.edit) this.edit.href = K.playground(this.source.text);
+  };
+
+  /* Draws another command in this figure's place, once its files are here.
+     One the program refuses leaves the figure as it was. */
+  Figure.prototype.turn = function (source) {
+    var self = this;
+    this.wanted = source;
+    return source.prepare().then(function () {
+      if (self.wanted !== source) return;
+      self.source = source;
+      self.learnt = self.moves = false;
+      self.home = self.view = self.box = self.plot = null;
+      self.roomy = 0;
+      self.host.classList.remove("k-fig--moves", "k-fig--moved", "k-fig--roomy");
+      self.learn();
+      self.draw(true);
+      self.point();
+    });
+  };
+
   /* Draws the figure the way it is asked for now, if that is not how it was
      last drawn. */
   Figure.prototype.draw = function (force) {
     if (!K.ready()) return;
-    var width = this.thumb ? 0 : Math.round(this.stage.clientWidth);
-    if (!this.thumb && width < 40) return;
+    var width = Math.round(this.stage.clientWidth);
+    if (width < 40) return;
+    /* A tree and its names can leave a phone's column a strip of data too
+       narrow to read. Such a figure is drawn as wide as its data needs and
+       scrolls in its frame. */
+    if (this.roomy) width = Math.max(width, this.roomy);
     var ground = groundOf(this.host);
     var want = [scheme(), ground, width, this.view ? regionText(this.view) : ""].join("|");
     if (!force && want === this.drawn) return;
@@ -333,16 +372,18 @@
     svg.setAttribute("aria-label", this.alt);
     svg.setAttribute("focusable", "false");
     this.full = svg.getAttribute("viewBox").split(/[\s,]+/).map(Number);
-    if (this.thumb) {
-      svg.setAttribute(
-        "preserveAspectRatio",
-        this.host.classList.contains("k-fig--wide") ? "xMidYMin slice" : "xMinYMin slice"
-      );
-    } else {
-      this.titles();
-      this.plotArea();
-      if (!this.moves && this.box) this.applyBox();
+    this.titles();
+    this.plotArea();
+    if (!this.roomy && this.moves && this.plot &&
+        this.plot.right - this.plot.left < TIGHT) {
+      this.roomy = Math.round(width + ROOM - (this.plot.right - this.plot.left));
+      this.host.classList.add("k-fig--roomy");
+      svg.style.width = this.roomy + "px";
+      this.draw(true);
+      return;
     }
+    if (this.roomy) svg.style.width = width + "px";
+    if (!this.moves && this.box) this.applyBox();
     this.host.style.setProperty("--k-fig-ground", ground);
     this.host.dataset.scheme = scheme();
     this.host.dataset.state = "live";
@@ -550,6 +591,7 @@
       drag.moved = true;
       this.host.classList.add("k-fig--dragging");
       hideTip();
+      if (this.roomy && event.pointerType === "touch") return;
       if (this.moves && drag.view && this.plot) {
         var span = drag.view.end - drag.view.start + 1;
         var bases = (dx * this.scale() * span) / (this.plot.right - this.plot.left);
@@ -601,7 +643,7 @@
 
   /* Asks the program, once, whether this figure runs along the genome. */
   Figure.prototype.learn = function () {
-    if (this.thumb || this.learnt) return;
+    if (this.learnt) return;
     this.learnt = true;
     var answer = this.source.region();
     if (!answer.ok || !answer.moves) return;
@@ -661,8 +703,8 @@
       var img = imgs[i];
       var match = FIGURE.exec(img.getAttribute("src") || "");
       if (!match) continue;
-      if (img.closest(".k-live") || img.closest(".k-fig")) continue;
-      found.push({ img: img, stem: match[1], thumb: !!img.closest("a") });
+      if (img.closest(".k-live") || img.closest(".k-fig") || img.closest("a")) continue;
+      found.push({ img: img, stem: match[1] });
     }
     return found;
   }
@@ -699,12 +741,144 @@
       found.push({
         img: light,
         stem: name,
-        thumb: false,
-        source: new Command(argv),
+        source: new Command(argv, K.join(argv)),
         pair: dark ? [dark] : [],
+        figure: figure,
+        code: code,
       });
     }
     return found;
+  }
+
+  /* ------------------------------------------- the same files, another way */
+
+  /* The words of `after` that `before` does not have, in the order both keep:
+     what a reader would have to type to get from one command to the other. */
+  function fresh(before, after) {
+    var rows = before.length;
+    var cols = after.length;
+    var common = [];
+    for (var i = rows; i >= 0; i--) {
+      common[i] = [];
+      for (var j = cols; j >= 0; j--) {
+        common[i][j] = i === rows || j === cols ? 0
+          : before[i] === after[j] ? common[i + 1][j + 1] + 1
+          : Math.max(common[i + 1][j], common[i][j + 1]);
+      }
+    }
+    var out = [];
+    for (i = 0, j = 0; j < cols;) {
+      if (i < rows && before[i] === after[j]) { i++; j++; }
+      else if (i < rows && common[i + 1][j] >= common[i][j + 1]) i++;
+      else out.push(j++);
+    }
+    return out;
+  }
+
+  /* A command as the page writes one, less `karyon` and where it writes to. */
+  function asked(text) {
+    var argv = K.words(text).slice(1);
+    for (var i = 0; i < argv.length; i++) {
+      if (argv[i] === "-o" || argv[i] === "--output") argv.splice(i--, 2);
+    }
+    return new Command(argv, K.join(argv));
+  }
+
+  /* Under a figure the page lists other commands over the same files, each
+     with a name and a line about it. Here the names become buttons between the
+     command and the figure, so that both are in view when one is pressed: the
+     command turns into that one, its new words marked, and the figure is drawn
+     from it. Without this script the list is there to read and to copy from. */
+  function changes(shown) {
+    shown.forEach(function (item) {
+      var list = item.figure.nextElementSibling;
+      if (!list || !list.matches(".k-changes")) return;
+      var block = item.block.closest(".language-bash");
+      var base = item.block.textContent.trim();
+      var before = base.replace(/\\\n\s*/g, "").split(/\s+/);
+      var bar = document.createElement("div");
+      bar.className = "k-ways";
+      bar.setAttribute("role", "group");
+      bar.setAttribute("aria-label", "Draw it another way");
+      var note = document.createElement("p");
+      note.className = "k-ways__note";
+      note.setAttribute("aria-live", "polite");
+      var hint = "Press one, and the command and the figure change.";
+      note.textContent = hint;
+      var buttons = [];
+
+      function press(button) {
+        buttons.forEach(function (one) {
+          one.setAttribute("aria-pressed", String(one === button));
+        });
+      }
+
+      function offer(name, choose) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "k-way";
+        button.textContent = name;
+        button.setAttribute("aria-pressed", "false");
+        button.addEventListener("click", function () {
+          press(button);
+          button.scrollIntoView({ block: "nearest", inline: "nearest" });
+          choose(button);
+        });
+        buttons.push(button);
+        bar.appendChild(button);
+        return button;
+      }
+
+      var first = offer("Original", function () {
+        item.block.innerHTML = item.written;
+        note.textContent = hint;
+        item.fig.turn(item.source);
+      });
+      press(first);
+
+      Array.prototype.forEach.call(list.querySelectorAll("li"), function (entry) {
+        var name = entry.querySelector("strong");
+        var code = entry.querySelector("code");
+        if (!name || !code) return;
+        var text = code.textContent;
+        var source = asked(text);
+        var says = document.createElement("span");
+        for (var next = code.nextSibling; next; next = next.nextSibling) {
+          says.appendChild(next.cloneNode(true));
+        }
+        offer(name.textContent, function (button) {
+          var after = text.split(/\s+/);
+          var marked = fresh(before, after);
+          /* One line, since each child of a block is laid out as one, and a
+             word to an element in it, as the build writes the page's own
+             commands, so a flag is not broken at its hyphens. */
+          var line = document.createElement("span");
+          after.forEach(function (word, at) {
+            var part = document.createElement(marked.indexOf(at) < 0 ? "span" : "mark");
+            part.className = "k-w";
+            part.textContent = word;
+            if (at) line.appendChild(document.createTextNode(" "));
+            line.appendChild(part);
+          });
+          item.block.textContent = "";
+          item.block.appendChild(line);
+          note.innerHTML = says.innerHTML;
+          item.fig.turn(source).catch(function () {
+            button.disabled = true;
+            first.click();
+          });
+        });
+      });
+
+      block.after(bar, note);
+      list.hidden = true;
+      item.back = function () {
+        bar.remove();
+        note.remove();
+        item.block.innerHTML = item.written;
+        list.hidden = false;
+      };
+    });
   }
 
   function each(then) {
@@ -715,27 +889,39 @@
   function start() {
     var found = candidates().concat(commands());
     if (!found.length) return;
+    var shown = [];
     found.forEach(function (item) {
       var fig = new Figure(item.img, item.stem, {
-        thumb: item.thumb,
         source: item.source,
         pair: item.pair,
       });
       fig.host.kFigure = fig;
       all.push(fig);
+      if (item.code) {
+        shown.push({
+          fig: fig,
+          figure: item.figure,
+          block: item.code,
+          written: item.code.innerHTML,
+          source: item.source,
+          stem: item.stem,
+        });
+      }
     });
 
     /* Fetched now rather than when the first figure scrolls near, since a
        page that holds figures is going to want the program, and every moment
        it takes to arrive is a moment a figure shows as a blank. If it never
        arrives, every figure shows the file it was written as. */
-    K.load().then(null, function () {
+    changes(shown);
+    K.load().catch(function () {
+      shown.forEach(function (item) { if (item.back) item.back(); });
       all.forEach(function (fig) {
         if (fig.host.dataset.state === "waiting") fig.host.dataset.state = "static";
       });
     });
 
-    var shown = new IntersectionObserver(
+    var near = new IntersectionObserver(
       function (entries) {
         entries.forEach(function (entry) {
           var fig = entry.target.kFigure;
@@ -757,7 +943,7 @@
       },
       { rootMargin: AHEAD }
     );
-    all.forEach(function (fig) { shown.observe(fig.host); });
+    all.forEach(function (fig) { near.observe(fig.host); });
 
     /* The page changing between light and dark redraws what is in view now,
        and everything else when it comes into view. */
@@ -776,8 +962,8 @@
         clearTimeout(settle);
         settle = setTimeout(function () {
           each(function (fig) {
-            if (!fig.svg || fig.thumb) return;
-            var width = Math.round(fig.stage.clientWidth);
+            if (!fig.svg) return;
+            var width = Math.max(Math.round(fig.stage.clientWidth), fig.roomy || 0);
             if (Math.abs(width - fig.width) >= 4 && (fig.visible || fig.wide)) fig.draw();
           });
         }, 150);

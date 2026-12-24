@@ -118,6 +118,26 @@ pub enum BuildError {
         /// The `--rename` that would draw it, where one plainly would.
         rename: Option<Box<(String, String)>>,
     },
+    /// A window that holds records of the kind asked for and none the figure
+    /// has a mark for: breakends whose mates are on another sequence, split
+    /// reads and pairs that reach one, or calls of a class with no glyph.
+    ///
+    /// Separate from [`BuildError::Elsewhere`], which says the window holds
+    /// none: told that of a call inside it, a reader looks for the mistake in
+    /// the region they wrote.
+    Unmarked {
+        /// Which track wanted it.
+        track: &'static str,
+        /// What it was called.
+        path: String,
+        /// What was expected in it.
+        wanted: &'static str,
+        /// The locus that was asked for.
+        region: String,
+        /// What the window holds instead, counted: `2 breakends joined to
+        /// chr2 and 1 CNV call`.
+        holds: String,
+    },
     /// A reference whose bases stop before the region starts, or start after
     /// it ends.
     ///
@@ -137,6 +157,38 @@ pub enum BuildError {
         last: u64,
         /// The locus that was asked for.
         region: String,
+    },
+    /// A window over a sequence a FASTA holds in slices, as `samtools faidx`
+    /// writes several spans of one sequence, that falls between them or runs
+    /// from one across a stretch none of them holds into another.
+    ///
+    /// Said as a window past one slice is, [`BuildError::Beyond`], with every
+    /// slice: the slices of one name were answered as no record of that name
+    /// where the window fell between them, and as two records too many where
+    /// it touched two, each saying the other was wrong.
+    Unsliced {
+        /// Which track wanted it.
+        track: &'static str,
+        /// What it was called.
+        path: String,
+        /// The sequence the slices are of.
+        sequence: String,
+        /// Each slice's first and last base, 1-based, in order along it.
+        slices: Box<[(u64, u64)]>,
+        /// The locus that was asked for.
+        region: String,
+        /// The first and last base of the stretch inside the window that no
+        /// slice holds, 1-based, where the window touches two slices; `None`
+        /// where it touches none. Boxed, as the slices are, to keep every
+        /// refusal small.
+        gap: Option<Box<(u64, u64)>>,
+    },
+    /// A word named as a place that is no gene and no sequence, and is a file
+    /// the figure can open: a file named on its own whose name does not say
+    /// what it holds, as `.narrowPeak` or a `.cov` does not.
+    Unplaced {
+        /// The word, which is the file's name.
+        path: String,
     },
     /// A place named by a word that no file of the figure names.
     Nowhere {
@@ -393,6 +445,9 @@ pub enum BuildError {
     /// mosdepth's depth in windows, a bedGraph by another name, would have
     /// been drawn across the genome. Said as the parser says it of a track
     /// whose name tells it, so `karyon genes.bed` is answered as it always was.
+    /// And a place written as one position, `chr1:18,350`, that no file
+    /// names, which is answered once the files are read with the span around
+    /// it, since a sequence may be called so.
     Placeless(crate::cli::args::ArgError),
     /// A `--codons` with no one unbroken coding sequence to count.
     ///
@@ -642,7 +697,8 @@ impl fmt::Display for ShadeRefusal {
             ShadeRefusal::NothingToShade => write!(
                 f,
                 "nothing in this figure is laid on the coordinates to shade; a \
-                 phylogeny's x is a branch length, and an ideogram's the whole chromosome"
+                 phylogeny's x is a branch length, a panel of variable sites' a site index, \
+                 and an ideogram's the whole chromosome"
             ),
             ShadeRefusal::Elsewhere { sequence, places } => write!(
                 f,
@@ -754,6 +810,19 @@ impl fmt::Display for BuildError {
                 }
                 Ok(())
             }
+            BuildError::Unmarked {
+                track,
+                path,
+                wanted,
+                region,
+                holds,
+            } => write!(
+                f,
+                "--{track} {path}: no {wanted} to draw in {region}, which holds {holds}"
+            ),
+            BuildError::Unplaced { path } => {
+                write!(f, "{}", crate::cli::args::unplaced(path))
+            }
             BuildError::Nowhere {
                 name,
                 held,
@@ -761,6 +830,9 @@ impl fmt::Display for BuildError {
                 annotated,
                 rename,
             } => {
+                if let Some(figure) = crate::cli::args::to_write(name) {
+                    return write!(f, "{figure}");
+                }
                 write!(f, "no gene and no sequence is called {name}")?;
                 match near.as_slice() {
                     [] => write!(f, ".")?,
@@ -791,6 +863,11 @@ impl fmt::Display for BuildError {
                 if let Some(pair) = rename {
                     let (from, to) = pair.as_ref();
                     write!(f, " If {from} is {to}, add --rename {from}={to}.")?;
+                }
+                let first = held.iter().find_map(|(_, sequences)| sequences.first());
+                let written = crate::cli::args::written_as(name, first.map(|(own, _)| &**own));
+                if let (true, Some(written)) = (near.is_empty(), written) {
+                    return write!(f, " {written}");
                 }
                 if near.is_empty() && !annotated {
                     write!(
@@ -826,6 +903,28 @@ impl fmt::Display for BuildError {
                      named on the command line and not from a pipe; name the file instead, \
                      or pipe in the text bcftools view writes"
                 ),
+                // And a BAM the same, which karyon reads as well, named: it
+                // was told that karyon reads text, and to pipe it through the
+                // tool that writes it as text, which is samtools view for
+                // reads and samtools depth for a depth, and for --coverage
+                // the first was refused as eleven columns.
+                None if matches!(binary, Binary::Bam | Binary::Cram) => {
+                    let piped = if *track == "coverage" {
+                        "the depth samtools depth -a writes"
+                    } else {
+                        "the reads samtools view -h writes"
+                    };
+                    if *binary == Binary::Bam {
+                        write!(
+                            f,
+                            "--{track} {path}: the file is BAM, which karyon reads from a file \
+                             named on the command line and not from a pipe; name the file \
+                             instead, or pipe in {piped}"
+                        )
+                    } else {
+                        write!(f, "--{track} {path}: {binary}; pipe in {piped}")
+                    }
+                }
                 // A pipe is read once, front to back, and these are read by
                 // going to where their index says.
                 None if binary.drawn_by().is_some() => write!(
@@ -904,6 +1003,38 @@ impl fmt::Display for BuildError {
                 crate::track::axis::group_thousands(*first),
                 crate::track::axis::group_thousands(*last),
             ),
+            BuildError::Unsliced {
+                track,
+                path,
+                sequence,
+                slices,
+                region,
+                gap,
+            } => {
+                use crate::track::axis::group_thousands;
+                let held: Vec<(String, usize)> = slices
+                    .iter()
+                    .map(|(first, last)| {
+                        let span =
+                            format!("{} to {}", group_thousands(*first), group_thousands(*last));
+                        (span, 0)
+                    })
+                    .collect();
+                write!(
+                    f,
+                    "--{track} {path}: its slices of {sequence} hold bases {}, and ",
+                    listed_as(&held, "slices")
+                )?;
+                match gap.as_deref() {
+                    Some((first, last)) => write!(
+                        f,
+                        "{region} runs across bases {} to {}, which none of them holds",
+                        group_thousands(*first),
+                        group_thousands(*last)
+                    ),
+                    None => write!(f, "none of them is in {region}"),
+                }
+            }
             BuildError::Ambiguous {
                 track,
                 path,
@@ -1247,7 +1378,10 @@ pub fn build_files(
 ///
 /// # Errors
 ///
-/// The first place that would not draw, as [`build`] says it.
+/// The first place that would not draw, as [`build`] says it. A track with
+/// nothing in one place of several is a band there that says so, but a place on
+/// a sequence no file names is refused as it is on its own, and so are several
+/// places with nothing in any of them.
 pub fn build_sheet(
     invocation: &Invocation,
     files: &mut dyn Files,
@@ -1285,7 +1419,10 @@ pub fn build_sheet(
     // The calls of every panel deal their colours in one order, which is
     // known once every panel has read its own.
     let consequences = RefCell::new(Consequences::default());
-    let (legend, names, figures, letters) = loop {
+    let (legend, names, figures, letters, empty, held) = loop {
+        // The panels nothing was drawn in, and the sequences of the others.
+        let mut empty: Vec<Bare> = Vec::new();
+        let mut held: Vec<String> = Vec::new();
         let mut legend = crate::track::legend::Legend::new();
         let mut names = Vec::with_capacity(places.len());
         let mut figures = Vec::with_capacity(places.len());
@@ -1311,7 +1448,7 @@ pub fn build_sheet(
                     names.push(name.clone());
                 }
             }
-            let (built, wanted) = build_one(
+            let panel = build_one(
                 &one,
                 &mut kept,
                 &mut parsed,
@@ -1320,12 +1457,16 @@ pub fn build_sheet(
                 Some(&mut shading),
                 Some(&consequences),
             )?;
-            letters = letters.max(wanted);
-            gather(&mut legend, &built.legend);
-            figures.push(built.figure);
+            letters = letters.max(panel.letters);
+            gather(&mut legend, &panel.built.legend);
+            figures.push(panel.built.figure);
+            match panel.bare {
+                Some(bare) => empty.push(bare),
+                None => held.push(panel.sequence),
+            }
         }
         if !consequences.borrow_mut().settle() {
-            break (legend, names, figures, letters);
+            break (legend, names, figures, letters, empty, held);
         }
         // Drawn again in the one order, with the shades looked for afresh
         // and the genes they name kept.
@@ -1333,6 +1474,21 @@ pub fn build_sheet(
         shading = Shading::new(invocation);
         shading.genes = genes;
     };
+    // A place with nothing in it is a finding where some file knows the
+    // sequence, and a name written wrong where none does: `chrX` against files
+    // on `NC_000962.3` said there were no features and no calls there.
+    let whole = held.is_empty();
+    for bare in empty {
+        let sequence = bare.region.seq();
+        let known = !whole
+            && (bare.gene
+                || held.iter().any(|held| held == sequence)
+                || on_file(sequence, invocation, &mut kept));
+        if !known {
+            let spec = &invocation.tracks[bare.track];
+            return Err(explained(bare.error, spec, Some(&bare.region), &mut kept));
+        }
+    }
     settle_shades(invocation, &shading.fates, &mut kept)?;
     note_letters(&mut kept, letters);
     // One scale across the panels as well as down each: the depth over rpoB
@@ -1406,9 +1562,49 @@ pub fn build_figure(
     if invocation.circular {
         return Err(BuildError::Uncircled(CircleRefusal::NotAFigure));
     }
-    let (built, letters) = build_one(invocation, files, parsed, theme, window, None, None)?;
-    note_letters(files, letters);
-    Ok(built)
+    let one = build_one(invocation, files, parsed, theme, window, None, None)?;
+    note_letters(files, one.letters);
+    Ok(one.built)
+}
+
+/// Says where a figure comes out wider than `--width` asked, which it does
+/// where the width leaves no room for its margins, its names and a plotting
+/// area: `--width 100` drew a figure 168 pixels wide and said nothing.
+fn note_widened(invocation: &Invocation, drawn: f64, files: &mut dyn Files) {
+    if let Some(asked) = invocation.width.filter(|asked| drawn > asked + 0.5) {
+        files.note(&format!(
+            "--width {asked} is narrower than this figure can be drawn, so it is drawn \
+             {} pixels wide, the narrowest that holds its margins, its names and its tracks",
+            drawn.ceil()
+        ));
+    }
+}
+
+/// The least width a figure's data is drawn across before the reader is told
+/// that what stands beside it has taken the rest, in pixels.
+const CRAMPED: f64 = 90.0;
+
+/// Says where the names, the tree and the strips beside the rows leave the
+/// data hardly any width, and the width that gives it some: forty samples'
+/// genotypes beside a tree and four strips, at the width of a journal's
+/// column, were drawn in 18 pixels of it, and nothing said so.
+fn note_cramped(invocation: &Invocation, figure: &Figure, files: &mut dyn Files) {
+    if !figure.measures_coordinates() {
+        return;
+    }
+    let data = figure.px_per_bp() * figure.region().len() as f64;
+    // A figure too narrow for its own margins has been said to be.
+    let drawn = figure.dimensions().0;
+    if data >= CRAMPED || invocation.width.is_some_and(|asked| drawn > asked + 0.5) {
+        return;
+    }
+    let wanted = ((drawn - data + 3.0 * CRAMPED) / 10.0).ceil() * 10.0;
+    files.note(&format!(
+        "what is drawn beside the tracks leaves them {} of the figure's {} pixels; \
+         --width {wanted} gives them room",
+        data.round(),
+        drawn.round(),
+    ));
 }
 
 /// Says how wide a figure would have to be for its bases to be letters, where
@@ -1500,6 +1696,11 @@ pub fn build_circle(
             rings = rings.link_colored(from, to, Some(color), 0.8);
         }
     }
+    note_widened(
+        invocation,
+        crate::rings::Drawing::dimensions(&rings).0,
+        files,
+    );
     Ok(rings)
 }
 
@@ -1542,6 +1743,9 @@ fn circle_rings(
                 }
             }
         };
+        for note in &ringed.notes {
+            files.note(note);
+        }
         built.push(ringed);
     }
 
@@ -1596,7 +1800,8 @@ fn whole_sequence(invocation: &Invocation, files: &mut dyn Files) -> Result<Regi
         (None, Some(name)) => {
             let surveyed = survey(name, invocation, files, Asked::Place)?;
             agreed(name, &surveyed)?;
-            let placed = located(name, invocation, files, surveyed)?;
+            let placed = located(name, invocation, files, surveyed)
+                .map_err(|error| a_span_instead(name, invocation, files, error))?;
             if let Some(gene) = placed.gene {
                 return Err(BuildError::Uncircled(CircleRefusal::Gene {
                     name: gene,
@@ -1663,6 +1868,9 @@ struct Ringed {
     /// Chords across the middle: a breakend join's two ends, each a span,
     /// and its colour.
     chords: Vec<Join>,
+    /// What the ring leaves out of what its file holds, said to whoever drew
+    /// it, since a circle has no room under a ring for a sentence.
+    notes: Vec<String>,
 }
 
 /// A chord across a circle: its two ends, each a span, and its colour.
@@ -1693,6 +1901,7 @@ impl Ringed {
             name: None,
             legend: crate::Legend::new(),
             chords: Vec::new(),
+            notes: Vec::new(),
         }
     }
 }
@@ -1736,6 +1945,7 @@ fn ring_of(
         most: _,
         least: _,
         absent,
+        length,
     } = slurped;
     // A file named on its own may hold another kind than its name says, as
     // a figure along it finds, and that kind may have no ring.
@@ -1780,6 +1990,7 @@ fn ring_of(
         Kind::Sequence => default_label(spec).map(|stem| format!("{stem} GC skew")),
         _ => default_label(spec),
     });
+    let mut notes: Vec<String> = Vec::new();
     let (above, below) = match &spec.color {
         Some(color) => (color.clone(), color.clone()),
         None => (theme.color(0).to_string(), theme.color(1).to_string()),
@@ -1809,7 +2020,8 @@ fn ring_of(
             if spans == 0 {
                 return Err(empty("values"));
             }
-            let painted = painted.aggregate(spec.aggregate.unwrap_or(Aggregate::Max));
+            let painted =
+                ended(painted, region, length).aggregate(spec.aggregate.unwrap_or(Aggregate::Max));
             // Read either side of its median, so a stretch lost dips inside
             // the line and one carried twice stands outside it: against
             // nought every arc of a sequenced genome stands outside, and a
@@ -1817,7 +2029,7 @@ fn ring_of(
             let ring = crate::SignalRing::new(painted.binned(ARCS))
                 .baseline_at_median()
                 .colors(above.clone(), below.clone());
-            let median = crate::svg::text_rounded(ring.baseline_value(), 2);
+            let [median] = crate::style::scale_numbers([ring.baseline_value()]);
             legend = legend
                 .key(format!("above its median, {median}"), above)
                 .key("below it", below);
@@ -1986,17 +2198,11 @@ fn ring_of(
             if found.records == 0 {
                 return Err(empty("variant calls"));
             }
+            let left_out = unmarked_calls(&found);
             if found.variants.is_empty() {
-                return Err(BuildError::Elsewhere {
-                    track: name,
-                    path: path.clone(),
-                    wanted: "structural calls",
-                    held: found.records,
-                    named: String::new(),
-                    region: region.to_string(),
-                    rename: None,
-                });
+                return Err(no_calls(name, &path, &found, left_out, region));
             }
+            notes.extend(left_out.map(|(count, said)| not_drawn(&said, count)));
             // The colour a band of calls gives each class. A call that covers
             // reference is its footprint on the ring, an insertion one base
             // held open by the ring's floor, and a breakend join on the
@@ -2068,6 +2274,7 @@ fn ring_of(
         name: label,
         legend,
         chords,
+        notes,
     })
 }
 
@@ -2079,15 +2286,36 @@ fn named_ring(ring: crate::FeatureRing, label: Option<&str>) -> crate::FeatureRi
     }
 }
 
+/// What [`build_one`] draws, and what the sheet it may be a panel of needs to
+/// know of it.
+struct One {
+    built: Built,
+    /// The width it would letter its bases at, where it draws a reference as
+    /// blocks too narrow for their letters, for the caller to say once: a
+    /// sheet says the widest any of its panels needs.
+    letters: Option<u64>,
+    /// The sequence it is drawn over.
+    sequence: String,
+    /// Where none of its tracks had anything in its place.
+    bare: Option<Bare>,
+}
+
+/// A panel nothing was drawn in.
+struct Bare {
+    region: Region,
+    /// Whether a gene of an annotation placed it, which names its sequence.
+    gene: bool,
+    /// The first of its tracks with nothing there, by its place in the command
+    /// line, and what a figure of this place alone is refused with.
+    track: usize,
+    error: BuildError,
+}
+
 /// The same, for a panel of a sheet of several places where `sheet` is
 /// given: a track with nothing in the place is drawn as a band that says so
 /// rather than refusing the figure, and what became of each shade is put in
 /// `sheet` for the sheet to settle once every panel has had it, beside where
 /// each gene to shade is, which the first panel looks up for them all.
-///
-/// Beside the figure, the width it would letter its bases at, where it draws
-/// a reference as blocks too narrow for their letters, for the caller to say
-/// once: a sheet says the widest any of its panels needs.
 fn build_one(
     invocation: &Invocation,
     files: &mut dyn Files,
@@ -2096,18 +2324,39 @@ fn build_one(
     window: Option<&Region>,
     sheet: Option<&mut Shading>,
     consequences: Option<&RefCell<Consequences>>,
-) -> Result<(Built, Option<u64>), BuildError> {
+) -> Result<One, BuildError> {
     let tolerant = sheet.is_some();
     let mut kept = KeptStdin { files, stdin: None };
     let files: &mut dyn Files = &mut kept;
     if invocation.genome_wide() && window.is_none() {
-        return build_genome(invocation, files, theme).map(|built| (built, None));
+        return build_genome(invocation, files, theme).map(|built| One {
+            built,
+            letters: None,
+            sequence: String::new(),
+            bare: None,
+        });
     }
     // A figure of phylogenies and variable-site panels names no region, and
     // none of its tracks asks the window anything. The figure still wants
     // one to lay its width out over, so it is given one that nothing prints:
     // a figure that shows no window draws no locus and no ruler.
     let unnamed = Region::new("phylogeny", 0, 1).expect("a one-base window is a window");
+    // A place written for such a figure changes nothing in it, and is let go,
+    // as it always was, with a line saying so rather than none: `chr1:1-100
+    // tree.nwk` drew the same bytes as `tree.nwk`.
+    if let Some(written) = invocation.region.as_ref().filter(|_| window.is_none()) {
+        if !invocation.tracks.is_empty()
+            && invocation
+                .tracks
+                .iter()
+                .all(|spec| spec.kind.takes_no_place())
+        {
+            files.note(&format!(
+                "{written} is left out, since nothing in this figure is drawn over a place: {}",
+                crate::cli::args::OVER_NOTHING
+            ));
+        }
+    }
     // A place named by a word is found in the figure's own files.
     let placed = match (&invocation.region, &invocation.named) {
         (None, Some(name)) => Some(place(name, invocation, files)?),
@@ -2230,7 +2479,11 @@ fn build_one(
             )
         })
     });
-    for spec in &invocation.tracks {
+    // Whether any track read over the place had something in it, and the first
+    // that had not.
+    let mut drew = false;
+    let mut lacking = None;
+    for (index, spec) in invocation.tracks.iter().enumerate() {
         // The ruler is the one track that reads nothing, and the one the plot
         // has to be told about so it does not append a second.
         if spec.kind == Kind::Axis {
@@ -2280,6 +2533,7 @@ fn build_one(
             consequences,
             lettering: &lettering,
         };
+        let mut lacks = None;
         let built = match track(spec, &context, files, &mut parsed, &mut legend) {
             Ok(built) => built,
             // A file that calls the figure's sequence by a name --rename
@@ -2312,17 +2566,35 @@ fn build_one(
                     // One place of several with nothing on it is a finding,
                     // a gene with no calls, and refused it took every other
                     // panel of the figure with it.
-                    (
-                        None,
-                        BuildError::Empty { wanted, .. } | BuildError::Absent { wanted, .. },
-                    ) if tolerant => Box::new(Nothing {
-                        label: spec.label.clone().or_else(|| default_label(spec)),
-                        said: format!("no {wanted} here"),
-                    }),
-                    (None, error) => return Err(explained(error, spec, known, files)),
+                    (None, error) => {
+                        let said = match &error {
+                            BuildError::Empty { wanted, .. }
+                            | BuildError::Absent { wanted, .. }
+                            | BuildError::Elsewhere { wanted, .. } => {
+                                Some(format!("no {wanted} here"))
+                            }
+                            BuildError::Unmarked { wanted, holds, .. } => {
+                                Some(format!("no {wanted} to draw here, only {holds}"))
+                            }
+                            _ => None,
+                        };
+                        let Some(said) = said.filter(|_| tolerant) else {
+                            return Err(explained(error, spec, known, files));
+                        };
+                        lacks = Some(error);
+                        Box::new(Nothing {
+                            label: spec.label.clone().or_else(|| default_label(spec)),
+                            said,
+                        })
+                    }
                 }
             }
         };
+        match lacks {
+            Some(error) => lacking = lacking.or(Some((index, error))),
+            // A tree is drawn whatever the place, so it says nothing of it.
+            None => drew |= !spec.kind.takes_no_place(),
+        }
         plot = plot.add_boxed(built);
     }
     // After the ruler, which closing the plot puts in, so the key is not taken
@@ -2415,14 +2687,23 @@ fn build_one(
     if invocation.legend && !legend.is_empty() {
         figure = figure.push(crate::track::legend::LegendTrack::new(legend.clone()));
     }
-    Ok((
-        Built {
+    note_widened(invocation, figure.dimensions().0, files);
+    note_cramped(invocation, &figure, files);
+    Ok(One {
+        built: Built {
             figure,
             along,
             legend,
         },
         letters,
-    ))
+        sequence: region.seq().to_string(),
+        bare: lacking.filter(|_| !drew).map(|(track, error)| Bare {
+            region: region.clone(),
+            gene: gene.is_some(),
+            track,
+            error,
+        }),
+    })
 }
 
 /// A track of one place of several that has nothing there: the band it would
@@ -2488,6 +2769,38 @@ fn thresholded(
         }
         Some(Threshold::At(value)) => track.threshold(value),
     })
+}
+
+/// What a scan says of the tests whose p-value its file writes as 0: they
+/// have no logarithm, and are drawn at the floor of a double rather than as
+/// high as they are, which a figure says nothing of.
+fn zero_p_values(path: &str, zeros: usize) -> String {
+    let (tests, verb) = if zeros == 1 {
+        ("1 test has".to_string(), "is")
+    } else {
+        (
+            format!(
+                "{} tests have",
+                crate::track::axis::group_thousands(zeros as u64)
+            ),
+            "are",
+        )
+    };
+    format!(
+        "{path}: {tests} a p-value of 0, which has no logarithm, and {verb} drawn at -log10 \
+         p 307.65, as high as a double reaches"
+    )
+}
+
+/// What a scan says of a table that tests each variant several ways, as
+/// PLINK writes a row for each covariate, and is drawn from one of them: the
+/// rows of the others are not on the figure.
+fn tests_left_out(path: &str, test: &str, others: &[String]) -> String {
+    let others: Vec<(String, usize)> = others.iter().map(|test| (test.clone(), 0)).collect();
+    format!(
+        "{path}: its {test} test is drawn, and its rows testing {} are left out",
+        listed_as(&others, "tests")
+    )
 }
 
 /// The order a reader counts chromosomes in: the numbered ones by number,
@@ -2561,7 +2874,7 @@ fn build_genome(
             let mut one = invocation.clone();
             one.region = Some(whole);
             return build_one(&one, files, |_, _| None, theme, None, None, None)
-                .map(|(built, _)| built);
+                .map(|one| one.built);
         }
     }
     lengths.sort_by(|a, b| chromosome_order(&a.0, &b.0));
@@ -2611,10 +2924,12 @@ struct Spread {
 
 /// What a track across a whole genome holds, by its kind.
 enum Spreading {
-    /// A scan's points on each sequence, 0-based on it.
+    /// A scan's points on each sequence, 0-based on it, whether they were
+    /// p-values, and what they measure, as its axis is titled.
     Scan {
         sequences: Vec<(String, Vec<crate::Association>)>,
         p_values: bool,
+        quantity: Option<String>,
     },
     /// A signal painted on each sequence from its base nought, and how far
     /// its rows reach there.
@@ -2727,6 +3042,7 @@ impl Spread {
             Spreading::Scan {
                 sequences,
                 p_values,
+                quantity,
             } => {
                 let points: Vec<crate::Association> = sequences
                     .iter()
@@ -2738,8 +3054,8 @@ impl Spread {
                     })
                     .collect();
                 let mut track = ManhattanTrack::new(points).bands(genome.boundaries());
-                if p_values {
-                    track = track.axis_title("-log10 p");
+                if let Some(quantity) = quantity {
+                    track = track.axis_title(quantity);
                 }
                 let mut track = thresholded(track, spec, p_values, &path)?;
                 if let Some(height) = spec.height {
@@ -3014,7 +3330,7 @@ fn spread_of(
     }
     if !spec.kind.genome_wide() {
         return Err(BuildError::Placeless(if invocation.tracks.len() == 1 {
-            crate::cli::args::ArgError::NoRegion
+            crate::cli::args::place_first(&spec, path)
         } else {
             crate::cli::args::ArgError::NotGenomeWide {
                 track: spec.kind.flag(),
@@ -3034,9 +3350,16 @@ fn spread_of(
                     wanted: "association statistics",
                 });
             }
+            if read.zeros > 0 {
+                files.note(&zero_p_values(&path, read.zeros));
+            }
+            if let Some(test) = &read.test {
+                files.note(&tests_left_out(&path, test, &read.left_out));
+            }
             Spreading::Scan {
                 sequences: gathered(invocation, read.sequences),
                 p_values: read.p_values,
+                quantity: read.quantity,
             }
         }
         Kind::Coverage => {
@@ -3226,6 +3549,16 @@ fn one_sample(spec: &TrackSpec, path: &str, text: &str) -> Result<(), BuildError
         });
     }
     Ok(())
+}
+
+/// A signal over `region` with nothing past the end of a sequence of `length`
+/// bases, where its file says how long it is: a depth of nought there was a
+/// stretch the reads missed.
+fn ended(mut painted: CoverageTrack, region: &Region, length: Option<u64>) -> CoverageTrack {
+    if let Some(length) = length {
+        painted.paint(length, region.end(), f64::NAN);
+    }
+    painted
 }
 
 /// A coverage track as the options after it ask: how a column of many bases
@@ -3779,6 +4112,62 @@ fn called_by<'a>(invocation: &'a Invocation, name: &'a str) -> Vec<&'a str> {
 fn place(name: &str, invocation: &Invocation, files: &mut dyn Files) -> Result<Placed, BuildError> {
     let surveyed = survey(name, invocation, files, Asked::Place)?;
     located(name, invocation, files, surveyed)
+        .map_err(|error| a_span_instead(name, invocation, files, error))
+}
+
+/// A word that is a sequence a file names, a colon and no span, and that no
+/// file names itself, answered as a locus written wrong: `chr1:7610..7630`,
+/// `chr1:761000..763000` and `chr1:` were offered a `--rename` that made them
+/// the name of the sequence. One written as one position, `chr1:18,350`, is
+/// answered with a span around it, which is what a figure is drawn over.
+///
+/// A word some file names is the place it names, so a sequence called so is
+/// drawn whole, as GRCh38's HLA contigs are called `HLA-A*01:01:01:01`:
+/// refused at once as one position, it was offered `HLA-A*01:01:01:1-201`, a
+/// sequence no file has. Where no file names the sequence before the colon
+/// either, the span would be no place to draw, and the refusal is `error` as
+/// it came, which names the sequences the files do have; so is any other
+/// refusal, and one of a word with no colon in it.
+fn a_span_instead(
+    name: &str,
+    invocation: &Invocation,
+    files: &mut dyn Files,
+    error: BuildError,
+) -> BuildError {
+    use crate::cli::args::{one_position, ArgError};
+    if !matches!(error, BuildError::Nowhere { .. }) {
+        return error;
+    }
+    if let Some((sequence, position)) = one_position(name) {
+        if on_file(sequence, invocation, files) {
+            return BuildError::Placeless(ArgError::OnePosition {
+                given: name.to_string(),
+                sequence: sequence.to_string(),
+                position,
+            });
+        }
+    }
+    // At every colon, since a name may hold some and so may what follows it,
+    // as the strand in `chr1:761,000-763,000:+` does.
+    let sequence = name
+        .match_indices(':')
+        .map(|(at, _)| &name[..at])
+        .find(|sequence| !sequence.is_empty() && on_file(sequence, invocation, files));
+    match sequence {
+        Some(sequence) => BuildError::Placeless(ArgError::NotASpan {
+            given: name.to_string(),
+            sequence: sequence.to_string(),
+        }),
+        None => error,
+    }
+}
+
+/// Whether any file of the figure names `sequence`, by a length it states or a
+/// row on it.
+fn on_file(sequence: &str, invocation: &Invocation, files: &mut dyn Files) -> bool {
+    survey(sequence, invocation, files, Asked::Place)
+        .and_then(|surveyed| located(sequence, invocation, files, surveyed))
+        .is_ok_and(|placed| placed.gene.is_none())
 }
 
 /// What [`survey`] reads a figure's files for.
@@ -3968,7 +4357,7 @@ fn survey<'a>(
             found.reaches.push(Reach::Read(
                 reached_by(spec.kind, &text, &aliases),
                 called(source),
-                ends_short(spec.kind, &text, &aliases),
+                ends_short(told(spec, &text), &text, &aliases),
             ));
         }
     }
@@ -4057,7 +4446,7 @@ fn located(
                 Ok(text) => (
                     reached_by(spec.kind, &text, &aliases),
                     called(source),
-                    ends_short(spec.kind, &text, &aliases),
+                    ends_short(told(spec, &text), &text, &aliases),
                 ),
                 Err(_) => continue,
             },
@@ -4111,10 +4500,20 @@ fn reached_by(kind: Kind, text: &str, aliases: &[&str]) -> Option<u64> {
                 .ok()
                 .and_then(|table| table.points.iter().map(|point| point.pos + 1).max())
             } else {
-                sequence_column(kind).and_then(|column| reach_on(text, &column, alias))
+                rows_span(kind, text, alias).map(|(_, last)| last)
             }
         })
         .max()
+}
+
+/// The track a file is drawn as once it has been read: the one its flag or its
+/// name says, or the one [`refine`] tells from what it holds, a `.bed` of
+/// depths being a bedGraph by another name.
+fn told(spec: &TrackSpec, text: &str) -> Kind {
+    if !spec.guessed {
+        return spec.kind;
+    }
+    refine(spec.kind, text).unwrap_or(spec.kind)
 }
 
 /// Whether the rows of a table of windows end in a window cut short of the
@@ -4174,12 +4573,12 @@ fn one_interval(path: &str, rates: &[(u64, u64, f64)], region: &Region) -> Optio
     };
     (*start <= region.start() && *end >= region.end()).then(|| {
         use crate::track::axis::group_thousands;
+        let [rate] = crate::style::scale_numbers([*rate]);
         format!(
             "{path}: the window lies inside one interval of the map, {} to {}, so its one \
-             rate, {} cM/Mb, is drawn flat across it",
+             rate, {rate} cM/Mb, is drawn flat across it",
             group_thousands(start.saturating_add(1)),
-            group_thousands(*end),
-            crate::svg::text_rounded(*rate, 2)
+            group_thousands(*end)
         )
     })
 }
@@ -4712,6 +5111,11 @@ fn frameshift(rows: &[read::interval::CdsRow], strand: crate::Strand) -> Option<
 
 /// The refusal of a name no file of the figure has, with the genes named
 /// nearly the same and the sequences each file does name.
+///
+/// A name that is a file the figure can open is refused as a file whose name
+/// does not say what it holds, as a `.tsv` is: a `.narrowPeak` or a `.cov`
+/// named on its own was looked up as a gene, and the answer said to add an
+/// annotation naming it.
 fn nowhere(
     name: &str,
     invocation: &Invocation,
@@ -4719,6 +5123,14 @@ fn nowhere(
     names: &[String],
     annotated: bool,
 ) -> BuildError {
+    if matches!(
+        files.seekable(&Source::Path(std::path::PathBuf::from(name))),
+        Ok(Some(_))
+    ) {
+        return BuildError::Unplaced {
+            path: name.to_string(),
+        };
+    }
     // Read again, and only here, as the empty window's message is: a figure
     // that finds its place has no need to know.
     let mut held: Vec<Naming> = Vec::new();
@@ -4795,7 +5207,9 @@ fn nowhere(
             }
         }
     }
-    let rename = if near.is_empty() {
+    // A word with a colon in it is a place on a sequence rather than the name
+    // of one, and a sequence is not renamed to a place.
+    let rename = if near.is_empty() && !name.contains(':') {
         rename_for(&every, name, !annotated).map(Box::new)
     } else {
         None
@@ -4843,9 +5257,8 @@ fn sequence_lengths(text: &str) -> Vec<(String, u64)> {
         }
         return found;
     }
-    for line in text
-        .lines()
-        .take_while(|line| line.starts_with('#') || line.starts_with('@'))
+    for line in
+        read::split_lines(text).take_while(|line| line.starts_with('#') || line.starts_with('@'))
     {
         if let Some(rest) = line.strip_prefix("##sequence-region") {
             let fields: Vec<&str> = rest.split_whitespace().collect();
@@ -4882,7 +5295,7 @@ fn sequence_lengths(text: &str) -> Vec<(String, u64)> {
 /// gives it, once each.
 fn paf_query_lengths(text: &str) -> Vec<(String, u64)> {
     let mut found: Vec<(String, u64)> = Vec::new();
-    for line in text.lines().filter(|line| !line.starts_with('#')) {
+    for line in read::split_lines(text).filter(|line| !line.starts_with('#')) {
         let mut fields = line.split('\t');
         let (Some(name), Some(length)) = (fields.next(), fields.next()) else {
             continue;
@@ -4895,31 +5308,6 @@ fn paf_query_lengths(text: &str) -> Vec<(String, u64)> {
         }
     }
     found
-}
-
-/// How far a file's rows on `name` reach, by the largest number in the
-/// columns that hold positions.
-fn reach_on(text: &str, column: &SequenceColumn, name: &str) -> Option<u64> {
-    let mut furthest: Option<u64> = None;
-    for (_, line) in read::lines(text) {
-        let cols = read::columns(line);
-        if cols.len() < column.width || cols[column.name].trim() != name {
-            continue;
-        }
-        for at in column
-            .position
-            .iter()
-            .chain(std::iter::once(&(column.position[0] + 1)))
-        {
-            if let Some(value) = cols
-                .get(*at)
-                .and_then(|field| field.trim().parse::<u64>().ok())
-            {
-                furthest = furthest.max(Some(value));
-            }
-        }
-    }
-    furthest
 }
 
 /// What every track of one figure is built against.
@@ -4988,7 +5376,9 @@ fn sheet(
     let Some(source) = spec.traits.as_ref() else {
         return Ok(None);
     };
-    let name = spec.kind.flag();
+    // Named by the flag that brought the sheet in, as `--traits s.tsv`: the
+    // track's own flag named a file it does not read.
+    let name = "traits";
     let (text, path) = fetch(name, source, files)?;
     let held = wrap(name, &path, read::sheet::sheet(&text))?;
     Ok(Some((held, path)))
@@ -5013,7 +5403,8 @@ fn strip(
     let Some((held, path)) = sheet else {
         return Ok(None);
     };
-    let track = spec.kind.flag();
+    // What is refused here is the sheet's, so it is named by `--traits`.
+    let track = "traits";
 
     let wanted: Vec<String> = match &spec.columns {
         Some(named) => {
@@ -5227,6 +5618,10 @@ struct Slurped {
     /// does not name, where `text` holds no rows: a track that finds none
     /// says this, rather than that the region holds none.
     absent: Option<String>,
+    /// How long the BAM or the bigWig the text is from says the sequence is,
+    /// for a signal drawn past its end to stop there: a base no row covers is
+    /// nought, and there is no base.
+    length: Option<u64>,
 }
 
 /// A track's own file, read as much of it as the track needs.
@@ -5274,19 +5669,52 @@ fn slurp(
             most: None,
             least: None,
             absent: None,
+            length: None,
         });
     };
-    let bam = match spec.kind {
-        Kind::Coverage => files.depth(source, region),
-        Kind::Pileup | Kind::SplitReads => files.reads(source, region),
-        _ => Ok(None),
-    }
-    .map_err(|cause| BuildError::Open {
+    let unopened = |cause| BuildError::Open {
         track: spec.kind.flag(),
         path: called(source),
         cause,
-    })?;
+    };
+    let pooled = match spec.kind {
+        Kind::Coverage if region.len() > COUNTED => {
+            pooled_depth(files, source, region, width, spec.aggregate).map_err(unopened)?
+        }
+        _ => None,
+    };
+    let (mut least, mut most) = (None, None);
+    let bam = match (pooled, spec.kind) {
+        (Some(pooled), _) => {
+            // As a bigWig's zoom level is drawn: the runs hold the most of
+            // each stretch, and a pixel's lowest value needs the least too.
+            least = spec.aggregate.is_none().then_some(pooled.least);
+            most = Some(pooled.most);
+            Some(read::bigwig::bedgraph(region.seq(), &pooled.spans))
+        }
+        (None, Kind::Coverage) => files.depth(source, region).map_err(unopened)?,
+        (None, Kind::Pileup | Kind::SplitReads) => files.reads(source, region).map_err(unopened)?,
+        _ => None,
+    };
     if let Some(text) = bam {
+        // `--format` says what the columns of a text file are, and a BAM says
+        // what it holds itself, as a bigWig does: given one, it was passed
+        // over, and the depth drawn the same whichever format it named.
+        if spec.format.is_some() {
+            return Err(BuildError::OtherTrack {
+                track: spec.kind.flag(),
+                path: called(source),
+                binary: Binary::Bam,
+                format: true,
+            });
+        }
+        let length = files
+            .sequences(source)
+            .ok()
+            .flatten()
+            .and_then(|held| held.into_iter().find(|(name, _)| name == region.seq()))
+            .map(|(_, length)| length);
+        reaches(spec.kind.flag(), &called(source), region, length)?;
         return Ok(Slurped {
             text,
             path: called(source),
@@ -5294,9 +5722,10 @@ fn slurp(
             probe: None,
             held: None,
             reference: None,
-            most: None,
-            least: None,
+            most,
+            least,
             absent: None,
+            length,
         });
     }
     let opened = native(files, source).map_err(|cause| BuildError::Open {
@@ -5338,7 +5767,30 @@ fn slurp(
         most: None,
         least: None,
         absent: None,
+        length: None,
     })
+}
+
+/// Refuses a window past the end of a sequence of `length` bases, as a
+/// reference's is refused: with no base in it there is no read and no value,
+/// and a BAM drew it as a depth of nought.
+fn reaches(
+    track: &'static str,
+    path: &str,
+    region: &Region,
+    length: Option<u64>,
+) -> Result<(), BuildError> {
+    match length {
+        Some(length) if length > 0 && region.start() >= length => Err(BuildError::Beyond {
+            track,
+            path: path.to_string(),
+            record: region.seq().to_string(),
+            first: 1,
+            last: length,
+            region: region.to_string(),
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// A source that is a binary format a track reads as it is, a bigWig, a
@@ -5416,6 +5868,7 @@ fn natively(
     }
     let mut absent = None;
     let mut least = None;
+    let mut length = None;
     let (text, reference, most) = match (binary, spec.kind) {
         (Binary::BigWig, Kind::Coverage | Kind::Windows | Kind::Dynseq)
         | (Binary::BigBed, Kind::Features) => {
@@ -5446,6 +5899,7 @@ fn natively(
                                 )?;
                                 least = Some(floor.spans);
                             }
+                            length = Some(signal.length);
                             Ok((
                                 read::bigwig::bedgraph(region.seq(), &signal.spans),
                                 signal.most,
@@ -5455,6 +5909,7 @@ fn natively(
                 }
                 _ => read::bigbed::bed(&mut file, Some(region)).map(|text| (text, None)),
             };
+            reaches(track, &path, region, length)?;
             match written {
                 Ok((text, most)) => (text, None, most),
                 Err(error) => {
@@ -5493,6 +5948,7 @@ fn natively(
         most,
         least,
         absent,
+        length,
     })
 }
 
@@ -5605,6 +6061,7 @@ fn contact_map(
         most: None,
         least: None,
         absent,
+        length: None,
     })
 }
 
@@ -5654,11 +6111,15 @@ fn calls(
         cause: unreadable(error),
     };
     let header = read::bcf::header_of(&mut file).map_err(open)?;
-    let text = if spec.kind == Kind::Structural {
-        read::bcf::whole(&mut file, fields)
-    } else {
-        match trusted_csi(files, source, &path) {
-            Some(index) => match read::bcf::window(&mut file, Some(&index), region, fields) {
+    let index = (spec.kind != Kind::Structural)
+        .then(|| trusted_csi(files, source, &path))
+        .flatten();
+    let mut read_over = |region: &Region, files: &mut dyn Files| {
+        if spec.kind == Kind::Structural {
+            return read::bcf::whole(&mut file, fields);
+        }
+        match &index {
+            Some(index) => match read::bcf::window(&mut file, Some(index), region, fields) {
                 Ok(text) => Ok(text),
                 // A file that reads whole, read past an index that does not
                 // fit it, says so; a damaged file is refused either way.
@@ -5676,8 +6137,15 @@ fn calls(
             },
             None => read::bcf::window(&mut file, None, region, fields),
         }
+    };
+    let mut text = read_over(region, files).map_err(open)?;
+    // The sites the window's calls point to with `BCSQ=@113`, whose
+    // consequence each takes, are read with it, as a VCF's are.
+    if spec.kind == Kind::Variants {
+        if let Some(over) = read::point::pointed_window(&text, region) {
+            text = read_over(&over, files).map_err(open)?;
+        }
     }
-    .map_err(open)?;
     Ok(Slurped {
         text,
         path,
@@ -5688,6 +6156,7 @@ fn calls(
         most: None,
         least: None,
         absent: None,
+        length: None,
     })
 }
 
@@ -6220,7 +6689,7 @@ fn windowable(
         .then(|| refine(spec.kind, probe))
         .flatten()
         .unwrap_or(spec.kind);
-    let gff3 = header.lines().any(|line| {
+    let gff3 = read::split_lines(header).any(|line| {
         line.strip_prefix("##gff-version")
             .is_some_and(|version| version.trim_start().starts_with('3'))
     });
@@ -6338,6 +6807,14 @@ fn windowed(
         // first row has to say what the file's does.
         return Err(None);
     }
+    // A call `bcftools csq` points to another site from, `BCSQ=@113`, takes
+    // that site's consequence, so the rows read hold the sites the window's
+    // calls point to, wherever the window starts.
+    if kind == Kind::Variants {
+        if let Some(over) = read::point::pointed_window(&text, region) {
+            text = rows_over(&mut found, &over, files, &path).ok_or(None)?;
+        }
+    }
     Ok(Slurped {
         text,
         path,
@@ -6348,6 +6825,7 @@ fn windowed(
         most: None,
         least: None,
         absent: None,
+        length: None,
     })
 }
 
@@ -6423,7 +6901,7 @@ fn row_tree(
     let Some(source) = spec.second.as_ref() else {
         return Ok(None);
     };
-    let name = spec.kind.flag();
+    let name = "with-tree";
     let (newick, path) = fetch(name, source, files)?;
     let tree = read_tree("--with-tree", &path, &newick, parsed, files)?;
     let tips = tree.leaf_names();
@@ -6688,6 +7166,43 @@ fn chosen(
     }
 }
 
+/// The refusal of a modification or a context the track's file holds no row
+/// of, naming the ones it does, where the window found none: `--methylation
+/// calls.bed has no modification called a; it has h, m`.
+///
+/// Asked only once the window has come back empty, and only of a file read
+/// whole: read through its index, the text is the window's rows, and a code
+/// missing from them may be elsewhere in a file the figure does not read
+/// again. `None` otherwise, and where the file holds the one asked for, which
+/// leaves the window's emptiness to be said as a track's always is, with the
+/// sequences the file's rows are on: the code went where the sequence goes,
+/// and a file of `m` rows on chr1 was said to hold its rows `on a`, or on
+/// `m`, over chr2.
+fn unheld<E>(
+    spec: &TrackSpec,
+    origin: Origin,
+    text: &str,
+    asked: &str,
+    enumerate: fn(&str) -> Result<std::collections::BTreeMap<String, usize>, E>,
+) -> Option<BuildError> {
+    let what = match spec.kind {
+        Kind::Methylation => "modification",
+        Kind::Bisulfite => "context",
+        _ => return None,
+    };
+    if origin != Origin::Text {
+        return None;
+    }
+    let held = enumerate(text).ok()?;
+    (!held.is_empty() && !held.contains_key(asked)).then(|| BuildError::Unnamed {
+        track: spec.kind.flag(),
+        path: spec.source.as_ref().map(called).unwrap_or_default(),
+        what,
+        wanted: asked.to_string(),
+        held: held.into_keys().collect(),
+    })
+}
+
 /// The part of a path a figure has room to print.
 ///
 /// A tanglegram names its two trees after the files they came from, and the
@@ -6920,15 +7435,20 @@ pub trait Files {
     }
 
     /// The depth of the reads a binary alignment file holds over `region`, as
-    /// bedGraph, or `None` for a source this cannot read that way.
+    /// bedGraph, or `None` for a source this cannot read that way. A base with
+    /// no row is one of no depth, up to the length [`Files::sequences`] gives
+    /// the sequence.
     ///
     /// # Errors
     ///
     /// Whatever stopped it being read.
     fn depth(&mut self, source: &Source, region: &Region) -> io::Result<Option<String>> {
-        Ok(bam_window(self, source, region)?.map(|(_, records)| {
-            read::bam::bedgraph(region.seq(), region, &read::bam::depth(&records, region))
-        }))
+        let Some((file, index)) = indexed_bam(self, source)? else {
+            return Ok(None);
+        };
+        read::bam::window_bedgraph(file, index.as_ref(), region)
+            .map(Some)
+            .map_err(unreadable)
     }
 
     /// The reads a binary alignment file holds over `region`, as SAM text, or
@@ -6938,8 +7458,12 @@ pub trait Files {
     ///
     /// Whatever stopped it being read.
     fn reads(&mut self, source: &Source, region: &Region) -> io::Result<Option<String>> {
-        Ok(bam_window(self, source, region)?
-            .map(|(header, records)| read::bam::sam(&header, &records)))
+        let Some((file, index)) = indexed_bam(self, source)? else {
+            return Ok(None);
+        };
+        read::bam::window(file, index.as_ref(), region)
+            .map(|(header, records)| Some(read::bam::sam(&header, &records)))
+            .map_err(unreadable)
     }
 
     /// The sequences a binary file names, each with its length, or `None`
@@ -7027,9 +7551,44 @@ fn opened_bam<F: Files + ?Sized>(
     Ok(Some(file))
 }
 
-/// The header and the reads over `region`, for a source that is a BAM, read
-/// through the index beside it where there is one and from its start where
-/// there is not.
+/// A BAM opened at its start, and its index where there is one.
+type IndexedBam = (Box<dyn Seekable>, Option<read::index::Index>);
+
+/// The longest window whose depth is counted base by base, in bases. Every
+/// bacterial genome but the largest is under it.
+const COUNTED: u64 = 8_000_000;
+
+/// How many stretches a longer one is pooled into, at the least: a hundred
+/// and more to a pixel of a figure of the default width. A stretch across the
+/// edge between two pixels is drawn in both, so a peak in it stands in the
+/// pixel beside its own as well, less than a hundredth of a pixel from where
+/// it lies.
+const STRETCHES: u64 = 1 << 17;
+
+/// The widest figure stretches are cut finer for, in pixels, which is as many
+/// columns as a signal is ever drawn in.
+const WIDEST: f64 = 100_000.0;
+
+/// The depth of a BAM over a window too long to count base by base, or `None`
+/// for a source that is no BAM, or one whose reads are not in order.
+fn pooled_depth(
+    files: &mut dyn Files,
+    source: &Source,
+    region: &Region,
+    width: f64,
+    aggregate: Option<Aggregate>,
+) -> io::Result<Option<read::bam::Pooled>> {
+    let Some((file, index)) = indexed_bam(files, source)? else {
+        return Ok(None);
+    };
+    let stretches = STRETCHES.max(width.min(WIDEST) as u64 * 32);
+    let size = region.len().div_ceil(stretches);
+    let aggregate = aggregate.unwrap_or(Aggregate::Max);
+    read::bam::window_pooled(file, index.as_ref(), region, size, aggregate).map_err(unreadable)
+}
+
+/// A source that is a BAM, opened at its start, and the index beside it where
+/// there is one, for its reads over a window to be read through.
 ///
 /// The index is looked for as htslib looks for it, a `.csi` before a `.bai`,
 /// each after the whole name and then in place of its last extension:
@@ -7037,33 +7596,46 @@ fn opened_bam<F: Files + ?Sized>(
 /// index -c` writes the first, for a sequence longer than a BAI has room for,
 /// and samtools reads it before a `.bai` beside it, so a BAM with both is read
 /// through the index samtools reads. Either one, damaged, is refused, as
-/// samtools refuses it.
-fn bam_window<F: Files + ?Sized>(
+/// samtools refuses it, and one older than its BAM is read with a note, as
+/// samtools warns of it: a BAM is too large to read whole for a file that was
+/// only copied, and one written again since draws the wrong depth from it.
+fn indexed_bam<F: Files + ?Sized>(
     files: &mut F,
     source: &Source,
-    region: &Region,
-) -> io::Result<Option<(read::bam::Header, Vec<read::bam::Record>)>> {
+) -> io::Result<Option<IndexedBam>> {
     let Some(file) = opened_bam(files, source)? else {
         return Ok(None);
     };
-    let index = match files.beside(source, ".csi")? {
-        Some(found) => match read::index::parse(&found.bytes).map_err(unreadable)? {
-            index if index.kind() == read::index::Kind::Csi => Some(index),
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{} is not the CSI samtools index -c writes", found.name),
-                ))
-            }
-        },
-        None => match files.beside(source, ".bai")? {
-            Some(found) => Some(read::bam::index(&found.bytes).map_err(unreadable)?),
-            None => None,
-        },
+    // `-c` is what has samtools write a `.csi` again rather than a `.bai`.
+    let (found, again) = match files.beside(source, ".csi")? {
+        Some(found) => (Some(found), "-c "),
+        None => (files.beside(source, ".bai")?, ""),
     };
-    read::bam::window(file, index.as_ref(), region)
-        .map(Some)
-        .map_err(unreadable)
+    if let Some(index) = found.as_ref().filter(|index| index.older) {
+        let bam = called(source);
+        files.note(&format!(
+            "{} is older than {bam}, and the reads are found through it, so if {bam} was \
+             written again since, some are missing here; samtools index {again}{bam} writes \
+             the index again",
+            index.name
+        ));
+    }
+    let index = match found {
+        Some(found) if !again.is_empty() => {
+            match read::index::parse(&found.bytes).map_err(unreadable)? {
+                index if index.kind() == read::index::Kind::Csi => Some(index),
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("{} is not the CSI samtools index -c writes", found.name),
+                    ))
+                }
+            }
+        }
+        Some(found) => Some(read::bam::index(&found.bytes).map_err(unreadable)?),
+        None => None,
+    };
+    Ok(Some((file, index)))
 }
 
 /// The names a file beside `path` is looked for under, in the order htslib
@@ -7893,7 +8465,27 @@ fn rows_span(kind: Kind, text: &str, sequence: &str) -> Option<(u64, u64)> {
 /// write it. A coverage table of four columns is a bedGraph, and one of
 /// three is `samtools depth`, whose third column is a depth and not an end.
 /// `at` is the column the start was read from.
+///
+/// A VCF's row ends where [`vcf_end`] says, and a pair of places where the
+/// further of them is, where both are on the row's sequence: BEDPE's second
+/// stretch, or PLINK's `BP_B` beside a `CHR_B` that names the sequence of
+/// `CHR_A`. A whole sequence no file gives the length of is as long as its
+/// rows reach, and it was drawn to the start of the last of them: a GFF3's
+/// last gene and a structural call's `END` were cut off, and a table of
+/// linkage was cut at its last `BP_A`.
 fn row_end(kind: Kind, cols: &[&str], at: usize) -> Option<u64> {
+    let number = |at: usize| cols.get(at)?.trim().parse::<u64>().ok();
+    match kind {
+        Kind::Variants | Kind::Genotypes | Kind::Structural => return vcf_end(cols),
+        Kind::Pairs => {
+            let one = cols.first().map(|name| name.trim());
+            let other = (cols.get(3).map(|name| name.trim()) == one)
+                .then(|| number(4).max(number(5)))
+                .flatten();
+            return number(at + 1).max(other);
+        }
+        _ => {}
+    }
     let stretches = match kind {
         Kind::Coverage | Kind::Windows | Kind::Dynseq => cols.len() >= 4,
         Kind::Junctions
@@ -7909,7 +8501,42 @@ fn row_end(kind: Kind, cols: &[&str], at: usize) -> Option<u64> {
     if !stretches {
         return None;
     }
-    cols.get(at + 1)?.trim().parse().ok()
+    number(at + 1)
+}
+
+/// The last base a VCF's row reaches, 1-based: the last its `REF` spells,
+/// its `END`, as a structural call and a gVCF's block write one, its `POS`
+/// and its `SVLEN`, or the other end of a breakend on the row's own
+/// sequence, whichever is furthest.
+fn vcf_end(cols: &[&str]) -> Option<u64> {
+    let pos: u64 = cols.get(1)?.trim().parse().ok()?;
+    let spelled = pos
+        + cols
+            .get(3)
+            .map_or(1, |bases| bases.trim().len().max(1) as u64)
+        - 1;
+    let info = cols.get(7).copied().unwrap_or_default();
+    let field = |key: &str| {
+        info.split(';')
+            .find_map(|entry| entry.trim().strip_prefix(key))
+            .and_then(|value| value.split(',').next())
+            .and_then(|value| value.trim().trim_start_matches('-').parse::<u64>().ok())
+    };
+    let mate = cols.get(4).and_then(|alt| {
+        alt.split(['[', ']'])
+            .find_map(|part| part.rsplit_once(':'))
+            .filter(|(sequence, _)| Some(*sequence) == cols.first().map(|name| name.trim()))
+            .and_then(|(_, at)| at.parse::<u64>().ok())
+    });
+    [
+        Some(spelled),
+        field("END="),
+        field("SVLEN=").map(|length| pos + length),
+        mate,
+    ]
+    .into_iter()
+    .flatten()
+    .max()
 }
 
 /// The sequences a file's rows are on, each once with how many rows it has,
@@ -8023,6 +8650,112 @@ fn listed_as(held: &[(String, usize)], things: &str) -> String {
     }
 }
 
+/// [`listed`], for names with no count of their own.
+fn listed_names(names: &[String]) -> String {
+    let held: Vec<(String, usize)> = names.iter().map(|name| (name.clone(), 0)).collect();
+    listed(&held)
+}
+
+/// A count and what it counts: `1 pair`, `2 pairs`.
+fn many(count: usize, thing: &str) -> String {
+    let s = if count == 1 { "" } else { "s" };
+    format!(
+        "{} {thing}{s}",
+        crate::track::axis::group_thousands(count as u64)
+    )
+}
+
+/// What a figure says of the records of its window it has no mark for.
+fn not_drawn(said: &str, count: usize) -> String {
+    format!("{said} {} not drawn", if count == 1 { "is" } else { "are" })
+}
+
+/// The structural records of the window a figure along one sequence has no
+/// mark for, how many and what they are. `None` where it draws them all.
+fn unmarked_calls(found: &read::structural::Calls) -> Option<(usize, String)> {
+    let mut said = Vec::new();
+    let mated = found.half_a_join - found.mateless;
+    if mated > 0 {
+        said.push(format!(
+            "{} joined to {}",
+            many(mated, "breakend"),
+            listed_names(&found.joined)
+        ));
+    }
+    if found.mateless > 0 {
+        said.push(format!("{} with no mate", many(found.mateless, "breakend")));
+    }
+    if found.unclassified > 0 {
+        // The class where they share one, which is what a reader looks up,
+        // and the classes after the count where they do not.
+        said.push(match found.classes.as_slice() {
+            [one] => many(found.unclassified, &format!("{one} call")),
+            several => format!(
+                "{} of other classes, {}",
+                many(found.unclassified, "call"),
+                listed_as(
+                    &several
+                        .iter()
+                        .map(|name| (name.clone(), 0))
+                        .collect::<Vec<_>>(),
+                    "classes"
+                )
+            ),
+        });
+    }
+    (!said.is_empty()).then(|| (found.half_a_join + found.unclassified, joined(&said)))
+}
+
+/// The split reads of the window that are not drawn, how many and why.
+/// `None` where they all are.
+fn unmarked_reads(found: &read::split::SplitReads) -> Option<(usize, String)> {
+    let mut said = Vec::new();
+    if found.elsewhere > 0 {
+        said.push(format!(
+            "{} with a piece on {}",
+            many(found.elsewhere, "split read"),
+            listed_names(&found.visited)
+        ));
+    }
+    if found.ambiguous_order > 0 {
+        said.push(format!(
+            "{} whose alignments disagree on its length",
+            many(found.ambiguous_order, "split read")
+        ));
+    }
+    (!said.is_empty()).then(|| (found.elsewhere + found.ambiguous_order, joined(&said)))
+}
+
+/// Why a VCF with records in it gives a figure of `region` no structural
+/// call: what the window holds that has no mark, or that it holds none.
+fn no_calls(
+    track: &'static str,
+    path: &str,
+    found: &read::structural::Calls,
+    left_out: Option<(usize, String)>,
+    region: &Region,
+) -> BuildError {
+    let (path, wanted, region) = (path.to_string(), "structural calls", region.to_string());
+    match left_out {
+        Some((_, holds)) => BuildError::Unmarked {
+            track,
+            path,
+            wanted,
+            region,
+            holds,
+        },
+        None => BuildError::Elsewhere {
+            track,
+            path,
+            wanted,
+            held: found.records,
+            named: String::new(),
+            region,
+            rename: None,
+        },
+    }
+}
+
 /// Builds one track from its flags and its file.
 ///
 /// A file read through its index whose window a reader refuses is read again
@@ -8074,6 +8807,7 @@ fn built(
         most,
         least,
         absent,
+        length,
     } = slurped;
     // A file named on its own was placed by its name, and a few names hide
     // another format: modkit writes its bedMethyl as `.bed`. Lines written
@@ -8155,8 +8889,18 @@ fn built(
             if spans == 0 {
                 return Err(empty("values"));
             }
+            painted = ended(painted, region, length);
+            if let Some(length) = length.filter(|length| *length < region.end()) {
+                files.note(&format!(
+                    "{} is {} bases long, which {region} runs past, and no signal is drawn \
+                     past its end",
+                    region.seq(),
+                    crate::track::axis::group_thousands(length)
+                ));
+            }
             if let Some(least) = least {
-                painted = painted.floored(CoverageTrack::from_spans(region, least));
+                let least = CoverageTrack::from_spans(region, least);
+                painted = painted.floored(ended(least, region, length));
             }
             Box::new(named(
                 dressed_coverage(painted, spec, most),
@@ -8168,7 +8912,7 @@ fn built(
             let Some(source) = spec.second.as_ref() else {
                 return Err(BuildError::MissingSecond { track: name });
             };
-            let reference = second_sequence(name, source, region, files)?;
+            let reference = second_sequence("with-sequence", source, region, files)?;
 
             let found = wrap(name, &path, read::dynseq::scores(&text, region))?;
             // The file's rows, counted by the index where the text is the
@@ -8480,14 +9224,22 @@ fn built(
             if table.points.is_empty() {
                 return Err(empty("association statistics"));
             }
+            if table.zeros > 0 {
+                files.note(&zero_p_values(&path, table.zeros));
+            }
+            if let Some(test) = &table.test {
+                files.note(&tests_left_out(&path, test, &table.left_out));
+            }
             let points = table.points.clone();
             let mut track = ManhattanTrack::new(points.clone());
             if let Some(source) = spec.second.as_ref() {
-                let (text, ld_path) = fetch(name, source, files)?;
-                let (pairs, _) = wrap(name, &ld_path, read::pairs::pairs(&text, region))?;
+                // Named by its own flag, as everything read from the file is.
+                let ld = "ld";
+                let (text, ld_path) = fetch(ld, source, files)?;
+                let (pairs, _) = wrap(ld, &ld_path, read::pairs::pairs(&text, region))?;
                 let Some((lead, linkage)) = lead_linkage(&pairs, &points) else {
                     return Err(BuildError::Empty {
-                        track: name,
+                        track: ld,
                         path: ld_path,
                         wanted: "pairs with a tested variant",
                     });
@@ -8513,11 +9265,12 @@ fn built(
                 }
             }
             if let Some(source) = spec.recombination.as_ref() {
-                let (text, map_path) = fetch(name, source, files)?;
-                let rates = wrap(name, &map_path, read::recombination::rates(&text, region))?;
+                let map = "with-recombination";
+                let (text, map_path) = fetch(map, source, files)?;
+                let rates = wrap(map, &map_path, read::recombination::rates(&text, region))?;
                 if rates.is_empty() {
                     return Err(BuildError::Empty {
-                        track: name,
+                        track: map,
                         path: map_path,
                         wanted: "recombination rates",
                     });
@@ -8527,9 +9280,11 @@ fn built(
                 }
                 track = track.recombination(rates);
             }
-            // Drawn as -log10, and the axis says so, since the file said p.
-            if table.p_values {
-                track = track.axis_title("-log10 p");
+            // What the values measure, as the header names their column:
+            // -log10 p for p-values, drawn as that, and for REGENIE's LOG10P,
+            // and a column's own name, FST, for anything else.
+            if let Some(quantity) = &table.quantity {
+                track = track.axis_title(quantity);
             }
             let mut track = thresholded(track, spec, table.p_values, &path)?;
             if let Some(height) = height {
@@ -8802,7 +9557,7 @@ fn built(
             let Some(source) = spec.second.as_ref() else {
                 return Err(BuildError::MissingSecond { track: name });
             };
-            let (other, right_path) = fetch(name, source, files)?;
+            let (other, right_path) = fetch("against", source, files)?;
             let left = read_tree("--tanglegram", &path, &text, parsed, files)?;
             let right = read_tree("--against", &right_path, &other, parsed, files)?;
             // Named, because two phylogenies side by side with nothing over
@@ -8836,15 +9591,8 @@ fn built(
             // hides; refused, they were reported as though the file held its
             // calls somewhere else.
             if found.sites.is_empty() && found.no_coverage == 0 {
-                return Err(BuildError::Elsewhere {
-                    track: name,
-                    path: path.clone(),
-                    wanted: "modified bases",
-                    held: counted.unwrap_or(found.records),
-                    named: code.clone(),
-                    region: region.to_string(),
-                    rename: None,
-                });
+                return Err(unheld(spec, origin, &text, &code, read::methyl::codes)
+                    .unwrap_or_else(|| empty("modified bases")));
             }
 
             // The reader skips a position nobody could call rather than making
@@ -8875,18 +9623,14 @@ fn built(
             if found.records == 0 {
                 return Err(empty("variant calls"));
             }
+            let left_out = unmarked_calls(&found);
             if found.variants.is_empty() {
-                return Err(BuildError::Elsewhere {
-                    track: name,
-                    path: path.clone(),
-                    wanted: "structural calls",
-                    held: found.records,
-                    named: String::new(),
-                    region: region.to_string(),
-                    rename: None,
-                });
+                return Err(no_calls(name, &path, &found, left_out, region));
             }
             let mut track = StructuralTrack::new(found.variants);
+            if let Some((count, said)) = left_out {
+                track = track.footnote(not_drawn(&said, count));
+            }
             if spec.no_names {
                 track = track.show_names(false);
             }
@@ -8902,18 +9646,31 @@ fn built(
             if found.records == 0 {
                 return Err(empty("alignments"));
             }
+            let left_out = unmarked_reads(&found);
             if found.reads.is_empty() {
-                return Err(BuildError::Elsewhere {
-                    track: name,
-                    path: path.clone(),
-                    wanted: "split reads",
-                    held: found.records,
-                    named: String::new(),
-                    region: region.to_string(),
-                    rename: None,
+                return Err(match left_out {
+                    Some((_, holds)) => BuildError::Unmarked {
+                        track: name,
+                        path: path.clone(),
+                        wanted: "split reads",
+                        region: region.to_string(),
+                        holds,
+                    },
+                    None => BuildError::Elsewhere {
+                        track: name,
+                        path: path.clone(),
+                        wanted: "split reads",
+                        held: found.records,
+                        named: String::new(),
+                        region: region.to_string(),
+                        rename: None,
+                    },
                 });
             }
             let mut track = SplitReadTrack::new(found.reads);
+            if let Some((count, said)) = left_out {
+                track = track.footnote(not_drawn(&said, count));
+            }
             if let Some(px) = spec.row_height {
                 track = track.row_height(px);
             }
@@ -8940,15 +9697,10 @@ fn built(
                 read::bisulfite::molecules(&text, region, &context),
             )?;
             if found.molecules.is_empty() || found.sites.is_empty() {
-                return Err(BuildError::Elsewhere {
-                    track: name,
-                    path: path.clone(),
-                    wanted: "methylation calls",
-                    held: found.records,
-                    named: context.clone(),
-                    region: region.to_string(),
-                    rename: None,
-                });
+                return Err(
+                    unheld(spec, origin, &text, &context, read::bisulfite::contexts)
+                        .unwrap_or_else(|| empty("methylation calls")),
+                );
             }
 
             let mut track = BisulfiteTrack::new(found.sites, found.molecules);
@@ -8976,6 +9728,17 @@ fn built(
                 return Err(empty("domain annotations"));
             }
             let analysis = chosen(name, &path, "--analysis", &held, &spec.selects)?;
+            // An analysis the table holds no row of is a name given wrong,
+            // and was answered that no domain names anything in the window.
+            if !held.contains_key(&analysis) {
+                return Err(BuildError::Unnamed {
+                    track: name,
+                    path: path.clone(),
+                    what: "analysis",
+                    wanted: analysis,
+                    held: held.into_keys().collect(),
+                });
+            }
 
             let found = wrap(
                 name,
@@ -8997,12 +9760,14 @@ fn built(
                 });
             }
             if found.rows.iter().all(|row| row.features.is_empty()) {
-                return Err(BuildError::Unjoined {
+                return Err(BuildError::Elsewhere {
                     track: name,
                     path: path.clone(),
-                    what: "domain",
-                    against: "the window",
-                    examples: found.proteins.iter().take(3).cloned().collect(),
+                    wanted: "domains",
+                    held: found.off_region,
+                    named: analysis.clone(),
+                    region: region.to_string(),
+                    rename: None,
                 });
             }
 
@@ -9035,7 +9800,7 @@ fn built(
             let Some(source) = spec.second.as_ref() else {
                 return Err(BuildError::MissingSecond { track: name });
             };
-            let (newick, tree_path) = fetch(name, source, files)?;
+            let (newick, tree_path) = fetch("with-tree", source, files)?;
             let tree = read_tree("--with-tree", &tree_path, &newick, parsed, files)?;
 
             let found = wrap(name, &path, read::clade::blocks(&text, region))?;
@@ -9121,25 +9886,36 @@ fn built(
                 });
             }
 
-            let (text, link_path) = fetch(name, source, files)?;
-            let joined = wrap(
-                name,
-                &link_path,
-                read::locus::links(&text, &found.loci, spec.identity),
-            )?;
+            if !found.left_out.is_empty() {
+                let has = if found.left_out.len() == 1 {
+                    "has"
+                } else {
+                    "have"
+                };
+                files.note(&format!(
+                    "--loci {path}: {} {has} no gene in {region}, and so no row",
+                    listed_names(&found.left_out)
+                ));
+            }
+
+            let links = "links";
+            let (text, link_path) = fetch(links, source, files)?;
+            let joined = wrap(links, &link_path, found.links(&text, spec.identity))?;
             if joined.records == 0 {
                 return Err(BuildError::Empty {
-                    track: name,
+                    track: links,
                     path: link_path,
                     wanted: "homologies",
                 });
             }
             // Nothing joined is the figure this whole arm exists to refuse. It
             // is not an empty plot: it is every gene in every genome outlined
-            // as having no counterpart, which reads as a discovery.
-            if joined.links.is_empty() {
+            // as having no counterpart, which reads as a discovery. Links to
+            // genes outside the window are joined, and are not that figure:
+            // the genes they reach are marked as matched there.
+            if joined.links.is_empty() && joined.off_region == 0 {
                 return Err(BuildError::Unjoined {
-                    track: name,
+                    track: links,
                     path: link_path,
                     what: "gene name",
                     against: "the loci",
@@ -9148,7 +9924,23 @@ fn built(
             }
 
             let names: Vec<String> = found.loci.iter().map(|locus| locus.name.clone()).collect();
-            let mut track = LocusTrack::new(found.loci).links(joined.links);
+            // What a reader hovering a gene is told and one of a printed
+            // figure is not: a gene with neither a ribbon nor an outline.
+            if !joined.outside.is_empty() {
+                let (verb, it) = if joined.outside.len() == 1 {
+                    ("matches", "it is")
+                } else {
+                    ("match", "they are")
+                };
+                files.note(&format!(
+                    "--links {link_path}: {} {verb} one outside {region}, so {it} drawn with no \
+                     ribbon and not outlined as unmatched",
+                    many(joined.outside.len(), "gene")
+                ));
+            }
+            let mut track = LocusTrack::new(found.loci)
+                .links(joined.links)
+                .matched_outside(joined.outside);
             if spec.no_names {
                 track = track.show_names(false);
             }
@@ -9359,10 +10151,18 @@ fn built(
                 return Err(empty("rates"));
             }
             let flat = one_interval(&path, &rates, region);
+            // A stretch the map gives no rate, an `NA`, or before its first
+            // position or past its last, is a gap in the line, as the line a
+            // scan carries over it breaks there: drawn at nought, it said the
+            // map measured no recombination where it measured nothing.
+            let mut painted = CoverageTrack::blank(region);
+            for (start, end, rate) in rates {
+                painted.paint(start, end, rate);
+            }
             // A line, since a rate is read for where it rises rather than for
             // the area under it, and the highest rate in a pixel, so a hotspot
             // narrower than a pixel is still drawn.
-            let mut track = CoverageTrack::from_spans(region, rates)
+            let mut track = painted
                 .aggregate(Aggregate::Max)
                 .style(crate::CoverageStyle::Line)
                 .axis_title("cM/Mb");
@@ -9391,9 +10191,33 @@ fn built(
                     held: None,
                 });
             }
-            let (pairs, measured) = wrap(name, &path, read::pairs::pairs(&text, region))?;
-            if pairs.is_empty() {
-                return Err(empty("pairs"));
+            let found = wrap(name, &path, read::pairs::found(&text, region))?;
+            let left_out = (found.elsewhere > 0).then(|| {
+                let pairs = many(found.elsewhere, "pair");
+                format!("{pairs} with one place on {}", listed_names(&found.joined))
+            });
+            let read::pairs::Found {
+                pairs,
+                measured,
+                elsewhere,
+                ..
+            } = found;
+            let window = (region.start(), region.end());
+            let none_here = !pairs.iter().any(|pair| pair.touches(window));
+            match left_out.clone() {
+                Some(holds) if none_here => {
+                    return Err(BuildError::Unmarked {
+                        track: name,
+                        path: path.clone(),
+                        wanted: "pairs",
+                        region: region.to_string(),
+                        holds,
+                    });
+                }
+                // Pairs elsewhere on the sequence are none here: the band was
+                // drawn empty, with nothing said, where a VCF's is refused.
+                _ if none_here => return Err(empty("pairs")),
+                _ => {}
             }
             // A triangle where most of the pairs the places could make were
             // measured, as linkage and contacts are, and arcs where a few were.
@@ -9409,6 +10233,9 @@ fn built(
                 }
             });
             let mut track = PairTrack::new(pairs).style(style);
+            if let Some(said) = left_out {
+                track = track.footnote(not_drawn(&said, elsewhere));
+            }
             // An r² of 0.4 is weak linkage whatever else is in the window, so
             // a correlation is read against one rather than its own largest.
             if correlation {
@@ -9469,8 +10296,15 @@ fn built(
             // window's, which is the same arrangement the sequence and dynseq
             // tracks use, so a read hanging over the left edge is compared
             // against nothing rather than against the wrong base.
-            if let Some(source) = spec.second.as_ref().or(context.reference) {
-                let (from, bases) = second_sequence(name, source, region, files)?.clip(region)?;
+            // Named by the flag that brought the FASTA in: this track's own
+            // `--with-sequence`, or the figure's `--sequence`.
+            let reference = match (spec.second.as_ref(), context.reference) {
+                (Some(source), _) => Some(("with-sequence", source)),
+                (None, Some(source)) => Some(("sequence", source)),
+                (None, None) => None,
+            };
+            if let Some((flag, source)) = reference {
+                let (from, bases) = second_sequence(flag, source, region, files)?.clip(region)?;
                 track = track.reference(from, bases);
             }
             if let Some(cap) = spec.max_rows {
@@ -9545,7 +10379,13 @@ fn built(
             } else {
                 SelectionEvidence::PValue
             };
-            let mut track = SelectionTrack::new(sites).evidence(evidence);
+            // MEME gives a site no ratio of its own, only its two classes of
+            // rate, which the capsules over the evidence draw, so the strip of
+            // ratios under it would be an empty frame and is left out.
+            let ratios = sites.iter().any(|site| site.omega().is_some());
+            let mut track = SelectionTrack::new(sites)
+                .evidence(evidence)
+                .show_effect(ratios);
             if let Some(line) = spec.threshold.map(Threshold::drawn) {
                 track = match evidence {
                     SelectionEvidence::PValue => track.p_threshold(line),
@@ -9575,18 +10415,19 @@ fn built(
             let moves = match spec.second.as_ref() {
                 Some(source) => {
                     let wanted = signal.named.then_some(signal.read.as_str());
+                    let flag = "with-moves";
                     let from_bam = files.named_read(source, &signal.read).map_err(|cause| {
                         BuildError::Open {
-                            track: name,
+                            track: flag,
                             path: called(source),
                             cause,
                         }
                     })?;
                     let (text, moves_path) = match from_bam {
                         Some(text) => (text, called(source)),
-                        None => fetch(name, source, files)?,
+                        None => fetch(flag, source, files)?,
                     };
-                    Some(wrap(name, &moves_path, read::series::moves(&text, wanted))?)
+                    Some(wrap(flag, &moves_path, read::series::moves(&text, wanted))?)
                 }
                 None => None,
             };
@@ -9740,7 +10581,11 @@ fn heatmap(
     // deeper is not a darker row from end to end and what stands out
     // is what changed along it. Its median over the windows drawn, as
     // the stretches it lost do not move a median the way they move a
-    // mean; a sample with no usual value above nought keeps its own.
+    // mean. A sample with no usual value above nought has nothing to be
+    // read against, and its cells are missing: left as they were, its
+    // depths went on the key of multiples, a raw 5 as a gain of 5×, and
+    // moved the end of the ramp every other sample is read on.
+    let mut unread: Vec<String> = Vec::new();
     if spec.relative {
         for row in &mut rows {
             let mut drawn: Vec<f64> = row
@@ -9757,11 +10602,35 @@ fn heatmap(
             };
             if median > 0.0 {
                 row.values.iter_mut().for_each(|value| *value /= median);
+            } else {
+                row.values.fill(f64::NAN);
+                unread.push(row.name.clone());
             }
+        }
+        let read = |row: &crate::MatrixRow| row.values.iter().any(|value| value.is_finite());
+        if !unread.is_empty() && !rows.iter().any(read) {
+            return Err(BuildError::Absent {
+                track: spec.kind.flag(),
+                path: spec.source.as_ref().map(called).unwrap_or_default(),
+                wanted: "samples with a median above 0",
+                said: "no sample has a median above 0 for --relative to divide by".to_string(),
+            });
         }
     }
     let names: Vec<String> = rows.iter().map(|row| row.name.clone()).collect();
     let mut track = MatrixTrack::windows(windows, rows);
+    if !unread.is_empty() {
+        let held: Vec<(String, usize)> = unread.iter().map(|name| (name.clone(), 0)).collect();
+        let (verb, are) = if unread.len() == 1 {
+            ("has", "is")
+        } else {
+            ("have", "are")
+        };
+        track = track.footnote(format!(
+            "{} {verb} no median above 0 to be read against, and {are} drawn as missing",
+            listed_as(&held, "samples")
+        ));
+    }
     if spec.relative {
         track = track.unit("×");
     }
@@ -9883,20 +10752,14 @@ fn sequence(
         .map(|(index, _)| index)
         .collect();
     // Several slices of one sequence are one sequence in pieces, and the
-    // window picks the piece: only the ones it touches are candidates. Two
-    // whole records sharing a name are still refused, since the first of them
-    // is a sequence nobody chose.
+    // window picks the pieces it touches, as `sliced` joins them. Two whole
+    // records sharing a name are still refused, since the first of them is a
+    // sequence nobody chose.
     let slices = named.iter().all(|at| records[*at].is_slice());
-    let found: Vec<usize> = if named.len() > 1 && slices {
-        named
-            .iter()
-            .copied()
-            .filter(|at| records[*at].touches(region))
-            .collect()
-    } else {
-        named
-    };
-    match found.as_slice() {
+    if named.len() > 1 && slices {
+        return sliced(records, named, region);
+    }
+    match named.as_slice() {
         [index] => Ok(records.swap_remove(*index)),
         [] => {
             // Every name, so a sequence spelt two ways can be seen against
@@ -9927,6 +10790,67 @@ fn sequence(
             held: many.len(),
         }),
     }
+}
+
+/// The bases a window holds of a sequence a FASTA holds in slices, at
+/// `named` among `records`, as `samtools faidx ref.fa chr1:1-50 chr1:101-200`
+/// writes it.
+///
+/// The slices the window touches are one reference where they join, end to
+/// start or over each other, as two spans written side by side are, so a
+/// window across the join draws the bases either side. A window that touches
+/// none, between two slices or past them all, and one that runs from one
+/// across bases none holds into another, are refused naming every slice and
+/// the stretch missing.
+fn sliced(
+    mut records: Vec<Reference>,
+    named: Vec<usize>,
+    region: &Region,
+) -> Result<Reference, BuildError> {
+    let mut slices: Vec<Reference> = Vec::with_capacity(named.len());
+    for at in named.into_iter().rev() {
+        slices.push(records.swap_remove(at));
+    }
+    slices.sort_by_key(|slice| slice.offset);
+    let spans: Vec<(u64, u64)> = slices
+        .iter()
+        .map(|slice| (slice.offset + 1, slice.end()))
+        .collect();
+    let refused = |gap: Option<(u64, u64)>| BuildError::Unsliced {
+        track: slices[0].track,
+        path: slices[0].path.clone(),
+        sequence: slices[0].sequence.clone(),
+        slices: spans.clone().into_boxed_slice(),
+        region: region.to_string(),
+        gap: gap.map(Box::new),
+    };
+    let touched: Vec<usize> = (0..slices.len())
+        .filter(|at| slices[*at].touches(region))
+        .collect();
+    let (Some(&first), Some(&last)) = (touched.first(), touched.last()) else {
+        return Err(refused(None));
+    };
+    // Every slice between the first and the last the window touches, joined
+    // where each starts at or before the end of the ones before it.
+    let mut reach = slices[first].end();
+    for slice in &slices[first + 1..=last] {
+        if slice.offset > reach {
+            return Err(refused(Some((reach + 1, slice.offset))));
+        }
+        reach = reach.max(slice.end());
+    }
+    let mut run = slices.drain(first..=last);
+    let mut joined = run.next().expect("the window touches its first slice");
+    for slice in run {
+        // Each starts at or before the end of the ones before it, as the
+        // walk above found, and adds the bases past that end.
+        if slice.end() > joined.end() {
+            let skip = (joined.end() - slice.offset) as usize;
+            joined.bases.extend_from_slice(&slice.bases[skip..]);
+        }
+    }
+    joined.name = format!("{}:{}-{}", joined.sequence, joined.offset + 1, joined.end());
+    Ok(joined)
 }
 
 /// One record of a FASTA: its bases, and where the first of them sits.
@@ -9983,8 +10907,12 @@ impl Reference {
 
     /// Whether any base of the record is in the window.
     fn touches(&self, region: &Region) -> bool {
-        let end = self.offset + self.bases.len() as u64;
-        self.offset < region.end() && end > region.start()
+        self.offset < region.end() && self.end() > region.start()
+    }
+
+    /// One past the last base of the record, 0-based.
+    fn end(&self) -> u64 {
+        self.offset + self.bases.len() as u64
     }
 
     /// The bases the window holds, and the position of the first of them.
@@ -10350,7 +11278,7 @@ ctg2\t2000\t0\t900\t+\tchrA\t9000\t100\t1000\t880\t900\t60
             ("chrB:1-20 --orfs genome.fa", "--orfs"),
             (
                 "chrB:1-20 --dynseq s.bg --with-sequence genome.fa",
-                "--dynseq",
+                "--with-sequence",
             ),
         ] {
             let refused = build(&invocation(line), open).unwrap_err().to_string();
@@ -11052,6 +11980,58 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
         );
     }
 
+    /// `samtools faidx ref.fa chr1:101-200 chr1:1-50` writes two slices of
+    /// one sequence. A window between them was told the file had no record
+    /// called chr1, and one across the gap that it had 2, each refusal
+    /// saying the other was wrong; both say what the slices hold now, as a
+    /// window past one slice is told, and a window across slices that join
+    /// draws the bases either side.
+    #[test]
+    fn a_window_over_several_slices_is_told_what_they_hold() {
+        let bases: String = "ACGT".repeat(50);
+        let fasta = format!(
+            ">chr1:101-200
+{}
+>chr1:1-50
+{}
+",
+            &bases[100..200],
+            &bases[..50]
+        );
+        let draw = |locus: &str| build(&over(locus, "--sequence", "s.fa"), |_| Ok(fasta.clone()));
+        assert_eq!(
+            draw("chr1:60-90").unwrap_err().to_string(),
+            "--sequence s.fa: its slices of chr1 hold bases 1 to 50 and 101 to 200, and none \
+             of them is in chr1:60-90"
+        );
+        assert_eq!(
+            draw("chr1:45-110").unwrap_err().to_string(),
+            "--sequence s.fa: its slices of chr1 hold bases 1 to 50 and 101 to 200, and \
+             chr1:45-110 runs across bases 51 to 100, which none of them holds"
+        );
+        // Slices that join, end to start, are one stretch of the sequence.
+        let joined = format!(
+            ">chr1:51-100
+{}
+>chr1:1-50
+{}
+",
+            &bases[50..100],
+            &bases[..50]
+        );
+        let svg = build(&over("chr1:41-60", "--sequence", "s.fa"), |_| {
+            Ok(joined.clone())
+        })
+        .unwrap();
+        let letters: String = svg
+            .split("<text")
+            .skip(1)
+            .filter_map(|piece| piece.split('>').nth(1)?.split('<').next())
+            .filter(|text| matches!(*text, "A" | "C" | "G" | "T"))
+            .collect();
+        assert_eq!(letters, bases[40..60]);
+    }
+
     /// Every flag that reads a reference refuses one with nothing in the
     /// window, rather than drawing a track with nothing to stand on: a pileup
     /// whose reference is elsewhere drew every read as agreeing with it.
@@ -11093,16 +12073,25 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
     }
 
     #[test]
-    fn an_empty_stack_is_still_a_figure_with_a_ruler() {
-        let svg = build(&invocation("chr1:1-1000"), open_from_disk).unwrap();
+    fn a_ruler_alone_is_still_a_figure_and_a_name_alone_is_refused() {
+        let svg = build(&invocation("chr1:1-1000 --axis"), open_from_disk).unwrap();
         assert!(svg.starts_with("<svg"));
         assert!(svg.ends_with("</svg>"));
+        // A place is drawn over the files that follow it, and a word with
+        // none is no gene any of them names.
+        let error = build(&invocation("rpoB"), open_from_disk).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with("no gene and no sequence is called rpoB"),
+            "{error}"
+        );
     }
 
     #[test]
     fn figure_flags_reach_the_figure() {
         let svg = build(
-            &invocation("chr1:1-1000 --title one --width 1200"),
+            &invocation("chr1:1-1000 --axis --title one --width 1200"),
             open_from_disk,
         )
         .unwrap();
@@ -11166,11 +12155,15 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
         named.tracks[0].selects = Some("m".to_string());
         assert!(build(&named, open_from_disk).is_ok());
 
-        // Named and absent: the refusal comes from the pass that reads.
+        // Named and absent: the refusal comes once the window is empty, and
+        // names the codes the file does hold.
         let mut absent = over("chr1:1-100", "--methylation", &path);
         absent.tracks[0].selects = Some("a".to_string());
         let error = build(&absent, open_from_disk).unwrap_err().to_string();
-        assert!(error.contains("no modified bases"), "{error}");
+        assert!(
+            error.ends_with("has no modification called a; it has h, m"),
+            "{error}"
+        );
 
         // Not named: the file holds two, and the reader is asked which.
         let error = build(&over("chr1:1-100", "--methylation", &path), open_from_disk)
@@ -11186,6 +12179,70 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
         named_empty.tracks[0].selects = Some("m".to_string());
         let error = build(&named_empty, open_from_disk).unwrap_err().to_string();
         assert!(error.contains("no modified bases"), "{error}");
+    }
+
+    /// A modification, a context or an analysis the file holds none of is
+    /// refused naming the ones it does hold, and one it holds over a sequence
+    /// its rows are not on is said as any track's empty window is, with the
+    /// sequence the rows are on. The name went where the sequence goes:
+    /// `--modification a` was told the file held 80 rows `on a`, when it held
+    /// m and h on chr1, and the right code over chr2 that they were `on m`.
+    #[test]
+    fn a_selector_the_file_holds_none_of_is_answered_with_the_ones_it_holds() {
+        let calls = concat!(
+            "chr1\t1000\t1001\tm\t3\t+\t1000\t1001\t255,0,0\t3\t0.00\t0\t3\t0\t0\t0\t0\t0\n",
+            "chr1\t1000\t1001\th\t3\t+\t1000\t1001\t255,0,0\t3\t0.00\t0\t3\t0\t0\t0\t0\t0\n",
+            "chr1\t1020\t1021\tm\t30\t+\t1020\t1021\t255,0,0\t30\t13.33\t4\t26\t0\t0\t0\t0\t0\n",
+        );
+        let bismark = concat!(
+            "Bismark methylation extractor version v0.24.2\n",
+            "read_0001\t-\tchr1\t1010\tz\n",
+            "read_0001\t+\tchr1\t1030\tZ\n",
+            "read_0002\t+\tchr1\t1012\tX\n",
+        );
+        let domains = concat!(
+            "P00533\tmd5\t1210\tPfam\tPF07714\tProtein tyrosine kinase\t712\t979\t1e-70\tT\t01-01-2026\n",
+            "P00533\tmd5\t1210\tPANTHER\tPTHR24416\tTyrosine kinase\t700\t990\t1e-50\tT\t01-01-2026\n",
+        );
+        let held = [
+            ("calls.bed", calls),
+            ("bismark.txt", bismark),
+            ("ipr.tsv", domains),
+        ];
+        for (line, said) in [
+            (
+                "chr1:900-1900 --methylation calls.bed --modification a",
+                "--methylation calls.bed has no modification called a; it has h, m",
+            ),
+            (
+                "chr1:1000-1110 --bisulfite bismark.txt --context CHH",
+                "--bisulfite bismark.txt has no context called CHH; it has CHG, CpG",
+            ),
+            (
+                "P00533:1-1,210 --domains ipr.tsv --analysis Gene3D",
+                "--domains ipr.tsv has no analysis called Gene3D; it has PANTHER, Pfam",
+            ),
+            (
+                "chr2:1-100 --methylation calls.bed --modification m",
+                "--methylation calls.bed: no modified bases in chr2:1-100, though the file \
+                 holds 3 on chr1, from 1,000 to 1,021",
+            ),
+            (
+                "chr2:1000-1110 --bisulfite bismark.txt --context CpG",
+                "--bisulfite bismark.txt: no methylation calls in chr2:1000-1110, though the \
+                 file holds 3 on chr1, from 1,010 to 1,030",
+            ),
+        ] {
+            let (drawn, _) = drawn_noting(line, &held);
+            assert_eq!(drawn.unwrap_err().to_string(), said, "{line}");
+        }
+        for line in [
+            "chr1:900-1900 --methylation calls.bed --modification m",
+            "chr1:1000-1110 --bisulfite bismark.txt --context CpG",
+            "P00533:1-1,210 --domains ipr.tsv --analysis Pfam",
+        ] {
+            assert!(drawn_noting(line, &held).0.is_ok(), "{line}");
+        }
     }
 
     /// A window whose every position went unmeasured was refused as holding
@@ -11462,6 +12519,135 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
         );
     }
 
+    /// A p-value BOLT-LMM writes past what a double holds is drawn as high as
+    /// it is, and one of 0, which has no logarithm, is said to be drawn at the
+    /// floor, over a place and across the genome.
+    #[test]
+    fn a_p_value_of_nought_is_said_and_one_past_a_double_is_drawn_as_written() {
+        let mut held = Held::new();
+        held.insert(
+            "tiny.tsv",
+            "CHR\tBP\tP\n1\t100\t1e-300\n1\t200\t3.9e-400\n1\t300\t2.1e-1234\n1\t400\t0.5\n",
+        );
+        held.insert(
+            "zero.tsv",
+            "CHR\tBP\tP\n1\t100\t0\n1\t200\t0\n1\t300\t1e-5\n",
+        );
+        let svg = build_files(
+            &invocation("1:1-500 --manhattan tiny.tsv"),
+            &mut held,
+            |_, _| None,
+        )
+        .unwrap();
+        let heights: Vec<f64> = svg
+            .split("<circle cx=\"")
+            .skip(1)
+            .filter_map(|piece| piece.split_once("cy=\"")?.1.split_once('"')?.0.parse().ok())
+            .collect();
+        assert_eq!(heights.len(), 4, "{svg}");
+        assert!(
+            heights[2] < heights[1] && heights[1] < heights[0],
+            "the strongest hit is the highest: {heights:?}"
+        );
+        assert!(held.notes.is_empty(), "{:?}", held.notes);
+        let said = "zero.tsv: 2 tests have a p-value of 0, which has no logarithm, and are \
+                    drawn at -log10 p 307.65, as high as a double reaches";
+        for line in ["1:1-500 --manhattan zero.tsv", "--manhattan zero.tsv"] {
+            held.notes.clear();
+            build_files(&invocation(line), &mut held, |_, _| None).unwrap();
+            assert_eq!(held.notes, [said], "{line}");
+        }
+    }
+
+    /// A scan's axis is titled by what its header calls the values: REGENIE's
+    /// LOG10P is -log10 p, as a PLINK scan's p-values are once drawn, over a
+    /// place and across a genome, and an FST is an FST. Only a column of
+    /// p-values was titled, and the gutter said the file's name alone.
+    #[test]
+    fn a_scan_is_titled_by_what_its_header_calls_its_values() {
+        let mut held = Held::new();
+        held.insert(
+            "step2.regenie",
+            "CHROM GENPOS ID ALLELE0 ALLELE1 A1FREQ N TEST BETA SE CHISQ LOG10P EXTRA\n\
+             1 150 rs1 A G 0.1 900 ADD 0.1 0.01 3.2 7.5 NA\n\
+             1 480 rs2 A G 0.1 900 ADD 0.1 0.01 3.2 0.5 NA\n",
+        );
+        held.insert(
+            "plink.assoc",
+            "CHR SNP BP A1 P\n1 rs1 150 A 3e-8\n1 rs2 480 A 0.3\n",
+        );
+        held.insert("fst.tsv", "chrom\tpos\tFST\n1\t150\t0.52\n1\t480\t0.08\n");
+        held.insert("bare.tsv", "1\t150\t3.5\n1\t480\t0.5\n");
+        let titles = |held: &mut Held, line: &str| -> Vec<String> {
+            let svg = build_files(&invocation(line), held, |_, _| None).unwrap();
+            svg.split("<text")
+                .skip(1)
+                .filter(|text| text.contains("font-size=\"10.5\" text-anchor=\"end\">"))
+                .filter_map(|text| {
+                    text.split_once('>')?
+                        .1
+                        .split_once('<')
+                        .map(|(t, _)| t.to_string())
+                })
+                .filter(|text| text.parse::<f64>().is_err())
+                .collect()
+        };
+        for place in ["1:1-600 ", ""] {
+            for (file, title) in [
+                ("step2.regenie", "-log10 p"),
+                ("plink.assoc", "-log10 p"),
+                ("--manhattan fst.tsv", "FST"),
+            ] {
+                let line = format!("{place}{file}");
+                assert_eq!(titles(&mut held, &line), [title], "{line}");
+            }
+        }
+        assert!(titles(&mut held, "1:1-600 --manhattan bare.tsv").is_empty());
+        // Two scans of one quantity, from two tools, share a ceiling.
+        let shared = build_files(
+            &invocation("1:1-600 step2.regenie plink.assoc --same-scale"),
+            &mut held,
+            |_, _| None,
+        )
+        .unwrap();
+        assert!(shared.contains(">-log10 p</text>"), "{shared}");
+    }
+
+    /// PLINK 2 given covariates and named on its own: each variant's own
+    /// test is drawn, and what was left out is said, over a place and across
+    /// the genome. Every covariate's row was a genome-wide hit.
+    #[test]
+    fn a_scan_of_several_tests_says_which_it_draws_and_which_it_leaves_out() {
+        let mut held = Held::new();
+        held.insert(
+            "covar.PHENO1.glm.linear",
+            "#CHROM\tPOS\tID\tREF\tALT\tA1\tTEST\tOBS_CT\tBETA\tSE\tT_STAT\tP\n\
+             1\t1000\trs1\tA\tG\tG\tADD\t900\t0.01\t0.1\t0.1\t0.9\n\
+             1\t1000\trs1\tA\tG\tG\tAGE\t900\t0.5\t0.01\t50\t1e-40\n\
+             1\t1000\trs1\tA\tG\tG\tPC1\t900\t0.3\t0.01\t30\t1e-20\n\
+             1\t2000\trs2\tA\tG\tG\tADD\t900\t0.02\t0.1\t0.2\t0.8\n\
+             1\t2000\trs2\tA\tG\tG\tAGE\t900\t0.5\t0.01\t50\t1e-40\n\
+             1\t2000\trs2\tA\tG\tG\tPC1\t900\t0.3\t0.01\t30\t1e-20\n",
+        );
+        for line in [
+            "1:1-3000 covar.PHENO1.glm.linear --threshold genome-wide",
+            "covar.PHENO1.glm.linear --threshold genome-wide",
+        ] {
+            held.notes.clear();
+            let svg = build_files(&invocation(line), &mut held, |_, _| None).unwrap();
+            assert_eq!(svg.matches("<circle").count(), 2, "{line}: {svg}");
+            assert!(!svg.contains("<polygon"), "{line}: no hit: {svg}");
+            assert_eq!(
+                held.notes,
+                [
+                    "covar.PHENO1.glm.linear: its ADD test is drawn, and its rows testing AGE and \
+                  PC1 are left out"
+                ],
+                "{line}"
+            );
+        }
+    }
+
     #[test]
     fn a_file_that_is_not_text_is_known_by_its_first_bytes() {
         let path = |name: &str| Some(Path::new(name).to_path_buf());
@@ -11637,9 +12823,13 @@ ACGTACGTAAGTACGTACGTACGTACGTACGT
             assert!(error.contains(advice), "{text}: {error}");
             assert!(!error.contains("<("), "{text}: {error}");
         }
-        // A pipe has no name to write a command in place of.
+        // A pipe has no name to write a command in place of, and a BAM piped
+        // in is asked for by its name, or for the reads samtools writes.
         let error = refused("chr1:1-5000 --pileup -", Binary::Bam);
-        assert!(error.contains("pipe it through the tool"), "{error}");
+        assert!(
+            error.ends_with("name the file instead, or pipe in the reads samtools view -h writes"),
+            "{error}"
+        );
     }
 
     /// A Windows build offers a pipe into `-`, which every Windows shell has,
@@ -11957,6 +13147,122 @@ chr2\t300\t.\tA\tG\t.\t.\t.
         build_files(&invocation, &mut Disk::default(), |_, _| None)
     }
 
+    /// A file named on its own whose name says nothing karyon knows is a
+    /// file, and is answered as a `.tsv` is, asking for its track, on disk and
+    /// held alike. It was looked up as a gene, and the answer said to add the
+    /// annotation that names it. A word that is no file is still no gene and
+    /// no sequence, and a directory is no file.
+    #[test]
+    fn a_file_named_as_a_place_is_asked_for_its_track() {
+        let dir = Scratch::new("unplaced");
+        let cov = dir.write("sample.cov", b"chr1\t0\t100\t12\n");
+        let peaks = dir.write(
+            "p.narrowPeak",
+            b"chr1\t10\t90\tpeak1\t0\t.\t5\t-1\t-1\t40\n",
+        );
+        let depth = dir.write("depth.bedgraph", b"chr1\t0\t100\t12\n");
+        let said = |path: &str| {
+            format!(
+                "{path}: its name does not say what it holds; put its track before it, as \
+                 --matrix {path} or --manhattan {path}, or give it to a track as --traits {path}"
+            )
+        };
+        for (line, path) in [
+            (format!("chr1:1-100 {cov}"), &cov),
+            (format!("chr1:1-100 {depth} {peaks}"), &peaks),
+            (cov.clone(), &cov),
+        ] {
+            let error = drawn_from_disk(&line).unwrap_err();
+            assert_eq!(error.to_string(), said(path), "{line}");
+        }
+        let mut held = Held::new();
+        held.insert("p.narrowPeak", "chr1\t10\t90\tpeak1\n");
+        held.insert("depth.bedgraph", "chr1\t0\t100\t12\n");
+        let error = held_figure(&mut held, "chr1:1-100 depth.bedgraph p.narrowPeak").unwrap_err();
+        assert_eq!(error.to_string(), said("p.narrowPeak"));
+        // A word that names no file, or names a directory, is a place still.
+        for word in ["rpoX".to_string(), dir.0.display().to_string()] {
+            let error = drawn_from_disk(&format!("chr1:1-100 {depth} {word}")).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .starts_with(&format!("no gene and no sequence is called {word}")),
+                "{error}"
+            );
+        }
+    }
+
+    /// A BAM piped in is answered as a BCF piped in is: karyon reads it named,
+    /// and a pipe takes the text of it the track reads. It was told karyon
+    /// reads text, and to pipe it through the tool that writes it as text,
+    /// and samtools view -h, done for --coverage, was refused as a line of
+    /// eleven columns.
+    #[test]
+    fn a_bam_piped_in_is_asked_for_by_name_or_as_the_text_its_track_reads() {
+        for (line, track, piped) in [
+            (
+                "chr1:1-1000 --coverage -",
+                "coverage",
+                "the depth samtools depth -a writes",
+            ),
+            (
+                "chr1:1-1000 --pileup -",
+                "pileup",
+                "the reads samtools view -h writes",
+            ),
+            (
+                "chr1:1-1000 --split-reads -",
+                "split-reads",
+                "the reads samtools view -h writes",
+            ),
+        ] {
+            let error = build(&invocation(line), |_| {
+                Err(io::Error::new(io::ErrorKind::InvalidData, Binary::Bam))
+            })
+            .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "--{track} standard input: the file is BAM, which karyon reads from a file \
+                     named on the command line and not from a pipe; name the file instead, or \
+                     pipe in {piped}"
+                ),
+                "{line}"
+            );
+        }
+        let error = build(&invocation("chr1:1-1000 --coverage -"), |_| {
+            Err(io::Error::new(io::ErrorKind::InvalidData, Binary::Cram))
+        })
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "--coverage standard input: the file is CRAM, and karyon reads text; pipe in the \
+             depth samtools depth -a writes"
+        );
+    }
+
+    /// `--format` after a BAM is refused, as after a bigWig: it says what the
+    /// columns of a text file are, and was passed over, the depth drawn the
+    /// same whichever format it named.
+    #[test]
+    fn a_format_after_a_bam_is_refused_as_after_a_bigwig() {
+        let dir = Scratch::new("bam-format");
+        let bam = dir.write("tiny.bam", &crate::read::bam::fixture::BAM);
+        dir.write("tiny.bam.bai", &crate::read::bam::fixture::BAI);
+        for format in ["bedgraph", "depth", "values"] {
+            let error = drawn_from_disk(&format!("chr1:10-35 --coverage {bam} --format {format}"))
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "--coverage {bam}: --format says what the columns of a text file are, and \
+                     the file is BAM, which says what it holds itself"
+                )
+            );
+        }
+        assert!(drawn_from_disk(&format!("chr1:10-35 --coverage {bam}")).is_ok());
+    }
+
     /// A BAM was refused, with the samtools command to pipe it through; it is
     /// read as it is now, a window at a time through the index beside it.
     #[test]
@@ -12012,7 +13318,7 @@ chr2\t300\t.\tA\tG\t.\t.\t.
             fs::remove_file(&index).unwrap();
         }
         dir.write("tiny.bam.bai", b"not an index");
-        assert!(bam_window(&mut disk, &source, &region).is_err());
+        assert!(disk.reads(&source, &region).is_err());
     }
 
     /// Files held in memory draw what the same files on disk draw: a BAM a
@@ -12518,6 +13824,122 @@ chr2\t300\t.\tA\tG\t.\t.\t.
         (drawn, files.notes)
     }
 
+    /// A place written for a figure drawn over none is let go, as it always
+    /// was, and said: `chr1:1-100 tree.nwk` drew the bytes `tree.nwk` drew,
+    /// with nothing said of the place.
+    #[test]
+    fn a_place_over_a_figure_drawn_over_none_is_said_to_be_left_out() {
+        let held = [
+            ("t.nwk", "((A:0.1,B:0.2):0.3,(C:0.15,D:0.05):0.2);"),
+            ("aln.fa", ">A\nACGT\n>B\nACTT\n>C\nAGTT\n>D\nACGA\n"),
+        ];
+        for line in ["chr1:1-100 t.nwk", "chr1:1-100 --snps aln.fa --tree t.nwk"] {
+            let (placed, notes) = drawn_noting(line, &held);
+            let alone = line.trim_start_matches("chr1:1-100 ");
+            let (unplaced, none) = drawn_noting(alone, &held);
+            assert_eq!(placed.unwrap(), unplaced.unwrap(), "{line}");
+            assert!(none.is_empty(), "{alone}: {none:?}");
+            assert_eq!(
+                notes,
+                [
+                    "chr1:1-100 is left out, since nothing in this figure is drawn over a place: \
+                     a phylogeny's x is a branch length, and a panel of variable sites' a site \
+                     index"
+                ],
+                "{line}"
+            );
+        }
+    }
+
+    /// A figure whose names and strips leave its data a sliver says how much,
+    /// and the width it names gives the data room.
+    #[test]
+    fn data_left_no_width_is_said_with_a_width_that_gives_it_room() {
+        let held = [
+            ("d.bg", "chr1\t0\t100\t5\n"),
+            (
+                "m.tsv",
+                "chrom\tstart\tend\ta_long_sample_name\tanother_long_name\nchr1\t0\t50\t2\t3\nchr1\t50\t100\t4\t1\n",
+            ),
+        ];
+        let line = "chr1:1-100 --heatmap m.tsv --label a_long_label_for_it --width";
+        let (drawn, notes) = drawn_noting(&format!("{line} 240"), &held);
+        drawn.unwrap();
+        let [note] = &notes[..] else {
+            panic!("{notes:?}")
+        };
+        let (left, wider) = note.split_once("; --width ").unwrap();
+        assert!(
+            left.starts_with("what is drawn beside the tracks leaves them ")
+                && left.ends_with(" of the figure's 240 pixels"),
+            "{note}"
+        );
+        let width = wider.strip_suffix(" gives them room").unwrap();
+        let args: Vec<String> = format!("{line} {width}")
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let Request::Draw(invocation) = parse(&args).unwrap() else {
+            unreachable!("a figure")
+        };
+        let mut files = Held::new();
+        for (name, text) in held {
+            files.insert(name, text);
+        }
+        let built =
+            build_figure(&invocation, &mut files, |_, _| None, Theme::light(), None).unwrap();
+        let data = built.figure.px_per_bp() * built.figure.region().len() as f64;
+        assert!(data > 2.0 * CRAMPED, "{note}: {data}");
+        assert_eq!(files.notes, [""; 0]);
+        // Said of no figure that has room, nor of one with nothing beside it.
+        for line in [format!("{line} 900"), "chr1:1-100 d.bg --width 240".into()] {
+            assert_eq!(drawn_noting(&line, &held).1, [""; 0], "{line}");
+        }
+    }
+
+    /// A width too narrow for the figure is raised to the narrowest it can
+    /// be drawn at, and says so: `--width 100` drew a figure 168 pixels wide,
+    /// and a circle 108, with nothing said.
+    #[test]
+    fn a_width_too_narrow_for_the_figure_says_how_wide_it_is_drawn() {
+        let said = |svg: &str, asked: &str| {
+            let drawn = svg
+                .split_once("width=\"")
+                .and_then(|(_, rest)| rest.split_once('"'))
+                .map(|(width, _)| width.parse::<f64>().unwrap())
+                .unwrap();
+            format!(
+                "--width {asked} is narrower than this figure can be drawn, so it is drawn {} \
+                 pixels wide, the narrowest that holds its margins, its names and its tracks",
+                drawn.ceil()
+            )
+        };
+        let held = [
+            ("d.bg", "chr1\t0\t100\t5\n"),
+            (
+                "p.gff3",
+                "##gff-version 3\n##sequence-region p 1 6200\np\t.\tgene\t1\t300\t.\t+\t.\tID=g\n",
+            ),
+        ];
+        for (line, asked) in [
+            ("chr1:1-100 d.bg --width 100", "100"),
+            ("chr1:1-100 d.bg --width 0.5", "0.5"),
+            ("p --circular p.gff3 --width 100", "100"),
+        ] {
+            let (svg, notes) = drawn_noting(line, &held);
+            let svg = svg.unwrap();
+            assert_eq!(notes, [said(&svg, asked)], "{line}");
+        }
+        for line in [
+            "chr1:1-100 d.bg --width 400",
+            "p --circular p.gff3 --width 400",
+        ] {
+            let (svg, notes) = drawn_noting(line, &held);
+            assert!(svg.unwrap().starts_with("<svg"), "{line}");
+            assert!(notes.is_empty(), "{line}: {notes:?}");
+        }
+    }
+
     /// A threshold with no style draws no support, and the command that ran
     /// said nothing of it.
     #[test]
@@ -12800,6 +14222,26 @@ chr2\t300\t.\tA\tG\t.\t.\t.
         let held = [("b.csv", "site,omega,posterior\n1,0.3,0.1\n2,4.0,0.97\n")];
         let (svg, _) = drawn_noting("--selection b.csv --threshold 0.95", &held);
         assert!(svg.unwrap().contains("PP ≥ 0.95"));
+        // MEME's own table, which was refused as naming no rates, is drawn
+        // by its evidence and its classes, and with no strip of ratios,
+        // since it gives a site none.
+        let held = [(
+            "meme.csv",
+            "alpha,beta-,p-,beta+,p+,LRT,p-value\n1.2,0.3,0.9,5.0,0.1,4.5,0.04\n\
+             0.8,0.4,1.0,0.4,0.0,0.0,1.0\n",
+        )];
+        let (svg, _) = drawn_noting("--selection meme.csv", &held);
+        let svg = svg.unwrap();
+        assert!(svg.contains("positive class weight 0.1"), "{svg}");
+        assert!(!svg.contains(">ω 1</text>"), "{svg}");
+        let (fel, _) = drawn_noting(
+            "--selection fel.csv",
+            &[(
+                "fel.csv",
+                "site,alpha,beta,p-value\n1,1.0,0.2,0.8\n2,0.5,3.0,0.01\n",
+            )],
+        );
+        assert!(fel.unwrap().contains(">ω 1</text>"));
     }
 
     /// The basecaller's record of the read drawn puts each base it called
@@ -13007,6 +14449,195 @@ chr2\t300\t.\tA\tG\t.\t.\t.
         assert_eq!(svg, flag.unwrap());
     }
 
+    /// A rate of `NA` says the map measured nothing over its stretch, as the
+    /// guide says, and so does a stretch before its first position or past
+    /// its last. Each was drawn at nought, a figure the same as a map of a
+    /// rate of 0 there, where the line a scan carries over it breaks.
+    #[test]
+    fn a_rate_the_map_does_not_give_is_a_gap_in_the_line() {
+        let map = |rate: &str| {
+            format!(
+                "Chromosome\tPosition(bp)\tRate(cM/Mb)\tMap(cM)\n\
+                 chr1\t1000\t0.5\t0\nchr1\t2000\t2.0\t0.0005\n\
+                 chr1\t3000\t{rate}\t0.0025\nchr1\t4000\t1.0\t0.003\n"
+            )
+        };
+        let drawn = |rate: &str| {
+            let text = map(rate);
+            let held = [("genetic_map_chr1.txt", text.as_str())];
+            let (svg, _) = drawn_noting("chr1:1-5000 genetic_map_chr1.txt --label g", &held);
+            crate::track::polylines(&svg.unwrap())
+        };
+        let (missing, nought) = (drawn("NA"), drawn("0"));
+        // From 1,000 to 3,000, then the last position alone: broken at the
+        // stretch with no rate, where a rate of 0 runs on through it.
+        assert_eq!(missing.len(), 2, "{missing:?}");
+        assert_eq!(nought.len(), 1, "{nought:?}");
+        assert!(missing[0].last().unwrap().0 < nought[0].last().unwrap().0);
+        // Neither starts before the map's first position, at the left edge.
+        let first = |lines: &[Vec<(f64, f64)>]| lines[0][0].0;
+        assert_eq!(first(&missing), first(&nought));
+        assert!(first(&missing) > 200.0, "{missing:?}");
+    }
+
+    /// A file a track reads beside its own came in with a flag of its own,
+    /// and a refusal of it names that flag, as `--against` already did. Each
+    /// was named by the track's: `--tree s.tsv`, `--manhattan bad.ld`, a
+    /// flag that reads no such file.
+    #[test]
+    fn a_second_file_is_named_by_the_flag_that_brought_it() {
+        let refused =
+            |line: &str, held: &[(&str, &str)]| drawn_from(line, held).unwrap_err().to_string();
+        let tree = ("t.nwk", "((A:1,B:1):1,(C:1,D:1):1);");
+        let twice = ("s.tsv", "sample\tlineage\nA\tL1\nA\tL2\n");
+        assert_eq!(
+            refused("--tree t.nwk --traits s.tsv", &[tree, twice]),
+            "--traits s.tsv: line 3: \"A\" is named twice"
+        );
+        let other = ("o.tsv", "sample\tlineage\nA\tL1\n");
+        let error = refused("--tree t.nwk --traits o.tsv --columns host", &[tree, other]);
+        assert!(
+            error.starts_with("--traits o.tsv has no column called host"),
+            "{error}"
+        );
+        let scan = (
+            "gwas.assoc",
+            " CHR SNP BP P\n 1 rs1 700100 0.01\n 1 rs2 700200 1e-6\n",
+        );
+        let ld = ("bad.ld", "BP_A\tBP_B\tR2\n0\t5\t0.5\n");
+        let error = refused(
+            "1:700000-800000 --manhattan gwas.assoc --ld bad.ld",
+            &[scan, ld],
+        );
+        assert!(error.starts_with("--ld bad.ld: line 2:"), "{error}");
+        let map = (
+            "map.txt",
+            "Chromosome\tPosition(bp)\tRate(cM/Mb)\tMap(cM)\n1\t0\t0.5\t0\n",
+        );
+        let error = refused(
+            "1:700000-800000 --manhattan gwas.assoc --with-recombination map.txt",
+            &[scan, map],
+        );
+        assert!(
+            error.starts_with("--with-recombination map.txt: line 2:"),
+            "{error}"
+        );
+        let loci = (
+            "loci.bed",
+            "g1\t100\t900\tdnaA\t0\t+\ng2\t150\t950\tA1\t0\t+\n",
+        );
+        let links = ("links.tsv", "dnaA\n");
+        let error = refused(
+            "locus:1-2500 --loci loci.bed --links links.tsv",
+            &[loci, links],
+        );
+        assert!(error.starts_with("--links links.tsv: line 1:"), "{error}");
+    }
+
+    /// GRCh38's analysis set has hundreds of contigs whose names end as one
+    /// position does, `HLA-A*01:01:01:01`. Such a name was refused before any
+    /// file was read, as one position of a sequence called `HLA-A*01:01:01`,
+    /// which no file has. A word a file names is that place; one no file
+    /// names is still answered with a span around the position it writes.
+    #[test]
+    fn a_sequence_named_like_one_position_is_drawn_whole() {
+        let fasta = format!(">HLA-A*01:01:01:01\n{}\n", "ACGT".repeat(15));
+        let held = [("hla.fa", fasta.as_str())];
+        let svg = drawn_from("HLA-A*01:01:01:01 hla.fa", &held).unwrap();
+        assert!(
+            svg.contains("<title id=\"karyon-title\">HLA-A*01:01:01:01:1-60</title>"),
+            "{svg}"
+        );
+        let circle = drawn_from("HLA-A*01:01:01:01 --circular hla.fa", &held);
+        assert!(circle.is_ok(), "{circle:?}");
+        // A name no file has is answered with the names the files do have,
+        // and not with a span on a sequence no file has either.
+        let other = drawn_from("HLA-A*01:01:01:02 hla.fa", &held).unwrap_err();
+        assert!(matches!(other, BuildError::Nowhere { .. }), "{other:?}");
+        assert!(other.to_string().contains("HLA-A*01:01:01:01"), "{other}");
+        assert!(!other.to_string().contains("HLA-A*01:01:01:1-"), "{other}");
+        let held = [("r.fa", ">chr1\nACGTACGTAC\n")];
+        let error = drawn_from("chr1:150 r.fa", &held).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                BuildError::Placeless(crate::cli::args::ArgError::OnePosition { .. })
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("such as chr1:1-350 around it"));
+    }
+
+    /// A sample with no usual depth, as one that lost the plasmid of a
+    /// window, has nothing for `--relative` to divide by. Its cells are
+    /// missing and the figure says why; left raw, its depth of 5 was a gain
+    /// of 5× and the end of the ramp the others are read on.
+    #[test]
+    fn a_sample_with_no_usual_depth_is_missing_from_a_relative_heatmap() {
+        let depths = "chrom\tstart\tend\tA\tB\nc1\t0\t100\t10\t0\n\
+                      c1\t100\t200\t10\t0\nc1\t200\t300\t20\t0\nc1\t300\t400\t0\t5\n";
+        let alone = "chrom\tstart\tend\tA\nc1\t0\t100\t10\n\
+                     c1\t100\t200\t10\nc1\t200\t300\t20\nc1\t300\t400\t0\n";
+        let none = "chrom\tstart\tend\tB\nc1\t0\t100\t0\nc1\t100\t200\t0\n\
+                    c1\t200\t300\t5\n";
+        let held = [("d.tsv", depths), ("a.tsv", alone), ("b.tsv", none)];
+        let (svg, notes) = drawn_noting("c1:1-400 --heatmap d.tsv --relative", &held);
+        let svg = svg.unwrap();
+        let said = "B has no median above 0 to be read against, and is drawn as missing";
+        assert_eq!(notes, [said]);
+        assert!(svg.contains(&format!(">{said}</text>")), "{svg}");
+        assert!(svg.contains("B, 0 of 4 windows called"), "{svg}");
+        assert!(svg.contains(">missing</text>"), "{svg}");
+        // A is read on the ramp it is read on alone.
+        let by_itself = drawn_from("c1:1-400 --heatmap a.tsv --relative", &held).unwrap();
+        for end in [">0×</text>", ">1×</text>", ">2×</text>"] {
+            assert!(svg.contains(end) && by_itself.contains(end), "{end}: {svg}");
+        }
+        assert!(!svg.contains(">5×</text>"), "{svg}");
+        let refused = drawn_from("c1:1-400 --heatmap b.tsv --relative", &held).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "--heatmap b.tsv: no sample has a median above 0 for --relative to divide by"
+        );
+    }
+
+    /// A sequence the files name, a colon and no span is a locus written
+    /// wrong, and was told to rename the sequence to it. One on a sequence no
+    /// file names is answered with the ones they do, and offered no rename.
+    #[test]
+    fn a_locus_whose_span_is_written_some_other_way_is_told_how() {
+        let held = [("d.bedgraph", "NC_1.3\t0\t10000\t4\n")];
+        for word in [
+            "NC_1.3:7.5-7.6",
+            "NC_1.3:7610..7630",
+            "NC_1.3:7610\u{2013}7630",
+            "NC_1.3:7,610-7,630:+",
+            "NC_1.3:geneA",
+            "NC_1.3:",
+        ] {
+            let said = drawn_from(&format!("{word} d.bedgraph"), &held)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                said,
+                format!(
+                    "invalid locus {word:?}: after NC_1.3 comes a span in bases counted from \
+                     1, as NC_1.3:1,001-2,000"
+                )
+            );
+        }
+        for word in ["chr9:7610..7630", "chr9:7610"] {
+            let said = drawn_from(&format!("{word} d.bedgraph"), &held)
+                .unwrap_err()
+                .to_string();
+            assert!(said.contains("names the sequence NC_1.3"), "{said}");
+            assert!(!said.contains("--rename"), "{said}");
+        }
+        // A name with a colon in it that some file gives is that place.
+        let named = [("d.bedgraph", "NC_1.3\t0\t9\t4\nNC_1.3:x\t0\t9\t4\n")];
+        assert!(drawn_from("NC_1.3:x d.bedgraph", &named).is_ok());
+    }
+
     /// A table of windows is a heatmap of its samples, and read against each
     /// sample's own median it shows what changed rather than who was
     /// sequenced deeper.
@@ -13049,6 +14680,25 @@ chr2\t300\t.\tA\tG\t.\t.\t.
             centred.contains(">-1</text>") && centred.contains(">2</text>"),
             "{centred}"
         );
+    }
+
+    /// Pairs that all lie elsewhere on the sequence are none in the window,
+    /// and are refused as a VCF with no calls there is: the band was drawn
+    /// empty and nothing said so.
+    #[test]
+    fn a_window_no_pair_reaches_is_refused_rather_than_drawn_empty() {
+        let pairs = "chr1\t100\t110\tchr1\t300\t310\tloop1\t5\n\
+                     chr1\t200\t210\tchr1\t450\t460\tloop2\t10\n";
+        let held = [("a.bedpe", pairs)];
+        let error = drawn_from("chr1:600-700 --pairs a.bedpe", &held).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "--pairs a.bedpe: no pairs in chr1:600-700, though the file holds 2 on chr1, \
+             from 100 to 460"
+        );
+        // One place in the window is not a pair in it.
+        drawn_from("chr1:101-250 --pairs a.bedpe", &held).unwrap_err();
+        drawn_from("chr1:101-310 --pairs a.bedpe", &held).unwrap();
     }
 
     /// Linkage is a triangle and a few pairs are arcs, unless told; an r² is
@@ -13247,10 +14897,64 @@ chr2\t300\t.\tA\tG\t.\t.\t.
             let (_, notes) = drawn_noting(line, &held);
             assert!(notes.is_empty(), "{line}: {notes:?}");
         }
+        // Whatever the file is called: mosdepth's depth in windows is a `.bed`,
+        // and was told it stopped short where a bedGraph of the same rows was
+        // not.
+        let held = [("w.regions.bed", windows.as_str())];
+        let (_, notes) = drawn_noting("NC_1 w.regions.bed", &held);
+        assert!(notes.is_empty(), "{notes:?}");
         // Runs of one depth have no one width, and a short last run is no end.
         let runs = "NC_1\t0\t120\t5\nNC_1\t120\t130\t9\nNC_1\t130\t400\t5\nNC_1\t400\t410\t2\n";
         let (_, notes) = drawn_noting("NC_1 runs.bedgraph", &[("runs.bedgraph", runs)]);
         assert!(notes[0].starts_with("NC_1 is drawn to 410"), "{notes:?}");
+    }
+
+    /// A sequence no file gives the length of is as long as the rows reach,
+    /// and each row reaches its own end: a GFF3's fifth column, a structural
+    /// call's `END`, the second place of a pair. Each was cut at the last
+    /// row's start, so the last gene of a GFF3 was its name with no arrow,
+    /// and an inversion from 20,000 to 90,000 was not drawn at all; a depth
+    /// was taken for a position.
+    #[test]
+    fn a_whole_sequence_reaches_the_end_of_its_last_row() {
+        let reach = |line: &str, held: &[(&str, &str)]| {
+            let (svg, notes) = drawn_noting(line, held);
+            (locus_of(&svg.unwrap()), notes)
+        };
+        let gff = "##gff-version 3\n\
+                   NC_1\tsrc\tgene\t759807\t763325\t.\t+\t.\tID=rpoB;Name=rpoB\n\
+                   NC_1\tsrc\tgene\t763370\t767320\t.\t+\t.\tID=rpoC;Name=rpoC\n";
+        let (locus, notes) = reach("NC_1 genes.gff3", &[("genes.gff3", gff)]);
+        assert_eq!(locus, "NC_1:1-767320");
+        assert!(
+            notes[0].starts_with("NC_1 is drawn to 767,320"),
+            "{notes:?}"
+        );
+        let bed = "NC_1\t759806\t763325\trpoB\t0\t+\nNC_1\t763369\t767320\trpoC\t0\t+\n";
+        assert_eq!(reach("NC_1 genes.bed", &[("genes.bed", bed)]).0, locus);
+        let sv = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+                  chrS\t1000\tsv1\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=50000\n\
+                  chrS\t20000\tsv2\tN\t<INV>\t60\tPASS\tSVTYPE=INV;END=90000\n";
+        let (svg, _) = drawn_noting("chrS --structural sv.vcf", &[("sv.vcf", sv)]);
+        let svg = svg.unwrap();
+        assert_eq!(locus_of(&svg), "chrS:1-90000");
+        assert!(
+            svg.contains("<title>inversion, 20,001 to 90,000</title>"),
+            "{svg}"
+        );
+        let ld = " CHR_A BP_A SNP_A CHR_B BP_B SNP_B R2\n\
+                  NC_1 759943 v1 NC_1 759947 v2 0.8438\n\
+                  NC_1 763012 v35 NC_1 763031 v36 0.8896\n";
+        assert_eq!(
+            reach("NC_1 --pairs linkage.ld", &[("linkage.ld", ld)]).0,
+            "NC_1:1-763031"
+        );
+        // samtools depth's third column is a depth, and no position.
+        let depth = "NC_1\t100\t5000\nNC_1\t101\t4999\n";
+        assert_eq!(
+            reach("NC_1 --coverage d.txt", &[("d.txt", depth)]).0,
+            "NC_1:1-101"
+        );
     }
 
     /// PLINK writes 1 for the chromosome a FASTA calls NC_1, and every file
@@ -14083,11 +15787,14 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         let alone = drawn_from("genes.bed", &[("genes.bed", genes)]).unwrap_err();
         assert!(matches!(
             alone,
-            BuildError::Placeless(crate::cli::args::ArgError::NoRegion)
+            BuildError::Placeless(crate::cli::args::ArgError::PlaceFirst { flag: None, .. })
         ));
-        assert_eq!(
-            alone.to_string(),
-            crate::cli::args::ArgError::NoRegion.to_string()
+        assert!(
+            alone.to_string().starts_with(
+                "genes.bed is drawn over a place, and the first argument is the place: karyon \
+                 chr1 genes.bed draws"
+            ),
+            "{alone}"
         );
         let table = "CHR\tBP\tP\n1\t100\t0.5\n";
         let beside = drawn_from(
@@ -14201,6 +15908,121 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         assert!(said.contains("is on 4"), "{said}");
     }
 
+    /// A figure along one sequence has no mark for a breakend whose mate is
+    /// on another, a split read or a pair that reaches one, or a call of a
+    /// class with no glyph. It says under the band how many it left out, and
+    /// where the window holds nothing else the refusal says what it does
+    /// hold, which blamed the region for records inside it. A panel says it
+    /// in the band, and one with no call at all says that.
+    #[test]
+    fn what_joins_another_sequence_is_said_and_not_dropped() {
+        let sam = |name: &str, tag: &str| {
+            format!("{name}\t0\tchr1\t701\t60\t50M50S\t*\t0\t0\t*\t*\tSA:Z:{tag},+,50S50M,60,0;\n")
+        };
+        let (own, other) = (sam("m1", "chr1,300"), sam("m2", "chr2,300"));
+        let both = format!("{own}{other}");
+        let mate = "chr1\t900\tb\tN\tN[chr2:500[\t9\tPASS\tSVTYPE=BND\n";
+        let class = "chr1\t950\tc\tN\t<CNV>\t9\tPASS\tSVTYPE=CNV;END=990\n";
+        let calls = format!("{mate}{class}");
+        let drawn = format!("chr1\t100\td\tN\t<DEL>\t9\tPASS\tSVTYPE=DEL;END=300\n{calls}");
+        let pairs = "chr1\t100\t110\tchr1\t300\t310\tl\t5\nchr2\t300\t310\tchr1\t50\t60\tt\t3\n";
+        let linked = "CHR_A BP_A CHR_B BP_B R2\n1 100 1 300 0.5\n1 100 2 300 0.4\n1 5000 2 9 0.4\n";
+        let held = [
+            ("calls.vcf", calls.as_str()),
+            ("drawn.vcf", drawn.as_str()),
+            ("other.sam", other.as_str()),
+            ("both.sam", both.as_str()),
+            ("trans.bedpe", pairs.split_inclusive('\n').nth(1).unwrap()),
+            ("pairs.bedpe", pairs),
+            ("linked.ld", linked),
+        ];
+        for (line, said) in [
+            (
+                "chr1:1-1000 --structural drawn.vcf",
+                "1 breakend joined to chr2 and 1 CNV call are not drawn",
+            ),
+            (
+                "chr1:1-1000 --split-reads both.sam",
+                "1 split read with a piece on chr2 is not drawn",
+            ),
+            (
+                "chr1:1-1000 --pairs pairs.bedpe",
+                "1 pair with one place on chr2 is not drawn",
+            ),
+            (
+                "1:1-1000 --pairs linked.ld",
+                "1 pair with one place on 2 is not drawn",
+            ),
+        ] {
+            let svg = drawn_from(line, &held).unwrap();
+            assert!(svg.contains(&format!(">{said}</text>")), "{line}: {svg}");
+        }
+        for (line, said) in [
+            (
+                "chr1:1-1000 --structural calls.vcf",
+                "--structural calls.vcf: no structural calls to draw in chr1:1-1000, which \
+                 holds 1 breakend joined to chr2 and 1 CNV call",
+            ),
+            (
+                "chr1:1-1000 --split-reads other.sam",
+                "--split-reads other.sam: no split reads to draw in chr1:1-1000, which holds \
+                 1 split read with a piece on chr2",
+            ),
+            (
+                "chr1:1-1000 --pairs trans.bedpe",
+                "--pairs trans.bedpe: no pairs to draw in chr1:1-1000, which holds 1 pair \
+                 with one place on chr2",
+            ),
+            (
+                "chr1:2000-3000 --structural drawn.vcf",
+                "--structural drawn.vcf: no structural calls in chr1:2000-3000, though the \
+                 file holds 3",
+            ),
+        ] {
+            assert_eq!(drawn_from(line, &held).unwrap_err().to_string(), said);
+        }
+        // Of several places, each says what it holds, as long as one of them
+        // has something to draw; with nothing in any, they are refused as one
+        // is on its own.
+        let both = "chr1:1-1000 chr1:2000-3000 --structural calls.vcf";
+        assert_eq!(
+            drawn_from(both, &held).unwrap_err().to_string(),
+            "--structural calls.vcf: no structural calls to draw in chr1:1-1000, which holds 1 \
+             breakend joined to chr2 and 1 CNV call"
+        );
+        let calls = held
+            .iter()
+            .find(|(name, _)| *name == "calls.vcf")
+            .unwrap()
+            .1;
+        let more = format!("{calls}chr1\t5000\td\tN\t<DEL>\t9\tPASS\tSVTYPE=DEL;END=5300\n");
+        let svg = drawn_from(
+            "chr1:1-1000 chr1:2000-3000 chr1:4000-6000 --structural more.vcf",
+            &[("more.vcf", more.as_str())],
+        )
+        .unwrap();
+        for said in [
+            "no structural calls to draw here, only 1 breakend joined to chr2 and 1 CNV call",
+            "no structural calls here",
+        ] {
+            assert_eq!(svg.matches(&format!(">{said}</text>")).count(), 1, "{svg}");
+        }
+    }
+
+    /// The arcs of `--structural` are told apart by colour alone, so the
+    /// figure keys the classes it draws, as the ring of a circle does.
+    #[test]
+    fn structural_calls_are_keyed_by_their_class() {
+        let calls = "chr1\t100\td\tN\t<DEL>\t9\tPASS\tSVTYPE=DEL;END=300\n\
+                     chr1\t400\ti\tN\t<INV>\t9\tPASS\tSVTYPE=INV;END=700\n\
+                     chr1\t5000\tu\tN\t<DUP>\t9\tPASS\tSVTYPE=DUP;END=5700\n";
+        let svg = drawn_from("chr1:1-1000 --structural c.vcf", &[("c.vcf", calls)]).unwrap();
+        for (class, times) in [("deletion", 1), ("inversion", 1), ("duplication", 0)] {
+            let keyed = svg.matches(&format!(">{class}</text>")).count();
+            assert_eq!(keyed, times, "{class}: {svg}");
+        }
+    }
+
     /// Several places are one panel each, the same tracks over each, the
     /// title over them all and the key once under them. A track with nothing
     /// in one place is a band there that says so, where it refused the whole
@@ -14231,6 +16053,49 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         assert_eq!(svg.matches(">T</text>").count(), 1, "the key once: {svg}");
         let alone = drawn_from("katG genes.gff3 calls.vcf", &held).unwrap_err();
         assert!(alone.to_string().contains("no variants"), "{alone}");
+    }
+
+    /// A place on a sequence no file names is a name written wrong, and drew a
+    /// panel saying there were no genes and no calls there; and several places
+    /// with nothing in any of them drew a figure of nothing. Both are refused
+    /// as the place is on its own, saying what the files do hold.
+    #[test]
+    fn a_place_no_file_knows_or_places_all_empty_are_refused() {
+        let calls = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+                     chr1\t10500\t.\tA\tG\t.\t.\t.\n";
+        // The lengths a header gives name a sequence as well as a row does.
+        let long = calls.replacen('\n', "\n##contig=<ID=chrY,length=9000>\n", 1);
+        let held = [
+            ("genes.gff3", GENES),
+            ("calls.vcf", calls),
+            ("long.vcf", long.as_str()),
+        ];
+        let alone = drawn_from("chrX:1-1000 genes.gff3 calls.vcf", &held).unwrap_err();
+        assert!(alone
+            .to_string()
+            .contains("no features in chrX:1-1000, though"));
+        for places in ["chrX:1-1000 chrY:1-1000", "rpoB chrX:1-1000"] {
+            let line = format!("{places} genes.gff3 calls.vcf");
+            let refused = drawn_from(&line, &held).unwrap_err();
+            assert_eq!(refused.to_string(), alone.to_string(), "{line}");
+        }
+        let refused = drawn_from("chr1:1-10 chr1:21-30 genes.gff3", &held).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("no features in chr1:1-10, though the file holds"),
+            "{refused}"
+        );
+        // A place with nothing in it, on a sequence some file has, is a panel
+        // that says so beside the ones that hold something.
+        for line in [
+            "rpoB chr1:1-10 genes.gff3 calls.vcf",
+            "rpoB chrY:1-1000 genes.gff3 long.vcf",
+            "rpoB chr1:1-1000 genes.gff3 calls.vcf",
+        ] {
+            let svg = drawn_from(line, &held).unwrap();
+            assert!(svg.contains(">no variants here</text>"), "{line}");
+        }
     }
 
     /// `--panel-columns` lays the panels of several places side by side, a
@@ -14866,6 +16731,42 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
                                BCG\t150\t950\tesxA_b\nBCG\t1100\t1900\tesxB_b\n";
     const SHADED_HITS: &str = "esxA\tesxA_b\t98.5\nesxB\tesxB_b\t97.0\n";
 
+    /// A window of a comparison leaves genes out, and what they match is said
+    /// to be outside it. The figure was refused as joining nothing, or drawn
+    /// with the genes it kept outlined as unmatched.
+    #[test]
+    fn a_window_of_loci_says_what_matches_outside_it() {
+        let bed = "A\t100\t900\ta1\nA\t1000\t1900\ta2\n\
+                   B\t100\t900\tb1\nB\t5000\t5900\tb2\n";
+        let mut held = Held::new();
+        held.insert("loci.bed", bed);
+        held.insert("hits.tsv", "a1\tb1\na2\tb2\n");
+        held.insert("other.tsv", "z1\tz2\n");
+        let part = held_figure(&mut held, "x:1-3000 --loci loci.bed --links hits.tsv").unwrap();
+        assert!(
+            part.contains("A, a2, 1,001 to 1,900, matched outside the window<"),
+            "{part}"
+        );
+        assert!(!part.contains(", unmatched<"), "{part}");
+        assert_eq!(
+            held.notes,
+            [
+                "--links hits.tsv: 1 gene matches one outside x:1-3000, so it is drawn with no \
+              ribbon and not outlined as unmatched"
+            ]
+        );
+        held.notes.clear();
+        let one = held_figure(&mut held, "x:950-3000 --loci loci.bed --links hits.tsv").unwrap();
+        assert!(!one.contains(", unmatched<"), "{one}");
+        assert_eq!(
+            held.notes[0],
+            "--loci loci.bed: B has no gene in x:950-3000, and so no row"
+        );
+        // Names of no gene of the file are still what they were.
+        let error = held_figure(&mut held, "x:1-3000 --loci loci.bed --links other.tsv");
+        assert!(matches!(error, Err(BuildError::Unjoined { .. })));
+    }
+
     /// A row of --loci is drawn on the figure's axis whatever genome its
     /// first column names, and its gene is shaded where it is drawn: held to
     /// the sequence of that name, it was refused as on H37Rv in the figure
@@ -15069,6 +16970,55 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
             error.to_string(),
             "no gene and no sequence is called rpoC; did you mean rpoB? genes.gff3 names the sequence chr1."
         );
+    }
+
+    /// A place written some other way is answered with how karyon writes it:
+    /// a figure with its `-o` left out, several places joined by commas and a
+    /// span as three words were each a gene no file names. A chromosome called
+    /// by a number is not a span.
+    #[test]
+    fn a_place_written_some_other_way_is_told_how_it_is_written() {
+        let said = |line: &str| {
+            drawn_from(line, &[("genes.gff3", GENES)])
+                .unwrap_err()
+                .to_string()
+        };
+        for figure in ["fig.svg", "out/fig.PDF"] {
+            assert_eq!(
+                said(&format!("rpoB genes.gff3 {figure}")),
+                format!("{figure} is a figure to write: put -o before it, as -o {figure}")
+            );
+        }
+        assert!(
+            said("rpoB,rpoC genes.gff3")
+                .ends_with("Several places are written with a space between them, as rpoB rpoC."),
+            "{}",
+            said("rpoB,rpoC genes.gff3")
+        );
+        for line in ["chr1 10,000 12,000 genes.gff3", "10000 genes.gff3"] {
+            assert!(
+                said(line).ends_with("A span is one word, as chr1:1,000-2,000."),
+                "{line}: {}",
+                said(line)
+            );
+        }
+        for span in ["10,000-12,000", "10k-12k"] {
+            let said = said(&format!("{span} genes.gff3"));
+            let told = format!("comes after the name of its sequence, as chr1:{span}.");
+            assert!(said.ends_with(&told), "{said}");
+        }
+        for line in [
+            "7 genes.gff3",
+            "1-2 genes.gff3",
+            "rpoC genes.gff3",
+            "rpoB, genes.gff3",
+        ] {
+            let said = said(line);
+            assert!(
+                !said.contains("one word") && !said.contains("space between"),
+                "{line}: {said}"
+            );
+        }
     }
 
     /// A name no file has is most often one file's name for what another
@@ -15994,6 +17944,73 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         build_files(&invocation(line), held, |_, _| None)
     }
 
+    /// A BAM and a bigWig say how long a sequence is, and past its end there
+    /// is no base for a depth to be nought over: the signal stops there and a
+    /// note says why, and a place with none of the sequence in it is refused,
+    /// as a reference's is. A BAM drew an empty band for one, and both drew
+    /// nought from the end on.
+    #[test]
+    fn a_signal_stops_where_its_file_says_the_sequence_ends() {
+        let mut held = binaries();
+        held.insert("tiny.bam", crate::read::bam::fixture::BAM);
+        let rows = include_str!("../read/fixtures/signal.bedgraph");
+        // A row of `nan` is no value, and leaves a gap.
+        held.insert("ended.bedgraph", format!("{rows}chr1\t1000\t1200\tnan\n"));
+        held.insert("depth.bedgraph", "chr2\t0\t500\t0\nchr2\t500\t600\tnan\n");
+        for (binary, text) in [
+            (
+                "chr1:801-1,200 signal.bw --label s",
+                "chr1:801-1,200 ended.bedgraph --label s",
+            ),
+            (
+                "chr1:801-1,200 signal.bw --label s --aggregate max",
+                "chr1:801-1,200 ended.bedgraph --label s --aggregate max",
+            ),
+            (
+                "chr2:451-600 tiny.bam --label s",
+                "chr2:451-600 depth.bedgraph --label s",
+            ),
+        ] {
+            held.notes.clear();
+            let drawn = held_figure(&mut held, binary).unwrap();
+            let said = held.notes.join("\n");
+            assert!(
+                said.contains("and no signal is drawn past its end"),
+                "{said}"
+            );
+            assert!(drawn == held_figure(&mut held, text).unwrap(), "{binary}");
+        }
+        held.notes.clear();
+        held_figure(&mut held, "chr1:801-1,000 signal.bw").unwrap();
+        assert!(held.notes.is_empty(), "{:?}", held.notes);
+
+        for (line, said) in [
+            (
+                "chr2:501-600 tiny.bam",
+                "--coverage tiny.bam: chr2 holds bases 1 to 500, and none of them is in \
+                 chr2:501-600",
+            ),
+            (
+                "chr2:501-600 --pileup tiny.bam",
+                "--pileup tiny.bam: chr2 holds bases 1 to 500, and none of them is in \
+                 chr2:501-600",
+            ),
+            (
+                "chr2:501-600 signal.bw",
+                "--coverage signal.bw: chr2 holds bases 1 to 500, and none of them is in \
+                 chr2:501-600",
+            ),
+            (
+                "chr1:1-1,000 chr2:501-600 tiny.bam",
+                "--coverage tiny.bam: chr2 holds bases 1 to 500, and none of them is in \
+                 chr2:501-600",
+            ),
+        ] {
+            let error = held_figure(&mut held, line).unwrap_err();
+            assert_eq!(error.to_string(), said, "{line}");
+        }
+    }
+
     /// A bigWig, a bigBed and a 2bit draw the figure the text they were
     /// written from draws, byte for byte, in every track that reads them: a
     /// signal, windows, scores under bases, genes and their exons, open
@@ -16166,8 +18183,8 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
 
     /// A `.hic` handed to a track that does not draw contacts names the one
     /// that does, one piped in asks for its name, and a window on a sequence
-    /// it does not have names the ones it has, and among several places is
-    /// a panel with nothing in it.
+    /// it does not have names the ones it has, among several places too, where
+    /// it is a panel with nothing in it once another file has the sequence.
     #[test]
     fn a_hic_elsewhere_than_pairs_or_on_another_sequence_says_what_reads_it() {
         let mut held = contact_maps();
@@ -16186,7 +18203,13 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
             error,
             "--pairs contacts.hic: the .hic has no sequence called chr3; it has chr1, chr2"
         );
-        let both = held_figure(&mut held, "chr1:300,001-420,000 chr3:1-1000 contacts.hic").unwrap();
+        let places = "chr1:300,001-420,000 chr3:1-1000 contacts.hic";
+        assert_eq!(
+            held_figure(&mut held, places).unwrap_err().to_string(),
+            error
+        );
+        held.insert("genes.bed", "chr3\t100\t900\tgeneC\n");
+        let both = held_figure(&mut held, &format!("{places} genes.bed")).unwrap();
         assert!(both.contains("no pairs here"), "{both}");
         let piped = build(&over("chr1:1-1000", "--pairs", "-"), |_: &Source| {
             decoded(CONTACTS_HIC.to_vec(), None)
@@ -16225,18 +18248,19 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         held.insert("scan.tsv", scan);
         held.insert("loci.bed", "chr1\t100\t2000\tg1\nchr1\t40000\t42000\tg2\n");
         held.insert("matrix.tsv", "gene\ts1\ts2\nA\t1\t2\nB\t3\t4\n");
+        // Each named by the flag that brought it in.
         for (line, track) in [
             (
                 "chr1:1-100,000 --manhattan scan.tsv --ld contacts.hic",
-                "manhattan",
+                "ld",
             ),
             (
                 "chr1:1-100,000 --loci loci.bed --links contacts.hic",
-                "loci",
+                "links",
             ),
             (
                 "chr1:1-100,000 --matrix matrix.tsv --traits contacts.hic",
-                "matrix",
+                "traits",
             ),
         ] {
             let error = held_figure(&mut held, line).unwrap_err().to_string();
@@ -16271,9 +18295,9 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         .to_string();
         assert_eq!(
             error,
-            "--manhattan standard input: the file is a contact map in Juicer's .hic, which is \
-             read through the index it holds, and a pipe cannot be read that way; name the \
-             file instead"
+            "--ld standard input: the file is a contact map in Juicer's .hic, which is read \
+             through the index it holds, and a pipe cannot be read that way; name the file \
+             instead"
         );
     }
 
@@ -16400,8 +18424,8 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
             ),
             (
                 "chr1:1-100 --dynseq signal.bedgraph --with-sequence signal.bw",
-                "--dynseq signal.bw: the file is bigWig, a signal along the sequence, which \
-                 --coverage, --windows and --dynseq draw",
+                "--with-sequence signal.bw: the file is bigWig, a signal along the sequence, \
+                 which --coverage, --windows and --dynseq draw",
             ),
             (
                 "chr1:1-100 signal.bw --format bedgraph",
@@ -16459,9 +18483,10 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
     /// kent indexes only the sequences that hold data, so a bigWig or a
     /// bigBed written against every sequence's length can name one of them
     /// alone. Over several places, the place on a sequence it does not name
-    /// holds none of its rows and says so there, as the text it was written
-    /// from does, where the whole figure was refused; over that place alone,
-    /// it is refused naming the sequences the file has.
+    /// and another file does holds none of its rows and says so there, as the
+    /// text it was written from does, where the whole figure was refused; over
+    /// that place alone, or where no file names the sequence, it is refused
+    /// naming the sequences the file has.
     #[test]
     fn a_place_a_binary_file_does_not_name_holds_none_of_its_rows() {
         let mut held = binaries();
@@ -16491,8 +18516,9 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         assert_eq!(named(fixtures[1].1), ["chr1"]);
         for (binary, text) in [
             (
-                "chr1:1-1000 chr2:1-500 sparse.bw sparse.bb --windows sparse.bw",
-                "chr1:1-1000 chr2:1-500 sparse.bedgraph sparse.bed --windows sparse.bedgraph",
+                "chr1:1-1000 chr2:1-500 sparse.bw sparse.bb --windows sparse.bw genes.bed",
+                "chr1:1-1000 chr2:1-500 sparse.bedgraph sparse.bed --windows sparse.bedgraph \
+                 genes.bed",
             ),
             (
                 "geneA geneC genes.bed sparse.bw",
@@ -16504,7 +18530,7 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         }
         let drawn = held_figure(
             &mut held,
-            "chr1:1-1000 chr2:1-500 sparse.bw sparse.bb --windows sparse.bw",
+            "chr1:1-1000 chr2:1-500 sparse.bw sparse.bb --windows sparse.bw genes.bed",
         )
         .unwrap();
         for said in ["no values here", "no features here", "no windows here"] {
@@ -16521,6 +18547,10 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
             ),
             (
                 "chr2:1-500 sparse.bb",
+                "--features sparse.bb: the bigBed has no sequence called chr2; it has chr1",
+            ),
+            (
+                "chr1:1-1000 chr2:1-500 sparse.bb sparse.bw",
                 "--features sparse.bb: the bigBed has no sequence called chr2; it has chr1",
             ),
         ] {
@@ -16574,6 +18604,46 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
             assert_eq!(scale(&zoomed), scale(&written), "{aggregate}");
             assert!(scale(&zoomed).contains(&"30".to_string()), "{aggregate}");
             assert!(zoomed.contains("<path"), "{aggregate}: no profile");
+        }
+    }
+
+    /// A window too long to count base by base is pooled as it is read: the
+    /// text holds the most of each stretch, with the least beside it for the
+    /// band that draws a pixel's lowest value, and the highest depth of all
+    /// for the scale. A shorter one is a row for each change of depth.
+    #[test]
+    fn a_long_window_of_a_bam_is_pooled_and_a_short_one_counted() {
+        use crate::read::bam::fixture::BAM;
+        let read = |line: &str, last: u64, width: f64| {
+            let spec = invocation(line).tracks.remove(0);
+            let region = Region::new("chr1", 0, last).unwrap();
+            let mut files = Held::new();
+            files.insert("tiny.bam", BAM);
+            slurp(&spec, &region, width, &mut files, false).unwrap()
+        };
+        let line = "chr1:1-1000 --coverage tiny.bam";
+        let counted = read(line, COUNTED, 1000.0);
+        assert_eq!((counted.most, &counted.least), (None, &None));
+        assert!(counted.text.starts_with("chr1\t0\t9\t0\nchr1\t9\t14\t1\n"));
+
+        let pooled = read(line, COUNTED + 1, 1000.0);
+        assert_eq!(pooled.most, Some(3.0));
+        // Sixty-two bases to a stretch, and none past the end of the sequence.
+        assert!(
+            pooled.text.starts_with("chr1\t0\t62\t3\n"),
+            "{}",
+            pooled.text
+        );
+        assert!(pooled.text.ends_with("\t1000\t0\n"), "{}", pooled.text);
+        // Every stretch has a base with no read on it, so all are one span.
+        assert_eq!(pooled.least, Some(vec![(0, 1000, 0.0)]));
+
+        // One value a pixel needs no least beside it.
+        let mean = read(&format!("{line} --aggregate mean"), COUNTED + 1, 1000.0);
+        assert_eq!((mean.most, mean.least), (Some(3.0), None));
+        // No width asks for more stretches than there are columns to fill.
+        for width in [f64::MAX, f64::INFINITY] {
+            assert_eq!(read(line, COUNTED * 100, width).most, Some(3.0));
         }
     }
 
@@ -17612,6 +19682,32 @@ chr1\t700\t.\tG\tA\t.\t.\t.\tGT\t1/1\t0/0\t0/1\t0/0
         );
         fs::remove_file(format!("{}.tbi", paths[1])).unwrap();
         assert_eq!(watched(&line).0, drawn);
+    }
+
+    /// A BAM's index older than the BAM is read, as samtools reads it, and
+    /// said to be older: it was read in silence, and a BAM written again over
+    /// an old index can be drawn with a depth that is not its own. Said once
+    /// for two tracks of one BAM, and not of an index as new as its BAM.
+    #[cfg(unix)]
+    #[test]
+    fn a_bam_index_older_than_its_bam_is_said_to_be() {
+        let dir = Scratch::new("bam-older");
+        let bam = dir.write("tiny.bam", &crate::read::bam::fixture::BAM);
+        let bai = dir.write("tiny.bam.bai", &crate::read::bam::fixture::BAI);
+        let line = format!("chr1:10-35 --coverage {bam} --pileup {bam}");
+        let (drawn, _, notes) = watched(&line);
+        assert!(notes.is_empty(), "{notes:?}");
+        made_older(std::slice::from_ref(&bai));
+        let (again, _, notes) = watched(&line);
+        assert_eq!(again, drawn);
+        assert_eq!(
+            notes,
+            [format!(
+                "{bai} is older than {bam}, and the reads are found through it, so if {bam} was \
+                 written again since, some are missing here; samtools index {bam} writes the \
+                 index again"
+            )]
+        );
     }
 
     /// Dates each index in `paths` to the year 2000, older than the file
@@ -19585,7 +21681,7 @@ chr1\t.\tCDS\t1201\t1300\t.\t+\t2\tID=c1;Name=abcA
 
     /// A deletion is an arc on its ring, and a breakend join on the sequence
     /// a chord across the middle; a join to another sequence has nowhere to
-    /// go on a circle of one.
+    /// go on a circle of one, which is said to whoever drew it.
     #[test]
     fn a_breakend_join_is_a_chord_and_a_deletion_is_an_arc() {
         let calls = "##fileformat=VCFv4.2\n##contig=<ID=chrC,length=100000>\n\
@@ -19596,6 +21692,11 @@ chr1\t.\tCDS\t1201\t1300\t.\t+\t2\tID=c1;Name=abcA
                      chrC\t80000\tbnd3\tN\tN[chrD:100[\t60\tPASS\tSVTYPE=BND\n";
         let svg = circle("chrC --circular --structural sv.vcf", &[("sv.vcf", calls)]).unwrap();
         assert_eq!(svg.matches("<title>link, source").count(), 1, "{svg}");
+        let mut held = Held::new();
+        held.insert("sv.vcf", calls);
+        let line = invocation("chrC --circular --structural sv.vcf");
+        build_files(&line, &mut held, |_, _| None).unwrap();
+        assert_eq!(held.notes, ["1 breakend joined to chrD is not drawn"]);
         // The mate's position, 70,000, is the last base of the join, as the
         // file writes it, not the base after it.
         assert!(

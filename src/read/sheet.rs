@@ -8,9 +8,11 @@
 //! ```
 //!
 //! The first line is the header, the first column is the name, and every other
-//! column is an attribute the header names. Nothing here is a coordinate and
-//! nothing here is drawn on its own: the rows join by name to the rows of a
-//! track that already has some, and become the strips beside them.
+//! column is an attribute the header names. A header behind a `#`, as QIIME's
+//! `#SampleID` and PLINK 2's `#IID` are written, is the header all the same.
+//! Nothing here is a coordinate and nothing here is drawn on its own: the rows
+//! join by name to the rows of a track that already has some, and become the
+//! strips beside them.
 //!
 //! # The first line is the header, and there is no way to say otherwise
 //!
@@ -48,7 +50,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::tree::{AnnotationValue, Annotations};
 
-use super::{columns, lines, ReadError};
+use super::{columns, header, lines, ReadError};
 
 /// The rows a sheet holds, and what it held that is not in them.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -135,9 +137,11 @@ impl Sheet {
 
 /// Reads a sample sheet out of a tab or whitespace separated table.
 ///
-/// The first line is the header. Its first field names the column the row
-/// names are in and is not itself an attribute; every other field is an
-/// attribute, kept in the order it was written.
+/// The first line is the header, behind a `#` or not: a line behind a `#` is
+/// the header where the `#` is against its first name and it has as many
+/// columns as the first row, and a comment otherwise. Its first field names
+/// the column the row names are in and is not itself an attribute; every
+/// other field is an attribute, kept in the order it was written.
 ///
 /// A field is a number when it parses as one, `true` or `false` when it spells
 /// one, and text otherwise. An empty field, a `.`, an `NA`, and anything that
@@ -150,10 +154,9 @@ impl Sheet {
 /// repeated or empty column name, a row whose field count is not the header's,
 /// or a name the sheet has already used.
 pub fn sheet(text: &str) -> Result<Sheet, ReadError> {
-    let mut rows = lines(text);
-    let (at, head) = rows
-        .next()
+    let (at, head) = header(text)
         .ok_or_else(|| ReadError::whole("a sheet begins with a header and this file is empty"))?;
+    let rows = lines(text).filter(move |(line, _)| *line > at);
 
     let head = columns(head);
     if head.len() < 2 {
@@ -280,6 +283,40 @@ S003\tL4\t\t48.2
             AnnotationValue::Text("L4".to_string())
         );
         assert_eq!(found.rows["S002"]["depth"], AnnotationValue::Number(61.0));
+    }
+
+    /// QIIME writes its mapping file's header behind a `#`, comments under it,
+    /// and PLINK 2 its sample file's. The header was passed over as a comment
+    /// and the first sample's row read as the column names: strips titled
+    /// `L1` and `Spain`, and sample A with no row.
+    #[test]
+    fn a_header_behind_a_hash_is_the_header() {
+        let qiime = "\
+#SampleID\tlineage\tcountry
+#Mapping file for the four isolates.
+A\tL1\tSpain
+B\tL2\tPeru
+";
+        let found = sheet(qiime).expect("a sheet");
+        assert_eq!(found.columns, ["lineage", "country"]);
+        assert_eq!(found.order, ["A", "B"]);
+        assert_eq!(
+            found.rows["A"]["country"],
+            AnnotationValue::Text("Spain".to_string())
+        );
+        let psam = sheet("#IID SEX\nS1 1\nS2 2\n").expect("a sheet");
+        assert_eq!(psam.columns, ["SEX"]);
+        assert_eq!(psam.records, 2);
+        // A comment above a header stays a comment: its `#` is followed by a
+        // space, or its columns are not the table's.
+        for text in [
+            "# exported 2026-11-01\nsample lineage\nA L1\n",
+            "#exported\nsample\tlineage\nA\tL1\n",
+        ] {
+            let found = sheet(text).expect("a sheet");
+            assert_eq!(found.columns, ["lineage"], "{text}");
+            assert_eq!(found.order, ["A"], "{text}");
+        }
     }
 
     #[test]

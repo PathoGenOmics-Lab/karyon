@@ -10,50 +10,50 @@ Find the plot for the question you are asking of your data: start from what the
 data describes, or from the file you already have.
 { .k-lead }
 
-Every figure here is drawn by karyon in your browser, in this page's light or
-dark. On the pages they lead to, drag a figure along its genome, zoom it with
+Every figure here is drawn by karyon, in this page's light or dark. On the
+pages they lead to, drag a figure along its genome, zoom it with
 the buttons under it or a pinch, and hover a mark for what it holds.
 
 ## Browse by what you want to show
 
 <div class="k-plots" markdown>
 
--   [![A read depth profile with a dropout, a reference band, the rpoB gene with its resistance-determining region, and variant lollipops, all on one axis](../assets/figures/example.svg){ width="900" height="305" loading="lazy" }](signal-sequence.md)
+-   [![Read depth of two samples along a chromosome, the first with a stretch no read covers and a stretch at twice the depth](../assets/start/card-coverage.svg){ .k-light .k-card width="400" height="226" loading="lazy" }![Read depth of two samples along a chromosome, the first with a stretch no read covers and a stretch at twice the depth](../assets/start/card-coverage-dark.svg){ .k-dark .k-card width="400" height="226" loading="lazy" }](signal-sequence.md)
 
     **[Signal and sequence](signal-sequence.md)**
     A value or a symbol at every position: depth, windowed statistics, methylation by strand, the reference bases, logos and per-base attribution.
 
--   [![Three transcription units over the ESX-1 genes of M. tuberculosis, each a bent arrow at its start site with a hairpin or a bar at its end, above the gene models they carry](../assets/figures/example-transcripts.svg){ width="880" height="217" loading="lazy" .k-wide }](annotation-coordinates.md)
+-   [![A gene with a ruler counting its codons and the open reading frames of the sequence under it](../assets/start/card-frames.svg){ .k-light .k-card width="400" height="243" loading="lazy" }![A gene with a ruler counting its codons and the open reading frames of the sequence under it](../assets/start/card-frames-dark.svg){ .k-dark .k-card width="400" height="243" loading="lazy" }](annotation-coordinates.md)
 
     **[Annotation and coordinates](annotation-coordinates.md)**
     Genes, transcription units and reading frames, with rulers in bases or codons and a key to the colours.
 
--   [![An association scan over rpoB whose peak crosses the threshold line, the gene beneath it, and a genotype matrix of the isolates at the associated sites](../assets/figures/example-association.svg){ width="940" height="348" loading="lazy" }](variation-association.md)
+-   [![An association scan whose peak crosses the threshold line, above the genotypes of six isolates at the associated sites](../assets/cards/association.svg){ .k-light .k-card width="400" height="223" loading="lazy" }![An association scan whose peak crosses the threshold line, above the genotypes of six isolates at the associated sites](../assets/cards/association-dark.svg){ .k-dark .k-card width="400" height="223" loading="lazy" }](variation-association.md)
 
     **[Variation and association](variation-association.md)**
     From one call to a cohort: point and structural variants, copy number, variable sites, genotype matrices, association scans and site-wise selection.
 
--   [![Reads packed into rows under a depth profile and a candidate SNV, coloured by strand, with mismatches painted against the reference, a deletion, an insertion, faded low-quality reads and a count of the reads not shown](../assets/figures/example-pileup.svg){ width="920" height="473" loading="lazy" }](reads-molecules.md)
+-   [![Reads packed into rows and coloured by strand, with a mismatch that lines up across several of them](../assets/cards/pileup.svg){ .k-light .k-card width="400" height="196" loading="lazy" }![Reads packed into rows and coloured by strand, with a mismatch that lines up across several of them](../assets/cards/pileup-dark.svg){ .k-dark .k-card width="400" height="196" loading="lazy" }](reads-molecules.md)
 
     **[Reads and molecules](reads-molecules.md)**
     The evidence one molecule at a time: pileups, split reads, per-read methylation, splice junctions and raw nanopore current.
 
--   [![Two M. tuberculosis chromosomes compared as a dotplot, where an inversion runs as an anti-diagonal and a translocated block sits off the main diagonal, above the same alignment drawn as ribbons](../assets/figures/example-synteny.svg){ width="900" height="437" loading="lazy" }](comparisons-alignments.md)
+-   [![Two chromosomes compared twice: as a dotplot, and as ribbons where a pink stretch is turned round and two blocks change places](../assets/cards/comparison.svg){ .k-light .k-card width="400" height="320" loading="lazy" }![Two chromosomes compared twice: as a dotplot, and as ribbons where a pink stretch is turned round and two blocks change places](../assets/cards/comparison-dark.svg){ .k-dark .k-card width="400" height="320" loading="lazy" }](comparisons-alignments.md)
 
     **[Comparisons and alignments](comparisons-alignments.md)**
     Two or more sequences compared: alignments, domain architectures, dotplots, synteny ribbons and gene neighbourhoods.
 
--   [![Four radial views of one outbreak tree: a circular time tree with country and depth rings, a fan with a collapsed clade, time radiating inwards, and a circular cladogram](../assets/figures/example-phylo-layouts.svg){ width="1400" height="1228" loading="lazy" }](phylogeny-clades.md)
+-   [![A tree with its clades folded to triangles, each named by a tip and the count of the rest, and a strip of lineages beside it](../assets/start/card-folded.svg){ .k-light .k-card width="400" height="310" loading="lazy" }![A tree with its clades folded to triangles, each named by a tip and the count of the rest, and a strip of lineages beside it](../assets/start/card-folded-dark.svg){ .k-dark .k-card width="400" height="310" loading="lazy" }](phylogeny-clades.md)
 
     **[Phylogeny and clades](phylogeny-clades.md)**
     Trees in every layout with their metadata, two trees face to face, spans painted onto clades, and a tree around a map.
 
--   [![An eight-panel synthetic atlas of tree geometries, ancestral states, selection on branches and at sites, a tanglegram, a population trajectory and lineage frequencies through time](../assets/figures/example-evolutionary-surveillance.svg){ width="1408" height="2093" loading="lazy" }](evolution-surveillance.md)
+-   [![Lineage frequencies stacked over the weeks, above an estimate of the reproduction number with its interval](../assets/start/card-time.svg){ .k-light .k-card width="400" height="342" loading="lazy" }![Lineage frequencies stacked over the weeks, above an estimate of the reproduction number with its interval](../assets/start/card-time-dark.svg){ .k-dark .k-card width="400" height="342" loading="lazy" }](evolution-surveillance.md)
 
     **[Evolution and surveillance](evolution-surveillance.md)**
     Results fitted upstream: ancestral states, selection on branches and at sites, population trajectories and lineage counts through time.
 
--   [![The 4.41 Mb H37Rv chromosome as concentric rings of genes, GC content and GC skew, with resistance mutations marked and chords across the middle joining the ends of two rearrangements](../assets/figures/example-circular.svg){ width="688" height="688" loading="lazy" }](whole-genomes-geography.md)
+-   [![A bacterial chromosome as concentric rings of genes on both strands and GC skew, with two genes named](../assets/cards/circular.svg){ .k-light .k-card width="400" height="400" loading="lazy" }![A bacterial chromosome as concentric rings of genes on both strands and GC skew, with two genes named](../assets/cards/circular-dark.svg){ .k-dark .k-card width="400" height="400" loading="lazy" }](whole-genomes-geography.md)
 
     **[Whole genomes and maps](whole-genomes-geography.md)**
     Context beyond one locus: an ideogram, a whole assembly, a circular genome and a world map.
@@ -86,7 +86,7 @@ line flag that draws it, and the route opens its page in this gallery.
 | The genotypes of a cohort: VCF with samples | [Genotypes by sample](../tracks/variation.md#genotypetrack), `--genotypes` | [Variation and association](variation-association.md) |
 | A value per sample per site: a table | [Genotype matrix](../tracks/variation.md#matrixtrack), `--matrix` | [Variation and association](variation-association.md) |
 | Association statistics: a table of position and value | [Association scan](../tracks/variation.md#manhattantrack), `--manhattan` | [Variation and association](variation-association.md) |
-| Site-wise results from a codon model | [Site-wise selection](../tracks/variation.md#selectiontrack) | [Variation and association](variation-association.md), [Evolution and surveillance](evolution-surveillance.md) |
+| Site-wise results from a codon model | [Site-wise selection](../tracks/variation.md#selectiontrack), `--selection` | [Variation and association](variation-association.md), [Evolution and surveillance](evolution-surveillance.md) |
 | A pairwise alignment: PAF from `minimap2` | [Dotplot](../tracks/comparison.md#dotplottrack), `--dotplot`, or [synteny ribbons](../tracks/comparison.md#syntenytrack), `--synteny` | [Comparisons and alignments](comparisons-alignments.md) |
 | Protein domains: an InterProScan table | [Domain architectures](../tracks/comparison.md#domaintrack), `--domains` | [Comparisons and alignments](comparisons-alignments.md) |
 | Genes from several genomes, and the hits between them | [Gene neighbourhoods](../tracks/comparison.md#locustrack), `--loci` with `--links` | [Comparisons and alignments](comparisons-alignments.md) |
@@ -94,10 +94,10 @@ line flag that draws it, and the route opens its page in this gallery.
 | Two trees over the same taxa | [Tanglegram](../tracks/phylogeny.md#tanglegramtrack), `--tanglegram` with `--against` | [Phylogeny and clades](phylogeny-clades.md) |
 | Spans carried by named taxa: Gubbins GFF3, and the tree | [Clade blocks](../tracks/phylogeny.md#cladetrack), `--clades` with `--with-tree` | [Phylogeny and clades](phylogeny-clades.md) |
 | Ancestral states, branch events or branch ω, as tree annotations | [Ancestral states and branch events](../tracks/phylogeny.md#treetrack), Rust only | [Evolution and surveillance](evolution-surveillance.md) |
-| Estimates through time, such as effective population size or R | [Phylodynamic trajectory](../tracks/evolution-surveillance.md#phylodynamictrack) | [Evolution and surveillance](evolution-surveillance.md) |
-| Lineage counts and totals through time | [Lineage surveillance](../tracks/evolution-surveillance.md#surveillancetrack) | [Evolution and surveillance](evolution-surveillance.md) |
+| Estimates through time, such as effective population size or R | [Phylodynamic trajectory](../tracks/evolution-surveillance.md#phylodynamictrack), `--phylodynamics` | [Evolution and surveillance](evolution-surveillance.md) |
+| Lineage counts and totals through time | [Lineage surveillance](../tracks/evolution-surveillance.md#surveillancetrack), `--frequencies` | [Evolution and surveillance](evolution-surveillance.md) |
 | Cytogenetic bands: a UCSC cytoBand table | [Ideogram](../tracks/whole-genome.md#ideogramtrack), `--ideogram` | [Whole genomes and maps](whole-genomes-geography.md) |
-| An assembly of many contigs or chromosomes | [Whole assembly](../tracks/whole-genome.md#genometrack), Rust only | [Whole genomes and maps](whole-genomes-geography.md) |
+| An assembly of many contigs or chromosomes | [Whole assembly](../tracks/whole-genome.md#genometrack): `--manhattan`, `--coverage`, `--windows` or `--copy-number` with no place | [Whole genomes and maps](whole-genomes-geography.md) |
 | A circular chromosome or plasmid | [Circular genome](../guide/plot.md), `--circular` | [Whole genomes and maps](whole-genomes-geography.md) |
 | A latitude and longitude per sample | [Map](../guide/maps.md), Rust only | [Whole genomes and maps](whole-genomes-geography.md) |
 

@@ -1114,6 +1114,72 @@ fn the_theme_changes_no_geometry() {
     }
 }
 
+/// What each track drew inside the group its figure scales, in stack order.
+fn scaled_bands<'a>(svg: &'a str, factor: &str) -> Vec<&'a str> {
+    let open = format!("<g transform=\"scale({factor})\">");
+    svg.split(open.as_str())
+        .skip(1)
+        .map(|rest| {
+            // Up to the end of this group, past every group opened inside it.
+            let (mut depth, mut at) = (1usize, 0usize);
+            while let Some(next) = rest[at..].find('<').map(|step| at + step) {
+                let tag = &rest[next..];
+                if tag.starts_with("</g>") {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &rest[..next];
+                    }
+                } else if tag.starts_with("<g>") || tag.starts_with("<g ") {
+                    depth += 1;
+                }
+                at = next + 1;
+            }
+            panic!("a scaled group is never closed");
+        })
+        .collect()
+}
+
+#[test]
+fn a_figure_twice_the_size_is_the_plain_one_scaled() {
+    // The band of a track is as tall as the track asked for times the
+    // figure's scale, so whatever it draws has to grow by as much: a track
+    // that kept its rows apart as they were lost the last of them under a
+    // small scale, and one that packed its names at another size lost half its
+    // genes under a large one. A figure twice as wide at twice the scale has
+    // no room to be anything but the same figure, mark for mark, and two is a
+    // factor every coordinate survives exactly.
+    let mut drawn = 0usize;
+    for seed in 0..ROUNDS / 4 {
+        let plain = figure(seed).show_region_label(false);
+        let (width, height) = plain.dimensions();
+        // A plot with no room left is held to one pixel at any size, and a
+        // row as tall as a number can be has no double.
+        let window = region(&mut Lcg::new(seed));
+        if plain.px_per_bp() * window.len() as f64 <= 1.001 || height > 1e12 {
+            continue;
+        }
+        let small = plain.to_svg();
+        let large = figure(seed)
+            .show_region_label(false)
+            .width(width * 2.0)
+            .visual_scale(2.0)
+            .to_svg();
+        for (index, band) in scaled_bands(&large, "2").into_iter().enumerate() {
+            drawn += usize::from(!band.is_empty());
+            assert!(
+                small.contains(band),
+                "seed {seed}: track {index} drawn at twice the size is not the one drawn at the \
+                 plain size: {}",
+                &band[..band.len().min(400)]
+            );
+        }
+    }
+    assert!(
+        drawn as u64 > ROUNDS / 4,
+        "only {drawn} bands drew anything, so this checks almost nothing"
+    );
+}
+
 /// The width of the plotting band, which every track is given and which the
 /// gutter and the value axis take out of the figure.
 fn band_width(svg: &str) -> Option<f64> {

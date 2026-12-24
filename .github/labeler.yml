@@ -145,13 +145,11 @@ rendering:
           - "fonts/**"
 
 # examples/ and assets/ are here rather than anywhere else because neither is
-# code the crate ships. Every example writes one of the committed SVG figures,
+# code the crate ships. Every example writes some of the committed SVG figures,
 # CI re-renders all of them and fails if a committed figure disagrees with the
 # code that draws it, and docs/assets/figures repeats assets/ because MkDocs only
-# serves what is under docs/. It holds one figure more than assets/ does:
-# example-live.svg is the still picture the playground replaces on the home page,
-# so no example draws it and CI does not re-render it. A change to any of these
-# is a change to what the project shows rather than to what it does.
+# serves what is under docs/. A change to any of these is a change to what the
+# project shows rather than to what it does.
 #
 # playground/ is here by that same reading and not by being prose. It is a Rust
 # crate, it is `publish = false`, it exists to compile the command line to wasm

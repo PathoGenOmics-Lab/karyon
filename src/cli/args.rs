@@ -52,6 +52,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::read::locus::Identity;
+use crate::region::position;
 use crate::track::tree::TreeProjection;
 use crate::track::{MsaDisplay, PairStyle, SurveillanceStyle};
 use crate::{Aggregate, CoverageStyle, Format, Region, VariantStyle, WindowStyle};
@@ -66,6 +67,13 @@ pub enum ArgError {
     UnknownFlag(String),
     /// A flag whose value is missing.
     MissingValue(&'static str),
+    /// A flag that takes no value, given one after an `=`, as `--no-axis=yes`.
+    TakesNoValue {
+        /// The flag.
+        flag: &'static str,
+        /// What came after its `=`, which may be nothing.
+        given: String,
+    },
     /// A flag that takes a file, given another flag where its file goes, or
     /// the end of the line after a file it could read: the file written
     /// before its flag, as `cohort.bcf --genotypes -o fig.svg`, which read
@@ -79,6 +87,15 @@ pub enum ArgError {
         /// The file named on its own just before the flag, where the flag
         /// could read it.
         before: Option<String>,
+    },
+    /// A flag that takes a value, given one of karyon's own flags where its
+    /// value goes, as `--label --no-axis`: the value left out, and the flag
+    /// after it taken for it.
+    ValueAfter {
+        /// The flag.
+        flag: &'static str,
+        /// The flag written where its value goes.
+        next: String,
     },
     /// A value that is not one of the words the flag takes.
     BadValue {
@@ -119,6 +136,14 @@ pub enum ArgError {
         sequence: String,
         /// The position, 1-based.
         position: u64,
+    },
+    /// A sequence's name, a colon and what is no span: `chr1:7610..7630`,
+    /// `chr1:761000..763000`, or `chr1:` with nothing after it.
+    NotASpan {
+        /// The word as given.
+        given: String,
+        /// The sequence it names.
+        sequence: String,
     },
     /// A locus was given twice, or a positional argument came after one.
     /// No locus at all.
@@ -233,6 +258,20 @@ pub enum ArgError {
         /// The file, as it was written.
         file: String,
     },
+    /// A file drawn over a place, and no place.
+    ///
+    /// `karyon genes.gff3` is what a first try looks like, and it was answered
+    /// with what every kind of track does without a place, and not with the
+    /// word its own line lacked.
+    PlaceFirst {
+        /// The flag that reads the file, as it was written, and none for a
+        /// file named on its own.
+        flag: Option<&'static str>,
+        /// The file, as it was written.
+        file: String,
+        /// Whether it is a sequence, which an alignment looks like by name.
+        sequence: bool,
+    },
     /// A track drawn over a place, in a figure that names none and whose
     /// other tracks would be drawn across the whole genome.
     ///
@@ -299,6 +338,19 @@ pub enum ArgError {
     ColumnsWithoutPlace,
     /// A circle with no place, where the sequence it is of is the place.
     CircleWithoutPlace,
+    /// A ruler in a figure drawn over no place, a figure of phylogenies and
+    /// panels of variable sites, where it measures nothing.
+    ///
+    /// Refused where it was answered with what the first argument is, saying
+    /// such a figure goes without one, and drawn as a ruler of a place
+    /// nothing in the figure is over where a place was written.
+    RulerOverNothing,
+    /// Several places for a figure drawn over none, each of which drew the
+    /// same phylogeny again in a panel with no name. How many there are.
+    PlacesOverNothing(usize),
+    /// A locus and no track to draw over it, which drew a bare ruler, or with
+    /// `--no-axis` an empty image. The locus, as the figure writes it.
+    NothingToDraw(String),
     /// A place given to `--highlight` where no tree is there to take it.
     ///
     /// `--highlight` is a phylogeny's, and marks its clades. A locus after it
@@ -337,7 +389,8 @@ pub enum ArgError {
     /// reads.bam`, which is most often a gene or a sequence of the command's
     /// name written first, where the place goes.
     AfterCommand {
-        /// The command: `man`, or `completions` after its shell.
+        /// The command: `man`, `completions` after its shell, or `help`
+        /// after its topic.
         command: &'static str,
         /// The word that came after it.
         word: String,
@@ -382,6 +435,13 @@ impl fmt::Display for ArgError {
                 ),
             },
             ArgError::MissingValue(flag) => write!(f, "{flag} needs a value"),
+            ArgError::TakesNoValue { flag, given } if given.is_empty() => {
+                write!(f, "{flag} takes no value: write it alone, without the =")
+            }
+            ArgError::TakesNoValue { flag, given } => write!(
+                f,
+                "{flag} takes no value, and was given {given:?}: write it alone"
+            ),
             ArgError::FileAfter { flag, next, before } => {
                 write!(f, "{flag} takes its file after it")?;
                 let next = next.as_deref().unwrap_or("nothing");
@@ -392,6 +452,14 @@ impl fmt::Display for ArgError {
                     ),
                     None => write!(f, "; {next} came next"),
                 }
+            }
+            ArgError::ValueAfter { flag, next } => {
+                let what = if matches!(*flag, "--label" | "--title") {
+                    "text"
+                } else {
+                    "value"
+                };
+                write!(f, "{flag} takes its {what} after it; {next} came next")
             }
             ArgError::BadValue {
                 flag,
@@ -416,6 +484,11 @@ impl fmt::Display for ArgError {
                 article(track)
             ),
             ArgError::BadRegion(error) => write!(f, "{error}"),
+            ArgError::NotASpan { given, sequence } => write!(
+                f,
+                "invalid locus {given:?}: after {sequence} comes a span in bases counted from \
+                 1, as {sequence}:1,001-2,000"
+            ),
             ArgError::OnePosition {
                 given,
                 sequence,
@@ -448,6 +521,29 @@ impl fmt::Display for ArgError {
                     across_genome(),
                     rest.join(", ")
                 )
+            }
+            ArgError::PlaceFirst {
+                flag,
+                file,
+                sequence,
+            } => {
+                let named = match flag {
+                    Some(flag) => format!("{flag} {file}"),
+                    None => file.clone(),
+                };
+                write!(
+                    f,
+                    "{file} is drawn over a place, and the first argument is the place: karyon \
+                     chr1 {named} draws the whole of a sequence called chr1, \
+                     chr1:1-20,000 a stretch of it, and a gene's name the gene"
+                )?;
+                if *sequence {
+                    write!(
+                        f,
+                        "; if it is an alignment, karyon --msa {file} draws it with no place"
+                    )?;
+                }
+                Ok(())
             }
             ArgError::PlacelessBigWig { file } => write!(
                 f,
@@ -552,6 +648,22 @@ impl fmt::Display for ArgError {
                 "a circle is a whole sequence, and the first argument names it: write it \
                  first, as karyon NC_000962.3 --circular genes.gff3"
             ),
+            ArgError::RulerOverNothing => write!(
+                f,
+                "--axis measures the place a figure is drawn over, and nothing in this one is \
+                 drawn over a place: {OVER_NOTHING}; leave --axis out, since a tree's own scale \
+                 bar measures its branch lengths"
+            ),
+            ArgError::PlacesOverNothing(count) => write!(
+                f,
+                "this line names {count} places, which draw a panel each, and nothing in this \
+                 figure is drawn over a place: {OVER_NOTHING}; leave the places out"
+            ),
+            ArgError::NothingToDraw(place) => write!(
+                f,
+                "{place} is a place, and the line names nothing to draw over it: write the \
+                 files after it, as karyon {place} reads.bam genes.gff3"
+            ),
             ArgError::NotGenomeWide { track, file, tied } => {
                 let named = match file {
                     Some(file) => format!("--{track} {file}"),
@@ -618,11 +730,7 @@ impl fmt::Display for ArgError {
                 "--highlight marks clades of a --tree; to shade {given} across every track, \
                  write --shade {given}"
             ),
-            ArgError::Unplaced(file) => write!(
-                f,
-                "{file}: its name does not say what it holds; put its track before it, as \
-                 --matrix {file} or --manhattan {file}, or give it to a track as --traits {file}"
-            ),
+            ArgError::Unplaced(file) => write!(f, "{}", unplaced(file)),
             ArgError::IndexNamed { index, file } => {
                 write!(
                     f,
@@ -643,7 +751,7 @@ impl fmt::Display for ArgError {
                 let pdf = named.with_extension("pdf");
                 let svg = named.with_extension("svg");
                 let (pdf, svg) = (pdf.display(), svg.display());
-                let article = if matches!(*format, "EPS" | "EMF" | "AVIF") {
+                let article = if matches!(*format, "EPS" | "EMF" | "AVIF" | "xz") {
                     "an"
                 } else {
                     "a"
@@ -673,6 +781,29 @@ impl fmt::Display for ArgError {
                     "EMF" | "WMF" => write!(f, "write {svg} and convert it with Inkscape"),
                     "compressed SVG" => {
                         write!(f, "write {svg} and compress it, as gzip -c {svg} > {path}")
+                    }
+                    // The name with the compressor's ending taken off is the
+                    // file to write, where it is an SVG's or a PDF's, and the
+                    // SVG of that name where it is not.
+                    "gzip" | "bzip2" | "xz" | "zstd" => {
+                        let inside = named.with_extension("");
+                        let kept = inside
+                            .extension()
+                            .and_then(|ending| ending.to_str())
+                            .is_some_and(|ending| {
+                                ending.eq_ignore_ascii_case("svg")
+                                    || ending.eq_ignore_ascii_case("pdf")
+                            });
+                        let inside = if kept {
+                            inside
+                        } else {
+                            inside.with_extension("svg")
+                        };
+                        let inside = inside.display();
+                        write!(
+                            f,
+                            "write {inside} and compress it, as {format} -c {inside} > {path}"
+                        )
                     }
                     _ => write!(
                         f,
@@ -705,10 +836,10 @@ impl fmt::Display for ArgError {
                 Shell::named()
             ),
             ArgError::AfterCommand { command, word } => {
-                let takes = if *command == "completions" {
-                    "a shell and nothing after it"
-                } else {
-                    "nothing after it"
+                let takes = match *command {
+                    "completions" => "a shell and nothing after it",
+                    "help" => "one topic and nothing after it",
+                    _ => "nothing after it",
                 };
                 write!(
                     f,
@@ -722,6 +853,12 @@ impl fmt::Display for ArgError {
 }
 
 impl std::error::Error for ArgError {}
+
+/// Why a figure of phylogenies and panels of variable sites is drawn over no
+/// place, as the refusals of a ruler or places for one, and the note on a
+/// place let go, say it.
+pub(crate) const OVER_NOTHING: &str =
+    "a phylogeny's x is a branch length, and a panel of variable sites' a site index";
 
 /// The tracks a circle draws as rings, as a message names them: worked out
 /// from [`Kind::ring`], so a ring added there is named here as it is.
@@ -1306,11 +1443,14 @@ impl Kind {
         if file.contains("genetic_map") {
             return Some(Kind::Recombination);
         }
+        // PLINK 2 names a binary trait's results `.glm.logistic.hybrid`
+        // unless told otherwise, its firth-fallback default.
         for ending in [
             ".assoc.linear",
             ".assoc.logistic",
             ".glm.linear",
             ".glm.logistic",
+            ".glm.logistic.hybrid",
             ".glm.firth",
         ] {
             if file.ends_with(ending) {
@@ -1338,7 +1478,7 @@ impl Kind {
             // A contact map in cooler's or Juicer's own format is not text,
             // and is named for the track so the answer says how to make it
             // text for that track.
-            "ld" | "bedpe" | "cool" | "mcool" | "hic" => Kind::Pairs,
+            "ld" | "vcor" | "bedpe" | "cool" | "mcool" | "hic" => Kind::Pairs,
             _ => return None,
         })
     }
@@ -1390,9 +1530,18 @@ impl Kind {
     /// alignment and its logo have a place of their own, their columns, and
     /// are drawn over all of them. A figure made of nothing else needs no
     /// region. Everything else does, the ruler included, since measuring a
-    /// window is all it does.
+    /// window is all it does; beside a track that is its own place, the
+    /// ruler measures that, and a command line needs no region for it.
     pub fn needs_region(self) -> bool {
         !matches!(self, Kind::Tree | Kind::Tanglegram | Kind::Snps) && !self.own_place()
+    }
+
+    /// Whether this track is drawn over no place at all: a phylogeny, whose x
+    /// is a branch length, a tanglegram, and a panel of variable sites, whose
+    /// x is a site index. A figure of nothing else takes no place and no
+    /// ruler.
+    pub fn takes_no_place(self) -> bool {
+        !self.needs_region() && !self.own_place()
     }
 
     /// Whether this track is drawn over the columns of an alignment, which a
@@ -2789,10 +2938,18 @@ pub fn spelled_elsewhere(given: &str) -> Option<&'static str> {
 /// finds nothing rather than a guess.
 #[must_use]
 pub fn nearest_flag(given: &str) -> Option<&'static str> {
+    // The help's and the version's short spellings are flags too, and a
+    // capital where there is none, or none where there is one, is the
+    // likeliest slip of all: `-v` was one edit from `-o`, the only other
+    // short flag, and was answered with it.
+    let every = || FLAGS.iter().copied().chain(["-h", "-V"]);
+    if let Some(flag) = every().find(|flag| flag.eq_ignore_ascii_case(given)) {
+        return Some(flag);
+    }
     let allowed = if given.len() > 8 { 2 } else { 1 };
     let mut best: Option<(usize, &'static str)> = None;
     let mut tied = false;
-    for flag in FLAGS {
+    for flag in every() {
         let distance = edits(given, flag);
         if distance > allowed {
             continue;
@@ -2886,7 +3043,7 @@ pub fn takes(kind: Kind, flag: &str, value: Option<&str>) -> bool {
 /// genome-wide` gives the threshold to the genes, and the scan was the one
 /// that wanted it.
 fn misplaced(args: &[String], flag: &'static str, track: &'static str) -> Option<ArgError> {
-    let words = split_equals(args);
+    let words = split_equals(args).ok()?;
     for (at, word) in words.iter().enumerate() {
         if word != flag {
             continue;
@@ -2926,21 +3083,84 @@ fn misplaced(args: &[String], flag: &'static str, track: &'static str) -> Option
     None
 }
 
-/// `--flag=value` as `--flag value`, as most command lines take it. Only a
-/// word that starts with two dashes is split, and only at its first `=`, so
-/// a title or a colour holding one is left as it was.
-fn split_equals(args: &[String]) -> Vec<String> {
-    args.iter()
-        .flat_map(|word| {
-            match word
+/// `--flag=value` as `--flag value`, as most command lines take it, and
+/// `-o=fig.svg` as `-o fig.svg`. Only a word that starts with two dashes, or
+/// is `-o=`, is split, and only at its first `=`, so a title or a colour
+/// holding one is left as it was.
+///
+/// A flag that takes no value given one is refused: split, `--no-axis=yes`
+/// left `yes` standing alone, which was looked for as a gene, and
+/// `--circular=` left an empty word that was taken for a second place.
+fn split_equals(args: &[String]) -> Result<Vec<String>, ArgError> {
+    let mut words = Vec::with_capacity(args.len());
+    for word in args {
+        let split = match word.strip_prefix("-o=") {
+            Some(value) => Some(("-o".to_string(), value)),
+            None => word
                 .strip_prefix("--")
                 .and_then(|rest| rest.split_once('='))
-            {
-                Some((flag, value)) => vec![format!("--{flag}"), value.to_string()],
-                None => vec![word.clone()],
-            }
-        })
-        .collect()
+                .map(|(flag, value)| (format!("--{flag}"), value)),
+        };
+        let Some((flag, value)) = split else {
+            words.push(word.clone());
+            continue;
+        };
+        if let Some(alone) = ALONE.iter().find(|alone| **alone == flag) {
+            return Err(ArgError::TakesNoValue {
+                flag: alone,
+                given: value.to_string(),
+            });
+        }
+        words.push(flag);
+        words.push(value.to_string());
+    }
+    Ok(words)
+}
+
+/// The flags that take no value, each saying what it says by being written:
+/// the two rulers, which read no file, and the switches. A test holds this to
+/// the parser, which refuses the end of a line after any other flag for the
+/// value it has not got.
+const ALONE: &[&str] = &[
+    "--axis",
+    "--circular",
+    "--codons",
+    "--counts",
+    "--fade-by-mapq",
+    "--isoforms",
+    "--log",
+    "--no-axis",
+    "--no-counts",
+    "--no-legend",
+    "--no-names",
+    "--no-region-label",
+    "--no-scale-bar",
+    "--relative",
+    "--same-scale",
+];
+
+/// What a word asks for where it is `-h` or `-V`, in any of their spellings.
+enum Asked<'a> {
+    /// `-h` or `--help`, or `--help=TOPIC` with the topic after its sign.
+    Help(Option<&'a str>),
+    /// `-V` or `--version`, or `--version=` with whatever came after its sign,
+    /// which it does not take.
+    Version(Option<&'a str>),
+}
+
+/// What `word` asks for, where it is one of the help's or the version's
+/// spellings.
+fn asked(word: &str) -> Option<Asked<'_>> {
+    match word {
+        "-h" | "--help" => return Some(Asked::Help(None)),
+        "-V" | "--version" => return Some(Asked::Version(None)),
+        _ => {}
+    }
+    if let Some(topic) = word.strip_prefix("--help=") {
+        return Some(Asked::Help(Some(topic)));
+    }
+    word.strip_prefix("--version=")
+        .map(|given| Asked::Version(Some(given)))
 }
 
 fn parse_line(args: &[String]) -> Result<Request, ArgError> {
@@ -2952,8 +3172,50 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
     // A command is the first word and no other, which is where the place
     // goes, so a gene or a sequence of one of these names is drawn when it is
     // written after a file instead, as `karyon genes.gff3 man`.
+    // `-h` and `-V` are answered before anything else on the line is looked
+    // at, the commands included, and whichever is written first is the one
+    // answered: `--help` won wherever it stood, so `karyon --version --help`
+    // printed the help. Joined to a value by `=`, as any option may be, the
+    // help takes a topic, `--help=coverage`, and the version is refused,
+    // where both were unknown flags said to be meant as themselves.
+    if let Some((at, asking)) = args
+        .iter()
+        .enumerate()
+        .find_map(|(at, word)| asked(word).map(|asking| (at, asking)))
+    {
+        return match asking {
+            Asked::Version(None) => Ok(Request::Version),
+            Asked::Version(Some(given)) => Err(ArgError::TakesNoValue {
+                flag: "--version",
+                given: given.to_string(),
+            }),
+            Asked::Help(Some(topic)) if !topic.is_empty() => Ok(Request::HelpOn(topic.to_string())),
+            // `karyon help coverage --help` asks for the help on coverage.
+            Asked::Help(_) if args[0] == "help" && at > 1 => Ok(Request::HelpOn(args[1].clone())),
+            Asked::Help(_) => {
+                // After a track flag, the help asked for is that track's.
+                let track = args[..at]
+                    .iter()
+                    .rev()
+                    .find(|word| Kind::ALL.iter().any(|kind| kind.dashed() == word.as_str()));
+                Ok(match track {
+                    Some(flag) => Request::HelpOn(flag.clone()),
+                    None => Request::Help,
+                })
+            }
+        };
+    }
     match args[0].as_str() {
         "help" => {
+            // One topic, as the other commands take one shell or none: a
+            // second word was passed over, so `karyon help coverage windows`
+            // printed the help on coverage as if windows had not been asked.
+            if let Some(word) = args.get(2) {
+                return Err(ArgError::AfterCommand {
+                    command: "help",
+                    word: word.clone(),
+                });
+            }
             return Ok(match args.get(1) {
                 Some(topic) => Request::HelpOn(topic.clone()),
                 None => Request::Help,
@@ -2971,21 +3233,7 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
         }
         _ => {}
     }
-    if let Some(at) = args.iter().position(|a| a == "-h" || a == "--help") {
-        // After a track flag, the help asked for is that track's.
-        let track = args[..at]
-            .iter()
-            .rev()
-            .find(|word| Kind::ALL.iter().any(|kind| kind.dashed() == word.as_str()));
-        return Ok(match track {
-            Some(flag) => Request::HelpOn(flag.clone()),
-            None => Request::Help,
-        });
-    }
-    if args.iter().any(|a| a == "-V" || a == "--version") {
-        return Ok(Request::Version);
-    }
-    let split = split_equals(args);
+    let split = split_equals(args)?;
     let args = &split[..];
 
     let mut region: Option<Region> = None;
@@ -3036,6 +3284,15 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
                     flag,
                     next: next.cloned(),
                     before: before.map(String::from),
+                });
+            }
+            // And a value left out leaves the option the flag after it, which
+            // a text took as its text: `--label --no-axis` named the track
+            // `--no-axis` and drew the ruler it was meant to leave out.
+            if let Some(next) = next {
+                return Err(ArgError::ValueAfter {
+                    flag,
+                    next: next.clone(),
                 });
             }
             word.ok_or(ArgError::MissingValue(flag))
@@ -3860,6 +4117,18 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
                                    values of a --traits column take theirs from --colors",
                     });
                 }
+                // And it is a colour, in a spelling a browser paints and the
+                // PDF reads: `#d55e0`, a digit short, was written into the
+                // fill as it stood, and the SVG drew the track black with
+                // nothing said, where the PDF said it could not read it.
+                if crate::pdf::color::parse(&text).is_none() {
+                    return Err(ArgError::BadValue {
+                        flag: "--color",
+                        given: text,
+                        expected: "a colour, as '#d55e00', a CSS name such as DarkRed, \
+                                   or rgb(213,94,0)",
+                    });
+                }
                 let track = once(&mut tracks, &mut given, "--color")?;
                 // Calls take one colour in place of a colour each consequence,
                 // and keep each consequence's shape: a figure whose calls had
@@ -4164,13 +4433,15 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
                 })?;
                 // A width becomes one column of pixels per band, so a figure
                 // wider than any screen or page asks for an allocation that
-                // fails rather than a figure. A small width is raised to a
-                // drawable one further down, so only the top end is refused.
-                if !px.is_finite() || px > MAX_WIDTH {
+                // fails rather than a figure. One at or under nought is no
+                // width at all, and was drawn at the narrowest a figure can
+                // be with nothing said. A small one is raised to that further
+                // down, which says so.
+                if !px.is_finite() || px <= 0.0 || px > MAX_WIDTH {
                     return Err(ArgError::BadValue {
                         flag: "--width",
                         given: text.clone(),
-                        expected: "a number of pixels, at most 100000",
+                        expected: "a number of pixels above nought, at most 100000",
                     });
                 }
                 width = Some(px);
@@ -4239,6 +4510,16 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
                 // Named as it was written, for a refusal to say back.
                 let flag = if flag == "-o" { "-o" } else { "--output" };
                 let path = PathBuf::from(value(flag)?);
+                // An empty name, as `-o ''` or `-o=` writes, was found out once
+                // the figure was drawn, by the system: `karyon: : No such file
+                // or directory`.
+                if path.as_os_str().is_empty() {
+                    return Err(ArgError::BadValue {
+                        flag,
+                        given: String::new(),
+                        expected: "the name of a file to write, as fig.svg or fig.pdf",
+                    });
+                }
                 if let Some(format) = named_format(&path) {
                     return Err(ArgError::NotSvg {
                         path: path.display().to_string(),
@@ -4278,15 +4559,12 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
                     // A word with coordinates in it is a locus written wrong,
                     // and says so. Any other word names a place: a gene, or a
                     // sequence drawn whole, found once the files are read.
+                    // One position, `chr1:18,350`, is a place too until then:
+                    // a sequence may be called so, as GRCh38's HLA contigs
+                    // are, `HLA-A*01:01:01:01`, and it is answered as one
+                    // position only where no file names it.
                     Err(error) => {
-                        if let Some((sequence, position)) = one_position(word) {
-                            return Err(ArgError::OnePosition {
-                                given: word.to_string(),
-                                sequence: sequence.to_string(),
-                                position,
-                            });
-                        }
-                        if written_as_a_locus(word) {
+                        if written_as_a_locus(word) && one_position(word).is_none() {
                             return Err(ArgError::BadRegion(error));
                         }
                         if first {
@@ -4388,10 +4666,44 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
     // A scan, a signal, windows, a segment table or a heatmap's table of
     // windows read on their own are a place too: every sequence they name.
     let genome_wide = !tracks.is_empty() && tracks.iter().all(TrackSpec::genome_wide);
+    // A figure made of phylogenies and panels of variable sites is drawn over
+    // no place, so a ruler in it measures nothing, and several places would
+    // draw the same tree once each: `S01:1-10 S02:1-10 tree.nwk` drew the
+    // whole tree twice, in panels with no names. One place is let go, as it
+    // always was, and said once the figure is drawn.
+    let unplaced = tracks.iter().any(|track| track.kind.takes_no_place())
+        && tracks
+            .iter()
+            .all(|track| track.kind.takes_no_place() || track.kind == Kind::Axis);
+    if unplaced && tracks.iter().any(|track| track.kind == Kind::Axis) {
+        return Err(ArgError::RulerOverNothing);
+    }
+    if unplaced && !more.is_empty() {
+        return Err(ArgError::PlacesOverNothing(more.len() + 1));
+    }
+    // A locus and nothing to draw over it drew a bare ruler, and with
+    // --no-axis an empty image, at exit 0. A place named by a word is looked
+    // up in the files, and with none is refused there, as a gene no file
+    // names or as a file whose name says nothing, which is the likelier.
+    let worded = named.is_some() || more.iter().any(|place| matches!(place, Place::Named(_)));
+    if tracks.is_empty() && !worded {
+        if let Some(place) = &region {
+            return Err(ArgError::NothingToDraw(place.to_string()));
+        }
+    }
+    // The ruler counts the columns, the times, the sites or the samples of a
+    // track that is its own place, where --axis sits, as it does when the
+    // place is written: `--msa aln.fasta --axis` was refused for want of a
+    // place that `aln:1-300 --axis --msa aln.fasta` drew without asking for.
+    let own = tracks.iter().any(|track| track.kind.own_place());
     if region.is_none()
         && named.is_none()
         && !genome_wide
-        && (tracks.is_empty() || tracks.iter().any(|track| track.kind.needs_region()))
+        && (tracks.is_empty()
+            || tracks.iter().any(|track| match track.kind {
+                Kind::Axis => !own,
+                kind => kind.needs_region(),
+            }))
     {
         return Err(placeless(&tracks));
     }
@@ -4494,7 +4806,8 @@ fn circled(
 /// drawn over a place beside tracks that alone would be drawn across the
 /// genome, named, since that line is right but for it, and where it is of a
 /// kind drawn across a genome itself, with the option that keeps it over a
-/// place. Otherwise, what the first argument is.
+/// place. Then the first file of a kind drawn over a place, with the line that
+/// draws it. Otherwise, what the first argument is.
 fn placeless(tracks: &[TrackSpec]) -> ArgError {
     let file = |track: &TrackSpec| match &track.source {
         Some(Source::Path(path)) => Some(path.display().to_string()),
@@ -4530,8 +4843,78 @@ fn placeless(tracks: &[TrackSpec]) -> ArgError {
             file: file(track),
             tied: track.tied(),
         },
+        Some(track) if !track.kind.genome_wide() => match file(track) {
+            Some(file) => place_first(track, file),
+            None => ArgError::NoRegion,
+        },
         _ => ArgError::NoRegion,
     }
+}
+
+/// What is said of `file`, read by `track`, where the line names no place.
+pub(crate) fn place_first(track: &TrackSpec, file: String) -> ArgError {
+    ArgError::PlaceFirst {
+        flag: (!track.guessed).then(|| track.kind.dashed()),
+        file,
+        sequence: track.kind == Kind::Sequence,
+    }
+}
+
+/// What is said of a figure named among the files, its `-o` left out.
+///
+/// It was answered with the track to read it as, or, not being there yet, as a
+/// gene no file names.
+pub(crate) fn to_write(file: &str) -> Option<String> {
+    let lower = file.to_ascii_lowercase();
+    (lower.ends_with(".svg") || lower.ends_with(".pdf"))
+        .then(|| format!("{file} is a figure to write: put -o before it, as -o {file}"))
+}
+
+/// What is said of a file named on its own whose name is no track's.
+pub(crate) fn unplaced(file: &str) -> String {
+    to_write(file).unwrap_or_else(|| {
+        format!(
+            "{file}: its name does not say what it holds; put its track before it, as --matrix \
+             {file} or --manhattan {file}, or give it to a track as --traits {file}"
+        )
+    })
+}
+
+/// How a place no file names is written, where it reads as one written some
+/// other way: a span with no sequence before it, a span as three words, which
+/// come here together or as the first of its numbers, or several places joined
+/// by commas. `sequence` is one the
+/// files name, for the example.
+pub(crate) fn written_as(place: &str, sequence: Option<&str>) -> Option<String> {
+    // A short number is a chromosome's name, and is left as one.
+    let position = |word: &str| {
+        word.chars().filter(char::is_ascii_digit).count() > 3
+            && word.chars().all(|c| c.is_ascii_digit() || c == ',')
+    };
+    let words: Vec<&str> = place.split_whitespace().collect();
+    // A span whose sequence was left out, which every file here may be on.
+    let ends = |word: &str| word.contains(['k', 'K', 'm', 'M', 'g', 'G']) || position(word);
+    if let Some((from, to)) = place.split_once('-') {
+        if along(place).flatten().is_some() && ends(from) && ends(to) {
+            let sequence = sequence.unwrap_or("chr1");
+            return Some(format!(
+                "A span comes after the name of its sequence, as {sequence}:{place}."
+            ));
+        }
+    }
+    if matches!(words[..], [one] if position(one))
+        || matches!(words[..], [_, from, to] if position(from) && position(to))
+    {
+        let sequence = sequence.unwrap_or("chr1");
+        return Some(format!("A span is one word, as {sequence}:1,000-2,000."));
+    }
+    let names: Vec<&str> = place.split(',').map(str::trim).collect();
+    (names.len() > 1 && names.iter().all(|name| !name.is_empty())).then(|| {
+        format!(
+            "Several places are written with a space between them, as {}.",
+            names.join(" ")
+        )
+    })
 }
 
 /// Whether a source is a file whose name ends in one of `endings`, in any
@@ -4611,6 +4994,8 @@ fn shading(text: &str) -> Result<Shading, ArgError> {
         ));
     } else if place.is_empty() {
         return Err(refused("a place, as chr1:1,001-2,000 or a gene"));
+    } else if let Some(written) = nearly_a_span(place) {
+        return Err(refused(written));
     } else {
         ShadePlace::Gene(place.to_string())
     };
@@ -4621,22 +5006,33 @@ fn shading(text: &str) -> Result<Shading, ArgError> {
     })
 }
 
+/// How a shade that is a span but for how it is written is written: its name
+/// after a colon in place of an equals sign, or its two ends joined by dots or
+/// a long dash. Looked up as a gene, each was answered with the annotation to
+/// add.
+fn nearly_a_span(place: &str) -> Option<&'static str> {
+    let a_span = |word: &str| {
+        Region::parse(word).is_ok() || one_position(word).is_some() || along(word).is_some()
+    };
+    if place.rsplit_once(':').is_some_and(|(span, _)| a_span(span)) {
+        return Some("its name after an equals sign, as chr1:1,001-2,000=peak");
+    }
+    let dashed = place
+        .replace("..", "-")
+        .replace(['\u{2012}', '\u{2013}', '\u{2014}'], "-");
+    (dashed != place && a_span(&dashed))
+        .then_some("a span with a hyphen between its ends, as chr1:1,001-2,000")
+}
+
 /// A span written with no sequence, as `120-180` or `150`, 1-based and
 /// inclusive, as 0-based half-open: `None` for a word that is not written as
 /// one, and `Some(None)` for one written as one that counts from nought or
 /// ends before it starts.
 fn along(word: &str) -> Option<Option<(u64, u64)>> {
-    let number = |digits: &str| -> Option<u64> {
-        let cleaned: String = digits.chars().filter(|c| !matches!(c, ',' | '_')).collect();
-        if cleaned.is_empty() || !cleaned.chars().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
-        cleaned.parse().ok()
-    };
     let (start, end) = match word.split_once('-') {
-        Some((start, end)) => (number(start)?, number(end)?),
+        Some((start, end)) => (position(start)?, position(end)?),
         None => {
-            let at = number(word)?;
+            let at = position(word)?;
             (at, at)
         }
     };
@@ -4719,33 +5115,27 @@ fn looks_like_a_file(word: &str) -> bool {
     )
 }
 
-/// Whether a word is written the way a locus is, a name and a span, so that
-/// failing to read it as one is the error rather than a place to look up.
 /// How far either side of one position the span offered in its place
 /// reaches, which is room for a read or two each way at a legible zoom.
 const AROUND: u64 = 200;
 
 /// The sequence and position of a locus written as one position,
 /// `chr1:18,350`, which is where a reader looking at one variant starts.
-fn one_position(word: &str) -> Option<(&str, u64)> {
+pub(crate) fn one_position(word: &str) -> Option<(&str, u64)> {
     let (sequence, at) = word.rsplit_once(':')?;
-    let digits: String = at.chars().filter(|c| !matches!(c, ',' | '_')).collect();
-    if sequence.is_empty() || digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    digits
-        .parse::<u64>()
-        .ok()
-        .filter(|position| *position > 0)
-        .map(|position| (sequence, position))
+    let at = position(at).filter(|at| *at > 0)?;
+    (!sequence.is_empty()).then_some((sequence, at))
 }
 
+/// Whether a word is written the way a locus is, a name and a span, so that
+/// failing to read it as one is the error rather than a place to look up. A
+/// word whose span is written some other way, `chr1:7610..7630`, may be a
+/// name, and is answered as [`ArgError::NotASpan`] once no file has it.
 fn written_as_a_locus(word: &str) -> bool {
     word.rsplit_once(':').is_some_and(|(_, span)| {
+        let digits = |c: char| c.is_ascii_digit() || matches!(c, ',' | '_' | '-');
         !span.is_empty()
-            && span
-                .chars()
-                .all(|c| c.is_ascii_digit() || matches!(c, ',' | '_' | '-'))
+            && (span.chars().all(digits) || span.split('-').all(|end| position(end).is_some()))
     })
 }
 
@@ -4764,9 +5154,15 @@ fn stdin_taken(tracks: &[TrackSpec]) -> bool {
 ///
 /// Only names that promise something: a path ending in `.svg` or `.pdf`, with
 /// no extension, or with one that names no image format is written as asked.
-/// A compressed SVG is on the list, since a reader of `.svgz` expects gzip.
+/// A compressed SVG is on the list, since a reader of `.svgz` expects gzip,
+/// and so is a name ending as a compressor ends one, `fig.svg.gz` or
+/// `fig.pdf.gz`, which was written as plain SVG under it.
 fn named_format(path: &std::path::Path) -> Option<&'static str> {
     const OTHERS: &[(&str, &str)] = &[
+        ("gz", "gzip"),
+        ("bz2", "bzip2"),
+        ("xz", "xz"),
+        ("zst", "zstd"),
         ("png", "PNG"),
         ("jpg", "JPEG"),
         ("jpeg", "JPEG"),
@@ -5166,10 +5562,60 @@ mod tests {
                 assert!(!advice.contains(never), "{name}: {never:?} in {said}");
             }
         }
+        // A name a compressor writes promises what it writes, and is refused
+        // with the file to write and the line that compresses it: under
+        // `fig.svg.gz` and `fig.pdf.gz` the figure was written as plain SVG.
+        for (name, said) in [
+            (
+                "fig.svg.gz",
+                "fig.svg.gz names a gzip file, and karyon writes SVG and PDF: write fig.svg and \
+                 compress it, as gzip -c fig.svg > fig.svg.gz",
+            ),
+            (
+                "out/fig.pdf.gz",
+                "out/fig.pdf.gz names a gzip file, and karyon writes SVG and PDF: write \
+                 out/fig.pdf and compress it, as gzip -c out/fig.pdf > out/fig.pdf.gz",
+            ),
+            (
+                "fig.gz",
+                "fig.gz names a gzip file, and karyon writes SVG and PDF: write fig.svg and \
+                 compress it, as gzip -c fig.svg > fig.gz",
+            ),
+            (
+                "fig.svg.xz",
+                "fig.svg.xz names an xz file, and karyon writes SVG and PDF: write fig.svg and \
+                 compress it, as xz -c fig.svg > fig.svg.xz",
+            ),
+            (
+                "fig.svg.bz2",
+                "fig.svg.bz2 names a bzip2 file, and karyon writes SVG and PDF: write fig.svg \
+                 and compress it, as bzip2 -c fig.svg > fig.svg.bz2",
+            ),
+        ] {
+            let error = parse(&args(&format!("chr1:1-10 -o {name}"))).unwrap_err();
+            assert_eq!(error.to_string(), said, "{name}");
+        }
+        // An empty name is refused before anything is drawn, where it was
+        // found out by the system once the figure was.
+        for line in ["chr1:1-10 -o", "chr1:1-10 --output"] {
+            let mut words = args(line);
+            words.push(String::new());
+            assert_eq!(
+                parse(&words).unwrap_err().to_string(),
+                format!(
+                    "{} does not take \"\", only the name of a file to write, as fig.svg or \
+                     fig.pdf",
+                    words[1]
+                )
+            );
+        }
+        assert!(parse(&args("chr1:1-10 -o=")).is_err());
         // A name that promises SVG, or nothing, is written as asked.
         for name in ["fig.svg", "FIG.SVG", "fig", "fig.v2", "-"] {
             assert!(
-                draw(&format!("chr1:1-10 --output {name}")).output.is_some(),
+                draw(&format!("chr1:1-10 d.bg --output {name}"))
+                    .output
+                    .is_some(),
                 "{name}"
             );
         }
@@ -5178,18 +5624,18 @@ mod tests {
     #[test]
     fn an_output_ending_in_pdf_is_written_as_pdf() {
         for name in ["fig.pdf", "FIG.PDF", "fig.Pdf", "out/fig.pdf"] {
-            let it = draw(&format!("chr1:1-10 -o {name}"));
+            let it = draw(&format!("chr1:1-10 d.bg -o {name}"));
             assert_eq!(it.output.as_deref(), Some(std::path::Path::new(name)));
             assert!(it.writes_pdf(), "{name}");
         }
         // Any other name is SVG, and so is standard output, which a PDF is
         // never written to.
         for line in [
-            "chr1:1-10 -o fig.svg",
-            "chr1:1-10 -o pdf",
-            "chr1:1-10 -o fig.pdf.svg",
-            "chr1:1-10 -o -",
-            "chr1:1-10",
+            "chr1:1-10 d.bg -o fig.svg",
+            "chr1:1-10 d.bg -o pdf",
+            "chr1:1-10 d.bg -o fig.pdf.svg",
+            "chr1:1-10 d.bg -o -",
+            "chr1:1-10 d.bg",
         ] {
             assert!(!draw(line).writes_pdf(), "{line}");
         }
@@ -5390,6 +5836,59 @@ mod tests {
         );
     }
 
+    /// The playground knows which flags describe the figure rather than a
+    /// track, since those stay where a file is drawn by another track and the
+    /// track's own options go.
+    #[test]
+    fn the_playground_knows_which_flags_are_the_figure_s() {
+        const SHIM: &str = include_str!("../../docs/assets/karyon-wasm.js");
+        let listed = SHIM
+            .split_once("var FIGURE = [")
+            .expect("the playground has no FIGURE list")
+            .1
+            .split_once("];")
+            .expect("the FIGURE list does not end")
+            .0;
+        let mut figure: Vec<&str> = listed
+            .split('"')
+            .filter(|piece| piece.starts_with('-'))
+            .collect();
+        // Asked of the parser: written before any track, an option of a track
+        // is refused for having none, once its value is one it takes, and an
+        // option of the figure never is.
+        let values = [
+            "1",
+            "max",
+            "#112233",
+            "bedgraph",
+            "area",
+            "circle",
+            "circular",
+            "labels",
+            "2.5",
+            "fraction",
+            "cladogram",
+        ];
+        let mut parser: Vec<&str> = FLAGS
+            .iter()
+            .copied()
+            .filter(|flag| !matches!(*flag, "--help" | "--version"))
+            .filter(|flag| !Kind::ALL.iter().any(|kind| kind.dashed() == *flag))
+            .filter(|flag| {
+                !values.iter().any(|value| {
+                    let line = args(&format!("chr1:1-10 {flag} {value} --coverage x.bg"));
+                    matches!(parse_line(&line), Err(ArgError::NoTrackYet(_)))
+                })
+            })
+            .collect();
+        figure.sort_unstable();
+        parser.sort_unstable();
+        assert_eq!(
+            figure, parser,
+            "the playground's FIGURE and the parser disagree"
+        );
+    }
+
     /// The playground's examples between them use every track flag, as its
     /// page says they do. A track added without an example is a failing test
     /// here rather than a sentence on the page that has stopped being true,
@@ -5578,8 +6077,10 @@ mod tests {
         assert_eq!(three.tracks.len(), 2);
         let error = parse(&args("rpoB chr1:0-100 reads.bam")).unwrap_err();
         assert!(matches!(error, ArgError::BadRegion(_)), "{error:?}");
-        let error = parse(&args("rpoB chr1:5000 reads.bam")).unwrap_err();
-        assert!(matches!(error, ArgError::OnePosition { .. }), "{error:?}");
+        // One position is a place until the files say whether one is called
+        // so.
+        let two = draw("rpoB chr1:5000 reads.bam");
+        assert_eq!(two.more, [Place::Named("chr1:5000".to_string())]);
     }
 
     /// A bigWig with no place is drawn across the whole genome after
@@ -6403,6 +6904,49 @@ mod tests {
         assert!(matches!(err, ArgError::MissingValue("--coverage")));
     }
 
+    /// An option whose value was left out is refused naming the flag after
+    /// it, as a track flag whose file was left out is. A text took the flag
+    /// as its text: `--label --no-axis` named the depth `--no-axis` and drew
+    /// the ruler it was meant to leave out, `--title --no-axis` titled the
+    /// figure so, both at exit 0, and `--label --height 50` was answered
+    /// that no gene is called 50.
+    #[test]
+    fn an_option_whose_value_was_left_out_names_the_flag_after_it() {
+        for (line, said) in [
+            (
+                "rpoB reads.bam --label --no-axis genes.gff3",
+                "--label takes its text after it; --no-axis came next",
+            ),
+            (
+                "rpoB reads.bam genes.gff3 --title --no-axis",
+                "--title takes its text after it; --no-axis came next",
+            ),
+            (
+                "rpoB reads.bam --label --height 50 genes.gff3",
+                "--label takes its text after it; --height came next",
+            ),
+            (
+                "rpoB reads.bam --height --log",
+                "--height takes its value after it; --log came next",
+            ),
+            (
+                "rpoB reads.bam genes.gff3 --rename -o fig.svg",
+                "--rename takes its value after it; -o came next",
+            ),
+        ] {
+            assert_eq!(parse(&args(line)).unwrap_err().to_string(), said, "{line}");
+        }
+        // A value that only starts with a dash is still a value.
+        assert_eq!(
+            draw("chr1:1-10 --heatmap h.tsv --center -1").tracks[0].center,
+            Some(-1.0)
+        );
+        assert_eq!(
+            draw("chr1:1-10 d.bg --title -x").title.as_deref(),
+            Some("-x")
+        );
+    }
+
     #[test]
     fn help_and_version_win_over_everything_else() {
         assert!(matches!(parse(&args("--help")).unwrap(), Request::Help));
@@ -6410,6 +6954,149 @@ mod tests {
             parse(&args("nonsense --version")).unwrap(),
             Request::Version
         ));
+    }
+
+    /// `-h` and `-V` are answered before anything else on the line, the
+    /// commands included, and the one written first is the one answered:
+    /// `--help` won wherever it stood, so `--version --help` printed the help,
+    /// and `help --version` asked for help on a track called `--version`.
+    /// Joined by `=`, the help takes a topic and the version is refused, where
+    /// each was an unknown flag answered `did you mean --help?`. And a short
+    /// flag in the wrong case finds its own, where `-v` and `-H` were both
+    /// answered with `-o`.
+    #[test]
+    fn the_help_or_the_version_written_first_is_answered_first() {
+        let asked = |line: &str| parse(&args(line)).unwrap();
+        assert!(matches!(asked("--version --help"), Request::Version));
+        assert!(matches!(asked("-h --version"), Request::Help));
+        assert!(matches!(asked("help --version"), Request::Version));
+        assert!(matches!(asked("man -V"), Request::Version));
+        assert!(matches!(asked("completions bash --help"), Request::Help));
+        for line in [
+            "--help=coverage",
+            "help coverage --help",
+            "chr1:1-10 --features g.gff3 --help=coverage",
+        ] {
+            assert!(
+                matches!(asked(line), Request::HelpOn(topic) if topic == "coverage"),
+                "{line}"
+            );
+        }
+        assert!(matches!(
+            asked("chr1:1-10 --coverage d.bg --help="),
+            Request::HelpOn(topic) if topic == "--coverage"
+        ));
+        assert_eq!(
+            parse(&args("--version=1")).unwrap_err().to_string(),
+            "--version takes no value, and was given \"1\": write it alone"
+        );
+        for (typed, meant) in [
+            ("-v", "-V"),
+            ("-H", "-h"),
+            ("-O", "-o"),
+            ("--Title", "--title"),
+        ] {
+            assert_eq!(nearest_flag(typed), Some(meant), "{typed}");
+            assert_eq!(
+                parse(&args(&format!("chr1:1-10 --coverage d.bg {typed}")))
+                    .unwrap_err()
+                    .to_string(),
+                format!("unknown flag {typed}; did you mean {meant}?")
+            );
+        }
+    }
+
+    /// `help` takes one topic, as `man` takes nothing and `completions` one
+    /// shell: a second word was passed over, and `karyon help coverage
+    /// windows` printed the help on coverage at exit 0.
+    #[test]
+    fn help_takes_one_topic_and_refuses_a_second() {
+        let said = parse(&args("help coverage windows"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            said.starts_with(
+                "karyon help takes one topic and nothing after it, and windows came next"
+            ),
+            "{said}"
+        );
+    }
+
+    /// A flag that takes no value, joined to one by `=`, is refused saying
+    /// so. Split as any other, `--no-axis=yes` left `yes` to be looked for as
+    /// a gene, and `--circular=` an empty word taken for a second place,
+    /// which `--circular` refused as several. `-o=fig.svg` is split as
+    /// `--output=fig.svg` is, where it was an unknown flag.
+    #[test]
+    fn a_flag_that_takes_no_value_is_refused_one_after_an_equals_sign() {
+        for (line, said) in [
+            (
+                "--no-axis=yes",
+                "--no-axis takes no value, and was given \"yes\": write it alone",
+            ),
+            (
+                "--axis=top",
+                "--axis takes no value, and was given \"top\": write it alone",
+            ),
+            (
+                "--circular=",
+                "--circular takes no value: write it alone, without the =",
+            ),
+        ] {
+            let error = parse(&args(&format!("rpoB reads.bam genes.gff3 {line}"))).unwrap_err();
+            assert_eq!(error.to_string(), said, "{line}");
+        }
+        assert_eq!(
+            draw("chr1:1-10 --coverage d.bg -o=fig.svg").output,
+            Some(PathBuf::from("fig.svg"))
+        );
+        // The list is the parser's: every flag on it reads nothing after it,
+        // and every other flag is refused at the end of a line for the value
+        // it has not got.
+        for flag in FLAGS
+            .iter()
+            .filter(|flag| !matches!(**flag, "--help" | "--version"))
+        {
+            let line = args(&format!("chr1:1-10 --coverage x.bg {flag}"));
+            let wants = matches!(
+                parse_line(&line),
+                Err(ArgError::MissingValue(_) | ArgError::FileAfter { .. })
+            );
+            assert_eq!(!wants, ALONE.contains(flag), "{flag}");
+        }
+    }
+
+    /// A value that is no colour is refused, as `--background` and
+    /// `--colors` refuse one. `#d55e0`, a digit short, was written into the
+    /// SVG as it stood and drew the track and its key in black, at exit 0,
+    /// and so did a word such as `notacolour`; a paint that names something
+    /// else, as `url(#g)`, names nothing the command line can make.
+    #[test]
+    fn a_colour_that_is_no_colour_is_refused() {
+        for given in [
+            "#d55e0",
+            "notacolour",
+            "#ggg",
+            "rgb(1,2)",
+            "url(#g)",
+            "none",
+            "",
+        ] {
+            let line = vec![
+                "chr1:1-1000".to_string(),
+                "--coverage".to_string(),
+                "d.bg".to_string(),
+                "--color".to_string(),
+                given.to_string(),
+            ];
+            assert_eq!(
+                parse(&line).unwrap_err().to_string(),
+                format!(
+                    "--color does not take {given:?}, only a colour, as '#d55e00', a CSS \
+                     name such as DarkRed, or rgb(213,94,0)"
+                ),
+            );
+        }
     }
 
     #[test]
@@ -6442,7 +7129,17 @@ mod tests {
 
     #[test]
     fn every_spelling_of_a_colour_still_goes_through() {
-        for given in ["#d55e00", "blue", "rgb(0,0,255)", "url(#g)"] {
+        for given in [
+            "#d55e00",
+            "#D55E00",
+            "#d50",
+            "#d55e0080",
+            "blue",
+            "DarkRed",
+            "rgb(0,0,255)",
+            "rgba(0, 0, 255, 0.5)",
+            "hsl(24 100% 42%)",
+        ] {
             let args = vec![
                 "chr1:1-1000".to_string(),
                 "--coverage".to_string(),
@@ -6460,8 +7157,10 @@ mod tests {
     #[test]
     fn a_width_no_renderer_could_draw_is_an_error_rather_than_a_panic() {
         // 1e308 used to reach an allocation of one column per pixel and abort
-        // the process with `capacity overflow`.
-        for given in ["1e308", "inf", "nan", "1e15", "100001"] {
+        // the process with `capacity overflow`. And one at or under nought,
+        // which is no width, was drawn at the narrowest a figure can be,
+        // with nothing said.
+        for given in ["1e308", "inf", "nan", "1e15", "100001", "0", "-0", "-900"] {
             let err = parse(&args(&format!(
                 "chr1:1-200 --coverage d.bg --width {given}"
             )))
@@ -6477,7 +7176,10 @@ mod tests {
                 "{given:?} was taken: {err}"
             );
         }
-        assert_eq!(draw("chr1:1-200 --width 100000").width, Some(100_000.0));
+        assert_eq!(
+            draw("chr1:1-200 d.bg --width 100000").width,
+            Some(100_000.0)
+        );
     }
 
     #[test]
@@ -6494,7 +7196,10 @@ mod tests {
              and a figure is drawn over at most 268435455"
         );
         // A whole large sequence is an ordinary figure and stays one.
-        assert_eq!(draw("chr1:1-248956422").region.unwrap().len(), 248_956_422);
+        assert_eq!(
+            draw("chr1:1-248956422 d.bg").region.unwrap().len(),
+            248_956_422
+        );
     }
 
     #[test]
@@ -6521,7 +7226,9 @@ mod tests {
     }
 
     /// One position is where someone looking at one variant starts, and it
-    /// was refused as a locus written wrong.
+    /// was refused as a locus written wrong. It is answered with a span
+    /// around it once the files are read, where none names it: a sequence
+    /// may be called so, as GRCh38's HLA contigs are.
     #[test]
     fn one_position_is_answered_with_a_span_around_it() {
         for (given, span) in [
@@ -6529,7 +7236,16 @@ mod tests {
             ("NC_1:18,350", "NC_1:18,150-18,550"),
             ("chr1:150", "chr1:1-350"),
         ] {
-            let error = parse(&args(&format!("{given} x.bam"))).unwrap_err();
+            assert_eq!(
+                draw(&format!("{given} x.bam")).named.as_deref(),
+                Some(given)
+            );
+            let (sequence, position) = one_position(given).unwrap();
+            let error = ArgError::OnePosition {
+                given: given.to_string(),
+                sequence: sequence.to_string(),
+                position,
+            };
             assert_eq!(
                 error.to_string(),
                 format!(
@@ -6683,10 +7399,13 @@ mod tests {
             ("pair.paf", Kind::Synteny),
             ("scan.assoc", Kind::Manhattan),
             ("scan.PHENO1.glm.linear", Kind::Manhattan),
+            ("plink2.PHENO1.glm.logistic.hybrid", Kind::Manhattan),
+            ("scan.PHENO1.glm.firth.gz", Kind::Manhattan),
             ("step1.regenie", Kind::Manhattan),
             ("run/SJ.out.tab", Kind::Junctions),
             ("hg38.cytoBand.txt", Kind::Ideogram),
             ("calls.bedmethyl", Kind::Methylation),
+            ("plink2.vcor", Kind::Pairs),
         ] {
             assert_eq!(Kind::for_file(file), Some(kind), "{file}");
         }
@@ -6742,7 +7461,7 @@ mod tests {
 
     #[test]
     fn a_rename_is_one_name_for_another_and_never_two() {
-        let it = draw("chr1:1-10 --rename 1=NC_1,2=NC_2 --rename 3=NC_3 --rename 1=NC_1");
+        let it = draw("chr1:1-10 d.bg --rename 1=NC_1,2=NC_2 --rename 3=NC_3 --rename 1=NC_1");
         assert_eq!(
             it.renames,
             [
@@ -6984,7 +7703,10 @@ mod tests {
         assert_eq!(two.more, [Place::Named("katG".to_string())]);
         // No place at all, and a track that is drawn in one.
         let error = parse(&args("calls.vcf genes.gff3")).unwrap_err();
-        assert!(matches!(error, ArgError::NoRegion), "{error:?}");
+        assert!(
+            matches!(&error, ArgError::PlaceFirst { file, .. } if file == "calls.vcf"),
+            "{error:?}"
+        );
     }
 
     /// `--panel-columns` takes a whole number of columns for a line of
@@ -7052,6 +7774,26 @@ mod tests {
         assert!(err.to_string().contains("the first argument is the place"));
     }
 
+    /// A file and nothing else is what a first try looks like. It is answered
+    /// with its own line and the word it lacked, in a command that parses.
+    #[test]
+    fn a_file_with_no_place_is_answered_with_the_line_that_draws_it() {
+        for (line, shown) in [
+            ("genes.gff3", "karyon chr1 genes.gff3"),
+            ("calls.vcf.gz", "karyon chr1 calls.vcf.gz"),
+            ("--features genes.gff3", "karyon chr1 --features genes.gff3"),
+            ("--tree t.nwk genes.gff3", "karyon chr1 genes.gff3"),
+            ("ref.fa", "karyon chr1 ref.fa"),
+        ] {
+            let said = parse(&args(line)).unwrap_err().to_string();
+            assert!(said.contains(&format!("{shown} draws")), "{line}: {said}");
+            draw(shown.strip_prefix("karyon ").unwrap());
+            let aligned = said.contains("karyon --msa ref.fa draws it with no place");
+            assert_eq!(aligned, line == "ref.fa", "{line}: {said}");
+        }
+        draw("--msa ref.fa");
+    }
+
     /// A tree is not drawn in a window, and a command line of trees was made
     /// to invent one, `x:1-1`, which the figure then printed as its locus.
     #[test]
@@ -7082,6 +7824,97 @@ mod tests {
         // And a region given to a tree is still taken, so no command line
         // that worked stops working.
         assert!(draw("tree:1-1 --tree t.nwk").region.is_some());
+    }
+
+    /// `--axis` beside a track that is its own place puts that track's ruler
+    /// where the flag sits, counting columns or weeks, as it does where the
+    /// place is written: `--msa aln.fasta --axis` was refused with a message
+    /// saying a figure of alignments goes without a place. Beside nothing
+    /// but phylogenies and variable sites it measures nothing, and is refused
+    /// saying so, with a place written or without.
+    #[test]
+    fn a_ruler_goes_where_axis_sits_over_a_track_that_is_its_own_place() {
+        for line in [
+            "--msa aln.fa --axis",
+            "--axis --frequencies counts.tsv",
+            "--logo aln.fa --axis",
+            "--selection fel.csv --axis",
+            "--squiggle r.slow5 --axis",
+            "--phylodynamics sky.tsv --axis --tree t.nwk",
+        ] {
+            let it = draw(line);
+            assert!(it.region.is_none(), "{line}");
+            assert!(!it.axis, "{line}: the automatic ruler is the flag's");
+        }
+        for line in [
+            "--tree t.nwk --axis",
+            "--axis --snps aln.fa",
+            "--tanglegram a.nwk --against b.nwk --axis",
+            "chr1:1-100 --tree t.nwk --axis",
+        ] {
+            let said = parse(&args(line)).unwrap_err().to_string();
+            assert!(
+                said.starts_with(
+                    "--axis measures the place a figure is drawn over, and nothing in this one \
+                     is drawn over a place: a phylogeny's x is a branch length"
+                ),
+                "{line}: {said}"
+            );
+        }
+        // A track drawn over a place still needs one written, ruler or not.
+        for line in [
+            "--msa aln.fa --features g.gff3 --axis",
+            "--msa aln.fa --ideogram c.txt --axis",
+        ] {
+            assert!(
+                matches!(
+                    parse(&args(line)).unwrap_err(),
+                    ArgError::PlaceFirst { flag: Some(_), .. }
+                ),
+                "{line}"
+            );
+        }
+    }
+
+    /// Several places for a figure drawn over none drew the same tree once
+    /// each, in panels with no names, and a place with nothing to draw over
+    /// it drew a bare ruler, or with `--no-axis` an empty image: both are
+    /// refused saying why.
+    #[test]
+    fn places_with_nothing_drawn_over_them_are_refused() {
+        let said = parse(&args("S01:1-10 S02:1-10 tree.nwk"))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            said,
+            "this line names 2 places, which draw a panel each, and nothing in this figure is \
+             drawn over a place: a phylogeny's x is a branch length, and a panel of variable \
+             sites' a site index; leave the places out"
+        );
+        for (line, place) in [
+            ("NC_000962.3:1-1000", "NC_000962.3:1-1000"),
+            (
+                "NC_000962.3:1-1,000 --no-axis --title x",
+                "NC_000962.3:1-1000",
+            ),
+            (
+                "NC_000962.3:1-1000 NC_000962.3:2001-3000",
+                "NC_000962.3:1-1000",
+            ),
+        ] {
+            assert_eq!(
+                parse(&args(line)).unwrap_err().to_string(),
+                format!(
+                    "{place} is a place, and the line names nothing to draw over it: write the \
+                     files after it, as karyon {place} reads.bam genes.gff3"
+                ),
+                "{line}"
+            );
+        }
+        // A ruler alone is something to draw, and is drawn; a gene's name
+        // alone is looked for in the files, and refused once they are read.
+        assert_eq!(draw("NC_000962.3:1-1000 --axis").tracks.len(), 1);
+        assert!(draw("rpoB").tracks.is_empty());
     }
     #[test]
     fn an_option_after_the_wrong_file_names_the_file_it_belongs_to() {
@@ -7402,6 +8235,15 @@ mod tests {
             ShadePlace::Locus(Region::new("chr1", 1_499, 1_500).unwrap())
         );
         assert_eq!(shade_of("120-180").place, ShadePlace::Along(119, 180));
+        assert_eq!(
+            shade_of("chr1:1k-1.5k").place,
+            ShadePlace::Locus(Region::new("chr1", 999, 1_500).unwrap())
+        );
+        assert_eq!(shade_of("2k").place, ShadePlace::Along(1_999, 2_000));
+        // A gene whose name has a colon or two dots in it is still one.
+        for gene in ["HLA-DRA", "orf1:a", "a..b"] {
+            assert_eq!(shade_of(gene).place, ShadePlace::Gene(gene.to_string()));
+        }
         assert_eq!(shade_of("150").place, ShadePlace::Along(149, 150));
         let gene = shade_of("katG=target");
         assert_eq!(gene.place, ShadePlace::Gene("katG".to_string()));
@@ -7433,6 +8275,15 @@ mod tests {
             );
         }
         assert!(refused("0-5").contains("counted from 1, as 120-180"));
+        // A span but for how it is written, and no gene to look up.
+        for named in ["chr1:100-200:peak", "100-200:peak", "chr1:1k-2k:peak"] {
+            let said = refused(named);
+            assert!(said.contains("as chr1:1,001-2,000=peak"), "{said}");
+        }
+        for dotted in ["chr1:100..200", "100..200", "chr1:100\u{2013}200"] {
+            let said = refused(dotted);
+            assert!(said.contains("a hyphen between its ends"), "{said}");
+        }
         assert!(refused("9-5").contains("counted from 1, as 120-180"));
         // A file is a track, and a shade reads none, the pipe included.
         for file in ["genes.bed", "regions.tsv", "peaks.bed.gz", "-"] {
@@ -7444,7 +8295,7 @@ mod tests {
         // A flag where the place should be is the place left out.
         let said = parse(&args("chr1:1-10000 d.bg --shade --label x")).unwrap_err();
         assert!(
-            matches!(said, ArgError::MissingValue("--shade")),
+            matches!(&said, ArgError::ValueAfter { flag: "--shade", next } if next == "--label"),
             "{said:?}"
         );
     }

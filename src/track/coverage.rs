@@ -30,7 +30,9 @@
 //! most, the mean or the least, and draws that alone.
 //!
 //! A column with nothing under it at all is skipped rather than drawn at
-//! zero, so a gap in the input stays a gap in the profile.
+//! zero, so a gap in the input stays a gap in the profile. A value of nought
+//! is not a gap: where every base in view holds one the profile runs along the
+//! floor, with the `0` it stands at beside it.
 //!
 //! # The ceiling moves unless it is pinned
 //!
@@ -852,17 +854,21 @@ impl Track for CoverageTrack {
         // A pin first, then the ceiling a figure of several shares, then the
         // largest value in view. A shared ceiling is rounded as a free one is,
         // so every profile reading it rounds it to the same top.
-        let data_ceiling = self
-            .axis
-            .max
-            .or(self.max)
+        let pinned = self.axis.max.or(self.max);
+        let data_ceiling = pinned
             .or(ctx.extent.map(|(_, high)| high))
             .or_else(|| self.visible_max(ctx.region))
-            .filter(|m| m.is_finite() && *m > 0.0);
-        let Some(data_ceiling) = data_ceiling else {
-            return;
+            .filter(|m| m.is_finite() && *m >= 0.0);
+        let (floor, ceiling, visual_ceiling) = match data_ceiling {
+            Some(most) if most > 0.0 => self.ends(most),
+            // Nought in every base in view is a measurement, a stretch lost
+            // or never read, and is drawn as one: the profile along the floor
+            // and the floor labelled. The band was left as empty as it is
+            // where nothing was measured. There is no top to label, since no
+            // value set one.
+            Some(_) if pinned.is_none() => self.flat(),
+            _ => return,
         };
-        let (floor, ceiling, visual_ceiling) = self.ends(data_ceiling);
         let transformed_floor = self.transform(floor);
         let span = self.transform(visual_ceiling) - transformed_floor;
         if span <= 0.0 {
@@ -1022,9 +1028,22 @@ impl CoverageTrack {
                     .map(|label| text_width(label, size))
                     .fold(0.0f64, f64::max)
             }
-            None => text_width("0", size),
+            None => {
+                let (floor, ceiling, _) = self.flat();
+                self.tick_labels(floor, ceiling, false)
+                    .iter()
+                    .map(|label| text_width(label, size))
+                    .fold(0.0f64, f64::max)
+            }
         };
         widest + 8.0
+    }
+
+    /// What [`CoverageTrack::ends`] is where every value in view is nought: a
+    /// band one unit tall, with its floor the only value on its scale.
+    fn flat(&self) -> (f64, f64, f64) {
+        let (floor, _, visual_ceiling) = self.ends(1.0);
+        (floor, floor, visual_ceiling)
     }
 
     /// The floor, the labelled ceiling and the ceiling the band is scaled to.
@@ -1069,7 +1088,9 @@ impl CoverageTrack {
             }
             power *= 10.0;
         }
-        values.push(ceiling);
+        if ceiling > floor {
+            values.push(ceiling);
+        }
         values
     }
 
@@ -1315,6 +1336,44 @@ mod tests {
         let track = CoverageTrack::new(0, vec![1.0, 2.0, 100.0, 3.0]);
         let window = Region::new("chr1", 0, 2).unwrap();
         assert_eq!(track.visible_max(&window), Some(2.0));
+    }
+
+    /// A window of nought is drawn as the measurement it is. It was left with
+    /// nothing in it but the rule under it, so a deleted region looked like a
+    /// track that had failed to draw.
+    #[test]
+    fn a_depth_of_nought_everywhere_is_drawn_along_the_floor() {
+        let window = Region::new("chr1", 0, 40).unwrap();
+        let drawn = |track: CoverageTrack| {
+            crate::figure::Figure::new(window.clone())
+                .push(track)
+                .to_svg()
+        };
+        let zero = || CoverageTrack::new(0, vec![0.0; 40]);
+        for (track, label) in [
+            (zero(), ">0</text>"),
+            (zero().log_scale(true), ">0 log</text>"),
+            (zero().axis(QuantitativeAxis::new().unit("x")), ">0x</text>"),
+        ] {
+            let svg = drawn(track);
+            let points = svg.split("<polyline points=\"").nth(1).expect("a profile");
+            let heights: Vec<&str> = points
+                .split('"')
+                .next()
+                .unwrap()
+                .split(' ')
+                .filter_map(|point| point.split(',').nth(1))
+                .collect();
+            assert!(heights.len() >= 2, "{svg}");
+            assert!(heights.iter().all(|y| *y == heights[0]), "{heights:?}");
+            assert_eq!(svg.matches(label).count(), 1, "{label} in {svg}");
+        }
+        // Nothing measured is still nothing drawn, and a pin still wins.
+        let nothing = drawn(CoverageTrack::new(0, vec![f64::NAN; 40]));
+        assert!(!nothing.contains("<polyline"), "{nothing}");
+        assert!(!nothing.contains(">0</text>"), "{nothing}");
+        let pinned = drawn(zero().max(30.0));
+        assert!(pinned.contains(">30</text>"), "{pinned}");
     }
 
     #[test]
