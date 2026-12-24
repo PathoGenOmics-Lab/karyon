@@ -86,7 +86,7 @@ line flag that draws it, and the route opens its page in this gallery.
 | The genotypes of a cohort: VCF with samples | [Genotypes by sample](../tracks/variation.md#genotypetrack), `--genotypes` | [Variation and association](variation-association.md) |
 | A value per sample per site: a table | [Genotype matrix](../tracks/variation.md#matrixtrack), `--matrix` | [Variation and association](variation-association.md) |
 | Association statistics: a table of position and value | [Association scan](../tracks/variation.md#manhattantrack), `--manhattan` | [Variation and association](variation-association.md) |
-| Site-wise results from a codon model | [Site-wise selection](../tracks/variation.md#selectiontrack) | [Variation and association](variation-association.md), [Evolution and surveillance](evolution-surveillance.md) |
+| Site-wise results from a codon model | [Site-wise selection](../tracks/variation.md#selectiontrack), `--selection` | [Variation and association](variation-association.md), [Evolution and surveillance](evolution-surveillance.md) |
 | A pairwise alignment: PAF from `minimap2` | [Dotplot](../tracks/comparison.md#dotplottrack), `--dotplot`, or [synteny ribbons](../tracks/comparison.md#syntenytrack), `--synteny` | [Comparisons and alignments](comparisons-alignments.md) |
 | Protein domains: an InterProScan table | [Domain architectures](../tracks/comparison.md#domaintrack), `--domains` | [Comparisons and alignments](comparisons-alignments.md) |
 | Genes from several genomes, and the hits between them | [Gene neighbourhoods](../tracks/comparison.md#locustrack), `--loci` with `--links` | [Comparisons and alignments](comparisons-alignments.md) |
@@ -94,10 +94,10 @@ line flag that draws it, and the route opens its page in this gallery.
 | Two trees over the same taxa | [Tanglegram](../tracks/phylogeny.md#tanglegramtrack), `--tanglegram` with `--against` | [Phylogeny and clades](phylogeny-clades.md) |
 | Spans carried by named taxa: Gubbins GFF3, and the tree | [Clade blocks](../tracks/phylogeny.md#cladetrack), `--clades` with `--with-tree` | [Phylogeny and clades](phylogeny-clades.md) |
 | Ancestral states, branch events or branch ω, as tree annotations | [Ancestral states and branch events](../tracks/phylogeny.md#treetrack), Rust only | [Evolution and surveillance](evolution-surveillance.md) |
-| Estimates through time, such as effective population size or R | [Phylodynamic trajectory](../tracks/evolution-surveillance.md#phylodynamictrack) | [Evolution and surveillance](evolution-surveillance.md) |
-| Lineage counts and totals through time | [Lineage surveillance](../tracks/evolution-surveillance.md#surveillancetrack) | [Evolution and surveillance](evolution-surveillance.md) |
+| Estimates through time, such as effective population size or R | [Phylodynamic trajectory](../tracks/evolution-surveillance.md#phylodynamictrack), `--phylodynamics` | [Evolution and surveillance](evolution-surveillance.md) |
+| Lineage counts and totals through time | [Lineage surveillance](../tracks/evolution-surveillance.md#surveillancetrack), `--frequencies` | [Evolution and surveillance](evolution-surveillance.md) |
 | Cytogenetic bands: a UCSC cytoBand table | [Ideogram](../tracks/whole-genome.md#ideogramtrack), `--ideogram` | [Whole genomes and maps](whole-genomes-geography.md) |
-| An assembly of many contigs or chromosomes | [Whole assembly](../tracks/whole-genome.md#genometrack), Rust only | [Whole genomes and maps](whole-genomes-geography.md) |
+| An assembly of many contigs or chromosomes | [Whole assembly](../tracks/whole-genome.md#genometrack): `--manhattan`, `--coverage`, `--windows` or `--copy-number` with no place | [Whole genomes and maps](whole-genomes-geography.md) |
 | A circular chromosome or plasmid | [Circular genome](../guide/plot.md), `--circular` | [Whole genomes and maps](whole-genomes-geography.md) |
 | A latitude and longitude per sample | [Map](../guide/maps.md), Rust only | [Whole genomes and maps](whole-genomes-geography.md) |
 

@@ -615,6 +615,7 @@ impl CladeTrack {
         Some(NameSpot { inside, boxes })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_block(
         &self,
         ctx: &mut DrawContext<'_>,

@@ -116,7 +116,7 @@ On the [command line](../guide/cli.md), 35 of the 38 have a flag. Each flag star
 | Track | Draws | Rust | Command line |
 |:--|:--|:--|:--|
 | [IdeogramTrack](whole-genome.md#ideogramtrack) | A whole chromosome, with the region marked | `.add_ideogram(length, bands)` | `--ideogram` |
-| [GenomeTrack](whole-genome.md#genometrack) | The sequences of an assembly, end to end | `.add_genome(genome)` | none |
+| [GenomeTrack](whole-genome.md#genometrack) | The sequences of an assembly, end to end | `.add_genome(genome)` | drawn by itself |
 
 ## Scales and keys
 
@@ -126,7 +126,7 @@ On the [command line](../guide/cli.md), 35 of the 38 have a flag. Each flag star
 |:--|:--|:--|:--|
 | [AxisTrack](scales-keys.md#axistrack) | The coordinate ruler | `.add_axis()` | `--axis` |
 | [CodonTrack](scales-keys.md#codontrack) | A ruler in codons, with the residues | `.add_codons(start, end, strand)` | `--codons` |
-| [LegendTrack](scales-keys.md#legendtrack) | A key to the colours, as a band | `.add_legend(legend)` | none |
+| [LegendTrack](scales-keys.md#legendtrack) | A key to the colours, as a band | `.add_legend(legend)` | drawn by itself |
 
 !!! note "Coordinates"
     Positions in Rust are 0-based and half-open, the BED convention, so a GFF3 interval `759806..763325` is `Feature::new(759_805, 763_325)` and a VCF `POS` is `POS - 1`; the readers convert for you. The exceptions are what a reader sees: locus strings and ruler labels are 1-based and inclusive, as samtools and IGV write them. Not every axis is genomic either. An alignment counts columns, a variable-site panel counts sites, a squiggle counts samples, a domain track counts residues, the time tracks count time points, and a tree measures branch length across. See [Coordinates](../how-it-works/coordinates.md).
@@ -180,7 +180,7 @@ The Command line column above maps each flag to its track. A few flags need comp
 - **A gene and its CDS.** `--codons` reads no file of its own: it numbers the CDS the figure's annotation writes for the gene the figure is placed on, and takes its letters from the figure's `--sequence`.
 - **Standard input.** Any track file may be `-`, for one track per command, which is how CRAM gets in: `samtools` already writes the text these readers take. A BAM, a BCF, a bigWig, a bigBed, a 2bit and a `.hic` are named instead, since each is read out of order through an index.
 
-Three tracks are library only. `TranscriptionUnitTrack` and `GenomeTrack` would need a table with no single standard behind it, and `LegendTrack` is built from what the other tracks drew rather than from a file; the command line draws that one by itself, under a figure with colours to key. The whole grammar is in [Command line](../guide/cli.md).
+Three tracks have no flag. `TranscriptionUnitTrack` is library only, since it would need a table with no single standard behind it. The command line draws the other two by itself: `GenomeTrack` under a scan, depth, windows or copy number file named with no place, and `LegendTrack` under a figure with colours to key. The whole grammar is in [Command line](../guide/cli.md).
 
 ## Where next
 
