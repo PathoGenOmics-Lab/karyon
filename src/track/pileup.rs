@@ -891,12 +891,16 @@ impl PileupTrack {
             ctx.svg
                 .rect_opacity(left, top, width, self.read_height, color, opacity);
         } else if let Some(hue) = washed {
-            let inset = line / 2.0;
+            // Half the line, or as much of it as the read has room for: a read
+            // thinner than its own edge is all edge. The bounds are taken one
+            // after the other because two halves of one height need not meet to
+            // the last digit, and `clamp` stops the program when they cross.
+            let inset = (line / 2.0).min(self.read_height / 2.0).min(width / 2.0);
             let points: Vec<(f64, f64)> = points
                 .iter()
                 .map(|&(x, y)| {
-                    let x = x.clamp(left + inset, right - inset);
-                    let y = y.clamp(top + inset, bottom - inset);
+                    let x = x.max(left + inset).min(right - inset);
+                    let y = y.max(top + inset).min(bottom - inset);
                     (x, y)
                 })
                 .collect();
@@ -1024,6 +1028,46 @@ mod tests {
 
     fn scale(region: &Region) -> Scale {
         Scale::new(region, 0.0, 800.0)
+    }
+
+    /// A read thinner than its own edge stopped the program: the corners were
+    /// held between two bounds that had crossed.
+    #[test]
+    fn a_read_thinner_than_its_edge_is_drawn_all_edge() {
+        let reads: Vec<Read> = (0..8)
+            .map(|at| {
+                let strand = if at % 2 == 0 {
+                    Strand::Forward
+                } else {
+                    Strand::Reverse
+                };
+                Read::aligned(at * 20, 37).strand(strand)
+            })
+            .collect();
+        for (hairline, height) in [
+            (3.0, 1.0),
+            (1.7, 1.1),
+            (0.8, 1.0),
+            (40.0, 7.3),
+            (f64::INFINITY, 6.0),
+            (f64::NAN, 6.0),
+            (0.8, f64::INFINITY),
+        ] {
+            let mut theme = Theme::light();
+            theme.tokens.hairline = hairline;
+            let svg = Figure::new(region())
+                .theme(theme)
+                .push(
+                    PileupTrack::new(reads.clone())
+                        .read_height(height)
+                        .coloring(ReadColoring::Strand),
+                )
+                .to_svg();
+            assert!(!svg.contains("NaN"), "{hairline} {height}");
+            if height.is_finite() && hairline.is_finite() {
+                assert_eq!(svg.matches("<polygon").count(), 8, "{hairline} {height}");
+            }
+        }
     }
 
     // Two reads one base apart, which collides at one pixel per base and

@@ -3140,6 +3140,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Plot::save` makes the key of `Plot::add_key` again for each save. The key
   drawn by the first was kept with the colours it had, so a stack saved light
   and then dark named every colour of the dark figure by its light one.
+- A pileup coloured by strand draws reads thinner than their own edge. With a
+  thick hairline in the theme, or a read height of one pixel at a larger scale,
+  the two bounds the corners are held between crossed and the program stopped.
 
 ### Changed
 
