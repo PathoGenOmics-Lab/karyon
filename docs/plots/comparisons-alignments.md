@@ -29,32 +29,32 @@ file can be drawn either way. For two trees over the same taxa, use a
 
 <div class="k-plots" markdown>
 
--   [![A conservation logo above an alignment of twelve isolates over 120 columns, each row a quiet bar with only the bases that disagree with the first isolate painted](../assets/figures/example-msa.svg){ width="940" height="326" loading="lazy" }](../tracks/comparison.md#msatrack)
+-   [![Twenty columns of an alignment beside its tree, every letter shown and only the ones that differ coloured](../assets/start/card-alignment.svg){ .k-light .k-card width="400" height="260" loading="lazy" }![Twenty columns of an alignment beside its tree, every letter shown and only the ones that differ coloured](../assets/start/card-alignment-dark.svg){ .k-dark .k-card width="400" height="260" loading="lazy" }](../tracks/comparison.md#msatrack)
 
     **[Multiple alignment](../tracks/comparison.md#msatrack)**
     Rows over alignment columns with only the disagreements painted, against the consensus or a row you name.
 
--   [![Twenty-two columns of a KatG protein alignment across five strains, every residue shown and coloured by physicochemical class, with one gap](../assets/figures/example-msa-protein.svg){ width="720" height="174" loading="lazy" .k-wide }](../tracks/comparison.md#msatrack)
+-   [![Twenty-two columns of a protein alignment across five strains, every residue coloured by its chemical class, with one gap](../assets/cards/msa-protein.svg){ .k-light .k-card width="400" height="140" loading="lazy" }![Twenty-two columns of a protein alignment across five strains, every residue coloured by its chemical class, with one gap](../assets/cards/msa-protein-dark.svg){ .k-dark .k-card width="400" height="140" loading="lazy" }](../tracks/comparison.md#msatrack)
 
     **[Protein alignment](../tracks/comparison.md#msatrack)**
     Every residue shown and coloured by one of six physicochemical classes.
 
--   [![Node bubbles and host bars on a rectangular tree, ancestral-host donuts on a radial tree, and an alignment and four protein architectures of sensor, repeat and kinase domains with rows sorted by the tree beside them](../assets/figures/example-phylo-faces.svg){ width="1386" height="660" loading="lazy" }](../tracks/comparison.md#domaintrack)
+-   [![Four proteins beside their tree, each with a sensor and a kinase domain, two of them with one or two repeats between](../assets/cards/domains.svg){ .k-light .k-card width="400" height="163" loading="lazy" }![Four proteins beside their tree, each with a sensor and a kinase domain, two of them with one or two repeats between](../assets/cards/domains-dark.svg){ .k-dark .k-card width="400" height="163" loading="lazy" }](../tracks/comparison.md#domaintrack)
 
     **[Domain architectures](../tracks/comparison.md#domaintrack)**
     Domains, motifs or repeats as labelled intervals, one protein per row and one colour per label; a tree beside the rows makes a gain or a loss read by clade.
 
--   [![Two M. tuberculosis chromosomes compared as a dotplot, where an inversion runs as an anti-diagonal and a translocated block sits off the main diagonal, above the same alignment drawn as ribbons](../assets/figures/example-synteny.svg){ width="900" height="437" loading="lazy" }](../tracks/comparison.md#dotplottrack)
+-   [![Two assemblies as a dotplot: a broken blue diagonal, and one pink stretch running the other way where the sequence is turned round](../assets/start/card-dotplot.svg){ .k-light .k-card width="400" height="284" loading="lazy" }![Two assemblies as a dotplot: a broken blue diagonal, and one pink stretch running the other way where the sequence is turned round](../assets/start/card-dotplot-dark.svg){ .k-dark .k-card width="400" height="284" loading="lazy" }](../tracks/comparison.md#dotplottrack)
 
     **[Dotplot](../tracks/comparison.md#dotplottrack)**
     Alignment blocks as diagonals on two axes: an inversion is an anti-diagonal, and a translocation is a diagonal that has slid sideways.
 
--   [![An inversion close up: two sequence bars joined by ribbons that cross where the alignment reverses, above a feature marking the inverted segment](../assets/figures/example-synteny-inversion.svg){ width="760" height="251" loading="lazy" }](../tracks/comparison.md#syntenytrack)
+-   [![Two assemblies joined by ribbons, straight where they agree, crossed and pink where a stretch is turned round](../assets/start/card-assemblies.svg){ .k-light .k-card width="400" height="204" loading="lazy" }![Two assemblies joined by ribbons, straight where they agree, crossed and pink where a stretch is turned round](../assets/start/card-assemblies-dark.svg){ .k-dark .k-card width="400" height="204" loading="lazy" }](../tracks/comparison.md#syntenytrack)
 
     **[Synteny ribbons](../tracks/comparison.md#syntenytrack)**
     The same blocks as ribbons between two bars, compact enough to stack under coverage and genes; an inversion is a twist.
 
--   [![The ESX-1 locus in H37Rv, M. bovis and BCG, genes drawn as arrows and joined by identity ribbons, with the block deleted in BCG left without ribbons](../assets/figures/example-cluster.svg){ width="880" height="258" loading="lazy" }](../tracks/comparison.md#locustrack)
+-   [![One gene cluster in three genomes, genes as arrows joined by grey identity ribbons, with five genes in blue that the third genome has lost](../assets/cards/loci.svg){ .k-light .k-card width="400" height="258" loading="lazy" }![One gene cluster in three genomes, genes as arrows joined by grey identity ribbons, with five genes in blue that the third genome has lost](../assets/cards/loci-dark.svg){ .k-dark .k-card width="400" height="258" loading="lazy" }](../tracks/comparison.md#locustrack)
 
     **[Gene neighbourhoods](../tracks/comparison.md#locustrack)**
     One row per genome, genes as arrows and identity ribbons to the row below; genes with no match are outlined, because the absence is usually the finding.

@@ -58,8 +58,8 @@ draw signal reads.slow5
 
 # The same figures for the cards that link to those pages, drawn at the width
 # of a card. Cropped or shrunk from the page's own, a card showed half a gene
-# or letters too small to read. The rows of samples are left out of this list:
-# they fill a card at the page's width. The last two are the gallery's.
+# or letters too small to read. The gallery's other cards are drawn by
+# `examples/cards.rs`.
 card() {
   name="$1"; shift
   if [ "$kind" = pdf ]; then return; fi
@@ -79,3 +79,23 @@ card selection --selection fel.csv
 card signal reads.slow5
 card frames rpoB genes.gff3 --codons --orfs ref.fa
 card folded tree.nwk --traits samples.tsv --columns lineage --max-rows 14
+card features pEX1 pEX1.gff3
+card orfs rpoB genes.gff3 --orfs ref.fa
+card ruler NC_000962.3:759,000-764,000 genes.gff3
+card codons NC_000962.3:761,121-761,162 calls.vcf.gz genes.gff3 ref.fa --codons
+card coverage NC_000962.3 sampleA.bedgraph sampleB.bedgraph
+card sequence NC_000962.3:761,130-761,165 --sequence ref.fa calls.vcf.gz
+card variants rpoB calls.vcf.gz genes.gff3
+card genotypes NC_000962.3:760,900-761,300 --genotypes cohort.vcf.gz --with-tree tree.nwk \
+  --max-rows 12
+card copies tumour.cns --ploidy 2
+card linkage 1:661,000-861,000 gwas.assoc --ld lead.ld --threshold genome-wide
+card heatmap NC_000962.3 --heatmap depths.tsv --relative --row-height 5 --no-names
+card alignment aln:1-20 --msa aln.fasta --with-tree tree.nwk --max-rows 14
+card dotplot asm1_chr1 --dotplot assemblies.paf
+card circular-tree tree.nwk --projection circular --traits samples.tsv --columns lineage \
+  --no-legend
+card unrooted-tree tree.nwk --projection unrooted --traits samples.tsv --columns lineage \
+  --no-legend
+card phylodynamics --phylodynamics reproduction.tsv --threshold 1
+card frequencies --frequencies lineages.tsv

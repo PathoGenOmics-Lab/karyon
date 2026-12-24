@@ -22,12 +22,12 @@ it is drawn over one.
     **[An association scan](scan.md)**
     A table from PLINK, REGENIE, SAIGE or another association tool.
 
--   [![A tree and its samples](../assets/start/tree.svg){ .k-light width="720" height="738" loading="lazy" }![A tree and its samples](../assets/start/tree-dark.svg){ .k-dark width="720" height="738" loading="lazy" }](tree.md)
+-   [![A tree and its samples](../assets/start/card-folded.svg){ .k-light .k-card width="400" height="310" loading="lazy" }![A tree and its samples](../assets/start/card-folded-dark.svg){ .k-dark .k-card width="400" height="310" loading="lazy" }](tree.md)
 
     **[A tree and its samples](tree.md)**
     A Newick tree and a sheet of what you know about each sample.
 
--   [![An alignment and its tree](../assets/start/alignment.svg){ .k-light width="720" height="642" loading="lazy" }![An alignment and its tree](../assets/start/alignment-dark.svg){ .k-dark width="720" height="642" loading="lazy" }](alignment.md)
+-   [![An alignment and its tree](../assets/start/card-alignment.svg){ .k-light .k-card width="400" height="260" loading="lazy" }![An alignment and its tree](../assets/start/card-alignment-dark.svg){ .k-dark .k-card width="400" height="260" loading="lazy" }](alignment.md)
 
     **[An alignment and its tree](alignment.md)**
     An aligned FASTA, in the order of a tree drawn beside it.
@@ -48,12 +48,12 @@ it is drawn over one.
     **[A plasmid or circular genome](plasmid.md)**
     A plasmid's annotation drawn round, its genes as arrows on a ring.
 
--   [![A heatmap of many samples](../assets/start/heatmap.svg){ .k-light width="720" height="602" loading="lazy" }![A heatmap of many samples](../assets/start/heatmap-dark.svg){ .k-dark width="720" height="602" loading="lazy" }](samples.md)
+-   [![A heatmap of many samples](../assets/start/card-heatmap.svg){ .k-light .k-card width="400" height="334" loading="lazy" }![A heatmap of many samples](../assets/start/card-heatmap-dark.svg){ .k-dark .k-card width="400" height="334" loading="lazy" }](samples.md)
 
     **[A heatmap of many samples](samples.md)**
     The depth or copy number of many samples, in the order of a tree.
 
--   [![Genotypes of many samples](../assets/start/genotypes.svg){ .k-light width="720" height="732" loading="lazy" }![Genotypes of many samples](../assets/start/genotypes-dark.svg){ .k-dark width="720" height="732" loading="lazy" }](genotypes.md)
+-   [![Genotypes of many samples](../assets/start/card-genotypes.svg){ .k-light .k-card width="400" height="268" loading="lazy" }![Genotypes of many samples](../assets/start/card-genotypes-dark.svg){ .k-dark .k-card width="400" height="268" loading="lazy" }](genotypes.md)
 
     **[Genotypes of many samples](genotypes.md)**
     A cohort's VCF, a row per sample, in the order of a tree.

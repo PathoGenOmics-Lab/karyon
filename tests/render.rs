@@ -589,3 +589,71 @@ fn a_figure_of_any_density_and_size_keeps_every_row_in_its_band() {
         }
     }
 }
+
+/// Every card of the site shows a figure drawn at the width of a card, whole,
+/// for the light page and for the dark one, at the size the page keeps for it.
+///
+/// The cards used to be large figures cut to the shape of a card, which showed
+/// half a title and the left end of a track, and several cards one figure.
+#[test]
+fn every_card_of_the_site_shows_a_whole_figure_of_its_own() {
+    use std::path::Path;
+
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+    let mut pages = vec![docs.join("index.md"), docs.join("your-data/index.md")];
+    for entry in fs::read_dir(docs.join("plots")).unwrap() {
+        pages.push(entry.unwrap().path());
+    }
+    let size = |tag: &str| -> (f64, f64) {
+        let read = |name: &str| -> f64 {
+            let rest = tag.split(&format!("{name}=\"")).nth(1).unwrap_or(tag);
+            rest.split('"').next().unwrap().parse().unwrap()
+        };
+        (read(" width"), read(" height"))
+    };
+
+    let mut cards = 0;
+    for page in &pages {
+        let text = fs::read_to_string(page).unwrap();
+        let mut shown = std::collections::BTreeSet::new();
+        for line in text.lines().filter(|line| line.starts_with("-   [![")) {
+            // `![alt](file){ attributes }`, once for each page.
+            let pictures: Vec<(&str, &str)> = line
+                .split("![")
+                .skip(1)
+                .map(|picture| {
+                    let (_, rest) = picture.split_once("](").unwrap();
+                    let (file, rest) = rest.split_once(')').unwrap();
+                    (file, rest.split('}').next().unwrap())
+                })
+                .collect();
+            assert_eq!(pictures.len(), 2, "{page:?}: {line}");
+            for ((file, attributes), scheme) in pictures.iter().zip([".k-light", ".k-dark"]) {
+                assert!(
+                    attributes.contains(scheme) && attributes.contains(".k-card"),
+                    "{page:?}: {file} is not a card's figure"
+                );
+                let path = page.parent().unwrap().join(file);
+                let svg = fs::read_to_string(&path).unwrap_or_else(|_| panic!("{page:?}: {file}"));
+                let (width, height) = size(svg.split('>').next().unwrap());
+                let (kept, tall) = size(attributes);
+                assert!(
+                    (width - kept).abs() < 1.0 && (height - tall).abs() < 1.0,
+                    "{page:?}: {file} is {width} by {height}, not {kept} by {tall}"
+                );
+            }
+            assert_eq!(
+                pictures[1].0,
+                pictures[0].0.replace(".svg", "-dark.svg"),
+                "{page:?}"
+            );
+            assert!(
+                shown.insert(pictures[0].0.to_string()),
+                "{page:?} shows {} on two cards",
+                pictures[0].0
+            );
+            cards += 1;
+        }
+    }
+    assert!(cards >= 60, "only {cards} cards");
+}

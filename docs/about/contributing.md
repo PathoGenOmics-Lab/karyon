@@ -116,13 +116,20 @@ the result into the site's own copies:
 
 ```bash
 for example in examples/*.rs; do
-  cargo run --example "$(basename "$example" .rs)" -- assets
+  name="$(basename "$example" .rs)"
+  [ "$name" = cards ] || cargo run --example "$name" -- assets
 done
 cp assets/*.svg docs/assets/figures/
+cargo run --example cards -- docs/assets/cards
+sh docs/data/draw.sh target/release/karyon
 ```
 
+The last two draw the site's own: the small figure on each card of the gallery,
+and the figures the pages print a command for, with a release build of the
+command line.
+
 CI does the same and fails when a committed figure, under `assets/` or under
-`docs/assets/figures/`, disagrees with the code that draws it. Its list of
+`docs/assets/`, disagrees with the code that draws it. Its list of
 examples in `ci.yml` has to match `examples/`, so a new example is added there
 too, or the job fails and names it. The run also turns every figure into a
 PNG and uploads them as the `visual-gallery` artifact, which shows a rendering
@@ -195,7 +202,9 @@ coordinate axis at all. A track that the crate itself ships then needs:
 - **Tests**, including one that pins a known coordinate to a known pixel. Track
   arithmetic is where the silent errors live.
 - **A figure**: a panel in `examples/figures/gallery.rs`, or an example of its
-  own, rendered into `assets/` and copied to `docs/assets/figures/`.
+  own, rendered into `assets/` and copied to `docs/assets/figures/`. And a small
+  one for its card in the gallery, in `examples/figures/cards.rs`, or in
+  `docs/data/draw.sh` where an example file of the site can draw it.
 - **Documentation**: an entry on its family's page of the
   [track catalogue](../tracks/index.md), and a line in `CHANGELOG.md` that
   says why the track exists, not only that it was added.

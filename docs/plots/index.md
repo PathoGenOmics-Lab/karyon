@@ -18,7 +18,7 @@ the buttons under it or a pinch, and hover a mark for what it holds.
 
 <div class="k-plots" markdown>
 
--   [![A read depth profile with a dropout, a reference band, the rpoB gene with its resistance-determining region, and variant lollipops, all on one axis](../assets/figures/example.svg){ width="900" height="305" loading="lazy" }](signal-sequence.md)
+-   [![Read depth of two samples along a chromosome, the first with a stretch no read covers and a stretch at twice the depth](../assets/start/card-coverage.svg){ .k-light .k-card width="400" height="226" loading="lazy" }![Read depth of two samples along a chromosome, the first with a stretch no read covers and a stretch at twice the depth](../assets/start/card-coverage-dark.svg){ .k-dark .k-card width="400" height="226" loading="lazy" }](signal-sequence.md)
 
     **[Signal and sequence](signal-sequence.md)**
     A value or a symbol at every position: depth, windowed statistics, methylation by strand, the reference bases, logos and per-base attribution.
@@ -28,17 +28,17 @@ the buttons under it or a pinch, and hover a mark for what it holds.
     **[Annotation and coordinates](annotation-coordinates.md)**
     Genes, transcription units and reading frames, with rulers in bases or codons and a key to the colours.
 
--   [![An association scan over rpoB whose peak crosses the threshold line, the gene beneath it, and a genotype matrix of the isolates at the associated sites](../assets/figures/example-association.svg){ width="940" height="348" loading="lazy" }](variation-association.md)
+-   [![An association scan whose peak crosses the threshold line, above the genotypes of six isolates at the associated sites](../assets/cards/association.svg){ .k-light .k-card width="400" height="223" loading="lazy" }![An association scan whose peak crosses the threshold line, above the genotypes of six isolates at the associated sites](../assets/cards/association-dark.svg){ .k-dark .k-card width="400" height="223" loading="lazy" }](variation-association.md)
 
     **[Variation and association](variation-association.md)**
     From one call to a cohort: point and structural variants, copy number, variable sites, genotype matrices, association scans and site-wise selection.
 
--   [![Reads packed into rows under a depth profile and a candidate SNV, coloured by strand, with mismatches painted against the reference, a deletion, an insertion, faded low-quality reads and a count of the reads not shown](../assets/figures/example-pileup.svg){ width="920" height="473" loading="lazy" }](reads-molecules.md)
+-   [![Reads packed into rows and coloured by strand, with a mismatch that lines up across several of them](../assets/cards/pileup.svg){ .k-light .k-card width="400" height="196" loading="lazy" }![Reads packed into rows and coloured by strand, with a mismatch that lines up across several of them](../assets/cards/pileup-dark.svg){ .k-dark .k-card width="400" height="196" loading="lazy" }](reads-molecules.md)
 
     **[Reads and molecules](reads-molecules.md)**
     The evidence one molecule at a time: pileups, split reads, per-read methylation, splice junctions and raw nanopore current.
 
--   [![Two M. tuberculosis chromosomes compared as a dotplot, where an inversion runs as an anti-diagonal and a translocated block sits off the main diagonal, above the same alignment drawn as ribbons](../assets/figures/example-synteny.svg){ width="900" height="437" loading="lazy" }](comparisons-alignments.md)
+-   [![Two chromosomes compared twice: as a dotplot, and as ribbons where a pink stretch is turned round and two blocks change places](../assets/cards/comparison.svg){ .k-light .k-card width="400" height="320" loading="lazy" }![Two chromosomes compared twice: as a dotplot, and as ribbons where a pink stretch is turned round and two blocks change places](../assets/cards/comparison-dark.svg){ .k-dark .k-card width="400" height="320" loading="lazy" }](comparisons-alignments.md)
 
     **[Comparisons and alignments](comparisons-alignments.md)**
     Two or more sequences compared: alignments, domain architectures, dotplots, synteny ribbons and gene neighbourhoods.
@@ -53,7 +53,7 @@ the buttons under it or a pinch, and hover a mark for what it holds.
     **[Evolution and surveillance](evolution-surveillance.md)**
     Results fitted upstream: ancestral states, selection on branches and at sites, population trajectories and lineage counts through time.
 
--   [![The 4.41 Mb H37Rv chromosome as concentric rings of genes, GC content and GC skew, with resistance mutations marked and chords across the middle joining the ends of two rearrangements](../assets/figures/example-circular.svg){ width="688" height="688" loading="lazy" }](whole-genomes-geography.md)
+-   [![A bacterial chromosome as concentric rings of genes on both strands and GC skew, with two genes named](../assets/cards/circular.svg){ .k-light .k-card width="400" height="400" loading="lazy" }![A bacterial chromosome as concentric rings of genes on both strands and GC skew, with two genes named](../assets/cards/circular-dark.svg){ .k-dark .k-card width="400" height="400" loading="lazy" }](whole-genomes-geography.md)
 
     **[Whole genomes and maps](whole-genomes-geography.md)**
     Context beyond one locus: an ideogram, a whole assembly, a circular genome and a world map.

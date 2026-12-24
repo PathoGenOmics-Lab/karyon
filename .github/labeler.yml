@@ -145,7 +145,7 @@ rendering:
           - "fonts/**"
 
 # examples/ and assets/ are here rather than anywhere else because neither is
-# code the crate ships. Every example writes one of the committed SVG figures,
+# code the crate ships. Every example writes some of the committed SVG figures,
 # CI re-renders all of them and fails if a committed figure disagrees with the
 # code that draws it, and docs/assets/figures repeats assets/ because MkDocs only
 # serves what is under docs/. It holds one figure more than assets/ does:

@@ -1098,6 +1098,8 @@ mod tests {
     fn every_card_of_the_short_path_is_its_command_drawn_here() {
         let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
         let script = std::fs::read_to_string(docs.join("data/draw.sh")).unwrap();
+        // A line the script breaks is one command.
+        let script = script.replace("\\\n", " ");
         let mut cards = 0;
         for line in script.lines() {
             let Some(line) = line.strip_prefix("card ") else {
@@ -1132,7 +1134,7 @@ mod tests {
             }
             cards += 1;
         }
-        assert_eq!(cards, 11);
+        assert_eq!(cards, 28);
     }
 
     /// Every "Try it" of the short path draws, and draws something other than

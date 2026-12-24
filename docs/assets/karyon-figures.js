@@ -9,9 +9,9 @@
    over a new window; a tree, a map, a circle or a sheet of panels zooms as a
    picture. Anything the figure names on a mark, it says under the pointer.
 
-   A figure is drawn on exactly what is behind it, the page or the card it
-   sits in, in that page's light or dark, so it is part of the page rather
-   than a picture laid on it.
+   A figure is drawn on exactly what is behind it, in that page's light or
+   dark, so it is part of the page rather than a picture laid on it. A figure
+   inside a link is a card's picture, and stays the picture it is.
 
    A figure a page prints the command for, drawn in advance under it in the
    page's light and in its dark, is drawn the same way from that command, over
@@ -206,7 +206,6 @@
     this.stem = stem;
     this.source = options.source || new Committed(stem);
     this.alt = img.getAttribute("alt") || "";
-    this.thumb = !!options.thumb;
     this.wide = !!options.wide;
     this.prefix = "k" + ++serial + "-";
     this.home = null;
@@ -222,8 +221,7 @@
     this.drag = null;
 
     var host = document.createElement("div");
-    host.className = "k-fig" + (this.thumb ? " k-fig--thumb" : "");
-    if (img.classList.contains("k-wide")) host.classList.add("k-fig--wide");
+    host.className = "k-fig";
     host.dataset.state = "waiting";
     var stage = document.createElement("div");
     stage.className = "k-fig__stage";
@@ -237,7 +235,7 @@
     this.host = host;
     this.stage = stage;
 
-    if (!this.thumb) this.controls();
+    this.controls();
   }
 
   Figure.prototype.controls = function () {
@@ -344,12 +342,12 @@
      last drawn. */
   Figure.prototype.draw = function (force) {
     if (!K.ready()) return;
-    var width = this.thumb ? 0 : Math.round(this.stage.clientWidth);
-    if (!this.thumb && width < 40) return;
+    var width = Math.round(this.stage.clientWidth);
+    if (width < 40) return;
     /* A tree and its names can leave a phone's column a strip of data too
        narrow to read. Such a figure is drawn as wide as its data needs and
        scrolls in its frame. */
-    if (this.roomy && !this.thumb) width = Math.max(width, this.roomy);
+    if (this.roomy) width = Math.max(width, this.roomy);
     var ground = groundOf(this.host);
     var want = [scheme(), ground, width, this.view ? regionText(this.view) : ""].join("|");
     if (!force && want === this.drawn) return;
@@ -374,25 +372,18 @@
     svg.setAttribute("aria-label", this.alt);
     svg.setAttribute("focusable", "false");
     this.full = svg.getAttribute("viewBox").split(/[\s,]+/).map(Number);
-    if (this.thumb) {
-      svg.setAttribute(
-        "preserveAspectRatio",
-        this.host.classList.contains("k-fig--wide") ? "xMidYMin slice" : "xMinYMin slice"
-      );
-    } else {
-      this.titles();
-      this.plotArea();
-      if (!this.roomy && this.moves && this.plot &&
-          this.plot.right - this.plot.left < TIGHT) {
-        this.roomy = Math.round(width + ROOM - (this.plot.right - this.plot.left));
-        this.host.classList.add("k-fig--roomy");
-        svg.style.width = this.roomy + "px";
-        this.draw(true);
-        return;
-      }
-      if (this.roomy) svg.style.width = width + "px";
-      if (!this.moves && this.box) this.applyBox();
+    this.titles();
+    this.plotArea();
+    if (!this.roomy && this.moves && this.plot &&
+        this.plot.right - this.plot.left < TIGHT) {
+      this.roomy = Math.round(width + ROOM - (this.plot.right - this.plot.left));
+      this.host.classList.add("k-fig--roomy");
+      svg.style.width = this.roomy + "px";
+      this.draw(true);
+      return;
     }
+    if (this.roomy) svg.style.width = width + "px";
+    if (!this.moves && this.box) this.applyBox();
     this.host.style.setProperty("--k-fig-ground", ground);
     this.host.dataset.scheme = scheme();
     this.host.dataset.state = "live";
@@ -652,7 +643,7 @@
 
   /* Asks the program, once, whether this figure runs along the genome. */
   Figure.prototype.learn = function () {
-    if (this.thumb || this.learnt) return;
+    if (this.learnt) return;
     this.learnt = true;
     var answer = this.source.region();
     if (!answer.ok || !answer.moves) return;
@@ -712,8 +703,8 @@
       var img = imgs[i];
       var match = FIGURE.exec(img.getAttribute("src") || "");
       if (!match) continue;
-      if (img.closest(".k-live") || img.closest(".k-fig")) continue;
-      found.push({ img: img, stem: match[1], thumb: !!img.closest("a") });
+      if (img.closest(".k-live") || img.closest(".k-fig") || img.closest("a")) continue;
+      found.push({ img: img, stem: match[1] });
     }
     return found;
   }
@@ -750,7 +741,6 @@
       found.push({
         img: light,
         stem: name,
-        thumb: false,
         source: new Command(argv, K.join(argv)),
         pair: dark ? [dark] : [],
         figure: figure,
@@ -846,7 +836,6 @@
     var shown = [];
     found.forEach(function (item) {
       var fig = new Figure(item.img, item.stem, {
-        thumb: item.thumb,
         source: item.source,
         pair: item.pair,
       });
@@ -915,7 +904,7 @@
         clearTimeout(settle);
         settle = setTimeout(function () {
           each(function (fig) {
-            if (!fig.svg || fig.thumb) return;
+            if (!fig.svg) return;
             var width = Math.max(Math.round(fig.stage.clientWidth), fig.roomy || 0);
             if (Math.abs(width - fig.width) >= 4 && (fig.visible || fig.wide)) fig.draw();
           });

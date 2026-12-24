@@ -54,12 +54,12 @@ karyon NC_000962.3:761,000-762,999 \
     **[An association scan](your-data/scan.md)**
     A table from PLINK, REGENIE, SAIGE or another association tool.
 
--   [![A tree and its samples](assets/start/tree.svg){ .k-light width="720" height="738" loading="lazy" }![A tree and its samples](assets/start/tree-dark.svg){ .k-dark width="720" height="738" loading="lazy" }](your-data/tree.md)
+-   [![A tree and its samples](assets/start/card-folded.svg){ .k-light .k-card width="400" height="310" loading="lazy" }![A tree and its samples](assets/start/card-folded-dark.svg){ .k-dark .k-card width="400" height="310" loading="lazy" }](your-data/tree.md)
 
     **[A tree and its samples](your-data/tree.md)**
     A Newick tree and a sheet of what you know about each sample.
 
--   [![An alignment and its tree](assets/start/alignment.svg){ .k-light width="720" height="642" loading="lazy" }![An alignment and its tree](assets/start/alignment-dark.svg){ .k-dark width="720" height="642" loading="lazy" }](your-data/alignment.md)
+-   [![An alignment and its tree](assets/start/card-alignment.svg){ .k-light .k-card width="400" height="260" loading="lazy" }![An alignment and its tree](assets/start/card-alignment-dark.svg){ .k-dark .k-card width="400" height="260" loading="lazy" }](your-data/alignment.md)
 
     **[An alignment and its tree](your-data/alignment.md)**
     An aligned FASTA, in the order of a tree drawn beside it.

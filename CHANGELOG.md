@@ -2252,6 +2252,16 @@ list of what was added.
 
 ### Fixed
 
+- Every card of the site's gallery shows a small figure of its own, whole, in the
+  page's light or dark. They showed the corner of a large one, half a title and
+  the left end of a track, and three cards of one page showed the same corner.
+- The count of the rows left out of an alignment, and of the tips of a tree that
+  have no row, is written on a line under the rows. It was written over the last
+  row, or over the positions of a panel of variable sites.
+- The read count of a splice junction is legible where a longer arc crosses it, and
+  so is the name of the lead variant among the markers of its peak.
+- The key of a tree coloured by dN/dS names a branch with no ratio only where there
+  is one. On a narrow figure that word cut the key's own title.
 - The blocks of `--clades` are drawn on the rows of the taxa that carry them when
   the track has a sample sheet. They were left where they stand without one, 52
   pixels higher, over other taxa. Names beside narrow blocks no longer overprint
@@ -2261,8 +2271,9 @@ list of what was added.
 - The depth of a BAM over a window longer than eight million bases is pooled as
   its reads go by, so memory no longer grows with the window or the depth. A
   chromosome of 248 million bases at thirty-fold draws in 22 MB; one of fifty
-  million took 820 MB, and draws in 2.7 seconds where it took 6.9. Every pixel still shows the lowest and the highest depth
-  under it, and a peak on the edge between two pixels stands in both.
+  million took 820 MB, and draws in 2.7 seconds where it took 6.9. Every pixel
+  still shows the lowest and the highest depth under it, and a peak on the edge
+  between two pixels stands in both.
 - A gene of `--loci` whose match lies outside the window is said to match there. It
   was outlined as unmatched, which says the other genome has no such gene, and a
   window with no match drawn whole was refused as joining nothing. A genome with no

@@ -701,8 +701,8 @@ body {
   color: var(--md-accent-fg-color);
 }
 
-/* Plot cards: a figure thumbnail and a title, linking to a track. The first
-   paragraph of each item is the thumbnail, the rest is the body. */
+/* Plot cards: a small figure and a title, linking to a track. The first
+   paragraph of each item is the figure, the rest is the body. */
 .md-typeset .k-plots > ul {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(15.5rem, 1fr));
@@ -744,29 +744,15 @@ body {
   width: 100%;
   height: auto;
   aspect-ratio: 4 / 3;
-  object-fit: cover;
-  object-position: left top;
+  object-fit: contain;
+  object-position: center;
   padding: 0;
   border-radius: 0;
   box-shadow: none;
 }
 
-/* A strip more than three and a half times as wide as it is tall, marked
-   `.k-wide` where it is linked, is cropped from its middle: the left edge of a
-   strip is its label gutter, and the middle is the data. A figure closer to
-   the card's shape keeps its top left corner, where its title and its track
-   names are. */
-.md-typeset .k-plots > ul > li > p:first-child img.k-wide {
-  object-position: center top;
-}
-
 /* Drawn at the width of a card, so shown whole, on the colour it was drawn on
-   (docs/data/draw.sh). */
-.md-typeset .k-plots > ul > li > p:first-child img.k-card {
-  object-fit: contain;
-  object-position: center;
-}
-
+   (docs/data/draw.sh and examples/cards.rs). */
 .md-typeset .k-plots > ul > li > p:first-child a:has(> .k-card) {
   background: #fbfaff;
 }
@@ -1570,31 +1556,6 @@ body {
 
 .k-fig-dialog .k-fig {
   box-shadow: none;
-}
-
-/* A card's thumbnail: drawn in the page's colours, cropped to the card the
-   way the file was, from its top left or, for a wide strip, its top middle. */
-.k-fig--thumb {
-  padding: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.k-fig--thumb .k-fig__stage {
-  border-radius: 0;
-  aspect-ratio: 4 / 3;
-  touch-action: auto;
-}
-
-.k-fig--thumb .k-fig__stage > svg {
-  width: 100%;
-  height: 100%;
-}
-
-/* The card is the ground a thumbnail is drawn on, so the link around it
-   paints nothing of its own. */
-.md-typeset .k-plots > ul > li > p:first-child a:has(.k-fig) {
-  background: transparent;
 }
 
 /* The two figures the command line draws in the page, the home page's and
