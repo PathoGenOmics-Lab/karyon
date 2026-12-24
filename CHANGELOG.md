@@ -3150,6 +3150,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The guide's table of `add_` methods has `add_pairs`, and the example that
   reads one gene from a BED and from a GFF3 compares what the two agree on: a
   GFF3 says what kind of feature it is and a BED does not.
+- `TanglegramTrack` names the tips only one of its trees has. Names were written
+  with the ties, so a tip with nothing to join was a branch with no name, under
+  a count that said how many there were and not which.
 
 ### Changed
 
