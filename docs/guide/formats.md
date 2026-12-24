@@ -613,9 +613,10 @@ NC_045512.2  21990  .   TTTA  T    500   PASS    DP=40
   read to its end for this where it is no larger than 8 MB; a larger one
   ranks the calls in view, those of every panel together. With `--color`
   the four shapes are dealt to the consequences in view.
-- **Reach**: a call is kept when what REF spells touches the window, not only
-  its first base, since a deletion is written one base to the left of what it
-  removes.
+- **Reach**: a call is kept when it changes a base of the window, not only when
+  its `POS` is in it, since a deletion is written one base to the left of what
+  it removes. Such a call is drawn at the window's first base, and its tooltip
+  gives the `POS` it was written at.
 - **Alleles**: each call keeps REF and its own ALT, which its tooltip writes
   after its place, `761,139 C>T`, and which a figure zoomed to a letter a base
   writes beside its head where there is room.

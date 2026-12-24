@@ -64,6 +64,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::region::Region;
 use crate::scale::Scale;
 use crate::style::{cut_ticks, legible_ticks, Emphasis, QuantitativeAxis, Symbol};
 use crate::svg::Anchor;
@@ -89,7 +90,10 @@ pub enum VariantStyle {
 #[must_use = "a variant draws nothing until it is in a track"]
 #[non_exhaustive]
 pub struct Variant {
-    /// Position, 0-based. A VCF line at `POS` becomes `POS - 1`.
+    /// Position, 0-based. A VCF line at `POS` becomes `POS - 1`. A call at a
+    /// position before the figure's window whose [`Variant::alleles`] differ
+    /// at a base inside it, as a deletion's do, is drawn at the first base of
+    /// the window.
     pub pos: u64,
     /// Height of the stem, in the units of the track maximum. `None` draws a
     /// full-height stem, which is what you want when the variant has no
@@ -133,6 +137,62 @@ impl Variant {
         self.category = Some(category.into());
         self
     }
+
+    /// Where in `region` the call is drawn, or `None` where it changes
+    /// nothing there; see [`stands_at`].
+    pub(crate) fn stands_in(&self, region: &Region) -> Option<u64> {
+        let (reference, alternate) = self
+            .alleles
+            .as_ref()
+            .map_or(("", ""), |(reference, alternate)| {
+                (reference.as_str(), alternate.as_str())
+            });
+        stands_at(self.pos, reference, alternate, region)
+    }
+}
+
+/// Where in `region` a call anchored at `pos` is drawn: at its anchor, or at
+/// the region's first base where the anchor lies before it and what
+/// `reference` and `alternate` differ by reaches in. `None` for a call that
+/// changes no base of the region.
+///
+/// A deletion is written with the base before the ones it takes, so a window
+/// that starts at the first of those holds the whole of it and not its `POS`.
+/// Such a call was read, named in the key and measured on the axis, and drawn
+/// nowhere.
+pub(crate) fn stands_at(
+    pos: u64,
+    reference: &str,
+    alternate: &str,
+    region: &Region,
+) -> Option<u64> {
+    if region.contains(pos) {
+        return Some(pos);
+    }
+    if pos > region.start() {
+        return None;
+    }
+    // What the alleles share is no change. It is taken off their ends first
+    // and off their starts after, which leaves a deletion inside a repeat
+    // where a VCF aligns it, at the repeat's start.
+    let (reference, alternate) = (reference.as_bytes(), alternate.as_bytes());
+    let alike = |(a, b): &(&u8, &u8)| a.eq_ignore_ascii_case(b);
+    let shortest = reference.len().min(alternate.len());
+    let tail = reference
+        .iter()
+        .rev()
+        .zip(alternate.iter().rev())
+        .take_while(alike)
+        .count();
+    let head = reference
+        .iter()
+        .zip(alternate)
+        .take(shortest - tail)
+        .take_while(alike)
+        .count();
+    let from = pos.saturating_add(head as u64);
+    let to = pos.saturating_add((reference.len() - tail) as u64);
+    (from < to && from < region.end() && to > region.start()).then(|| region.start())
 }
 
 /// Variants drawn as lollipops or ticks, coloured by category.
@@ -511,7 +571,7 @@ impl Track for VariantTrack {
         // of the top's value: a fraction of 2 under a pin of 1 was drawn as
         // a 1. The top label says `1+`, and each call cut short carries a
         // bar across its head at the top.
-        let cut = self.past(ceiling, |variant| ctx.region.contains(variant.pos));
+        let cut = self.past(ceiling, |variant| variant.stands_in(ctx.region).is_some());
         let size = ctx.theme.font_size - 1.0;
         let (ticks, labels) = cut_ticks(
             &self.axis,
@@ -611,13 +671,13 @@ impl Track for VariantTrack {
         let heads: Vec<(f64, f64)> = self
             .variants
             .iter()
-            .filter(|variant| ctx.region.contains(variant.pos))
-            .map(|variant| {
+            .filter_map(|variant| {
+                let pos = variant.stands_in(ctx.region)?;
                 let top = variant
                     .value
                     .filter(|value| value.is_finite())
                     .map_or(baseline - stem_room, y_of);
-                (ctx.scale.x_center(variant.pos), top)
+                Some((ctx.scale.x_center(pos), top))
             })
             .collect();
         let moved = if self.style == VariantStyle::Lollipop {
@@ -632,10 +692,10 @@ impl Track for VariantTrack {
         let mut at = 0;
 
         for variant in &self.variants {
-            if !ctx.region.contains(variant.pos) {
+            let Some(pos) = variant.stands_in(ctx.region) else {
                 continue;
-            }
-            let x = ctx.scale.x_center(variant.pos);
+            };
+            let x = ctx.scale.x_center(pos);
             let slot = slot_of(variant.category.as_deref());
             let color: &str = match slot {
                 Some(index) => palette
@@ -1031,7 +1091,6 @@ fn format_value(value: f64) -> String {
 mod tests {
     use super::*;
     use crate::figure::Figure;
-    use crate::region::Region;
 
     /// The title names what the stems measure, and there is nothing to
     /// title where no stem measures anything.
@@ -1061,6 +1120,75 @@ mod tests {
             None,
             "no value, no scale, no title"
         );
+    }
+
+    /// A window of exactly the bases a deletion takes starts one base past
+    /// its `POS`. The call was named in the key and measured on the axis and
+    /// drawn nowhere; it is drawn at the first of them on the page.
+    #[test]
+    fn a_deletion_that_reaches_into_the_window_is_drawn_at_its_first_base() {
+        let calls = [Variant::new(19)
+            .value(0.25)
+            .category("deletion")
+            .alleles("GAAA", "G")];
+        let drawn = |from: u64, to: u64, style: VariantStyle| {
+            Figure::new(Region::new("chr1", from, to).unwrap())
+                .push(VariantTrack::new(calls.clone()).style(style))
+                .to_svg()
+        };
+        let stem = |svg: &str| -> Option<f64> {
+            let (_, mark) = svg.split_once("GAAA&gt;G")?;
+            let (_, x) = mark.split_once("<line x1=\"")?;
+            x.split('"').next()?.parse().ok()
+        };
+        // The deleted bases, 21 to 23, and a window that opens on the last.
+        for (from, to) in [(20, 23), (22, 40)] {
+            let svg = drawn(from, to, VariantStyle::Lollipop);
+            let region = Region::new("chr1", from, to).unwrap();
+            // The rule under the band, which starts where the window does.
+            let (_, rule) = svg.split_once("<line x1=\"").unwrap();
+            let left: f64 = rule.split('"').next().unwrap().parse().unwrap();
+            let x = stem(&svg).unwrap_or_else(|| panic!("no call in {svg}"));
+            let base = (882.0 - left) / region.len() as f64;
+            assert!((x - left - base / 2.0).abs() < 1.0, "{x} from {left}");
+            assert!(svg.contains("<title>variant, 20 GAAA&gt;G, deletion, "));
+            assert_ne!(
+                drawn(from, to, VariantStyle::Tick).matches("<line").count(),
+                Figure::new(region)
+                    .push(VariantTrack::new(Vec::new()).style(VariantStyle::Tick))
+                    .to_svg()
+                    .matches("<line")
+                    .count()
+            );
+        }
+        // Past the last base it takes there is nothing of it.
+        assert_eq!(stem(&drawn(23, 40, VariantStyle::Lollipop)), None);
+    }
+
+    /// Where a call stands: at its anchor wherever that is in view, at the
+    /// window's first base where a base it changes is, and nowhere where only
+    /// what its alleles share is.
+    #[test]
+    fn a_call_stands_where_it_changes_the_window() {
+        let at = |reference: &str, alternate: &str, from: u64, to: u64| {
+            let region = Region::new("chr1", from, to).unwrap();
+            stands_at(19, reference, alternate, &region)
+        };
+        assert_eq!(at("GAAA", "G", 10, 30), Some(19));
+        assert_eq!(at("GAAA", "G", 20, 23), Some(20));
+        assert_eq!(at("gaaa", "G", 22, 30), Some(22));
+        assert_eq!(at("GAAA", "G", 23, 30), None);
+        // Two of four bases of a repeat gone, which are its first two.
+        assert_eq!(at("GAAAA", "GAA", 20, 21), Some(20));
+        assert_eq!(at("GAAAA", "GAA", 22, 30), None);
+        assert_eq!(at("AC", "GT", 20, 30), Some(20));
+        assert_eq!(at("AC", "GC", 20, 30), None);
+        // A base inserted after the anchor, an allele with no letters to
+        // compare, and a call that was given no alleles.
+        assert_eq!(at("C", "CTT", 20, 30), None);
+        assert_eq!(at("GAAA", "*", 20, 30), Some(20));
+        assert_eq!(at("", "", 20, 30), None);
+        assert_eq!(at("GAAA", "G", 5, 19), None);
     }
 
     /// One colour for every call takes the palette off the marks and the key,

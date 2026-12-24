@@ -53,6 +53,7 @@
 //! calls that differ, and names a window that draws them apart, since a
 //! figure handed in is read where nobody can zoom.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::region::Region;
@@ -62,6 +63,7 @@ use crate::theme::{mix, Theme};
 use crate::track::axis::group_thousands;
 use crate::track::traits::Traits;
 use crate::track::tree::{draw_tree, leaf_order, tree_beside_rows, TreeShape, TreeStyle};
+use crate::track::variant::stands_at;
 use crate::track::{DrawContext, Rect, Track};
 use crate::tree::Tree;
 
@@ -316,7 +318,9 @@ fn level(alternate: usize, copies: usize) -> usize {
 #[must_use = "a site draws nothing until it is in a track"]
 #[non_exhaustive]
 pub struct GenotypeSite {
-    /// Where the record is anchored, 0-based.
+    /// Where the record is anchored, 0-based. One anchored before the
+    /// figure's window that changes a base inside it, as a deletion may, is
+    /// drawn at the first base of the window.
     pub position: u64,
     /// The record's name, where the file gives one.
     pub id: Option<String>,
@@ -359,6 +363,19 @@ impl GenotypeSite {
             .get(row)
             .copied()
             .unwrap_or_else(Genotype::not_called)
+    }
+
+    /// Whether the record is drawn in `region`: anchored there, or before it
+    /// with an alternate allele that changes a base of it, as a deletion does
+    /// whose first base gone is the region's first. Such a record is drawn at
+    /// that base.
+    pub(crate) fn stands_in(&self, region: &Region) -> bool {
+        region.contains(self.position)
+            || self
+                .alternates
+                .iter()
+                .filter(|alt| !placeholder(alt))
+                .any(|alt| stands_at(self.position, &self.reference, alt, region).is_some())
     }
 
     /// The allele an index names, as the file spells it.
@@ -625,15 +642,44 @@ impl GenotypeTrack {
         self.tree.as_ref()
     }
 
-    /// The sites on display, which are a run of the list since it is sorted.
+    /// The sites on display, which are a run of the list since it is sorted:
+    /// the ones anchored in `region`, and the ones just before them that
+    /// reach into it.
     fn shown(&self, region: &Region) -> Range<usize> {
-        let from = self
+        let anchored = self
             .sites
             .partition_point(|site| site.position < region.start());
         let to = self
             .sites
             .partition_point(|site| site.position < region.end());
-        from..to.max(from)
+        let reaching = self.sites[..anchored]
+            .iter()
+            .rev()
+            .take_while(|site| site.stands_in(region))
+            .count();
+        anchored - reaching..to.max(anchored)
+    }
+
+    /// The track with the sites `region` shows in one run, which they are
+    /// already but where a site that reaches into it from before is followed
+    /// by one that does not: a deletion of ten bases over a substitution at
+    /// its second.
+    fn over(&self, region: &Region) -> Cow<'_, Self> {
+        let anchored = self
+            .sites
+            .partition_point(|site| site.position < region.start());
+        let split = self.sites[..anchored]
+            .iter()
+            .skip_while(|site| !site.stands_in(region))
+            .any(|site| !site.stands_in(region));
+        if !split {
+            return Cow::Borrowed(self);
+        }
+        let mut track = self.clone();
+        track
+            .sites
+            .retain(|site| site.position >= region.start() || site.stands_in(region));
+        Cow::Owned(track)
     }
 
     /// How many of the tree's tips have no row drawn here.
@@ -677,8 +723,11 @@ impl GenotypeTrack {
         }
         let width = self.min_cell_width.max(px_per_bp);
         let start = region.start();
-        let centre =
-            |site: usize| (self.sites[site].position - start) as f64 * px_per_bp + px_per_bp / 2.0;
+        // A site that reaches in from before the window is drawn at its first
+        // base.
+        let centre = |site: usize| {
+            self.sites[site].position.saturating_sub(start) as f64 * px_per_bp + px_per_bp / 2.0
+        };
 
         let mut cells = Vec::new();
         let mut first = shown.start;
@@ -1210,8 +1259,8 @@ impl Track for GenotypeTrack {
         px_per_bp: f64,
         theme: &Theme,
     ) -> Option<crate::track::legend::Legend> {
-        let cells = self.cells(region, px_per_bp);
-        let drawn = self.drawn(&cells);
+        let track = self.over(region);
+        let drawn = track.drawn(&track.cells(region, px_per_bp));
         let hue = self.hue(theme);
         let mut key = crate::track::legend::Legend::new();
         if drawn.reference {
@@ -1255,9 +1304,11 @@ impl Track for GenotypeTrack {
     /// How many cells pool calls that differ from more than one site, how
     /// they are drawn, and a window that draws them apart.
     fn footnotes(&self, region: &Region, px_per_bp: f64, _theme: &Theme) -> Vec<String> {
-        let cells = self.cells(region, px_per_bp);
+        let track = self.over(region);
+        let cells = track.cells(region, px_per_bp);
         let width = region.len() as f64 * px_per_bp;
-        self.mixed_note(&self.mixed(&cells), region.seq(), width)
+        track
+            .mixed_note(&track.mixed(&cells), region.seq(), width)
             .into_iter()
             .collect()
     }
@@ -1284,6 +1335,9 @@ impl Track for GenotypeTrack {
     }
 
     fn draw(&self, ctx: &mut DrawContext<'_>) {
+        if let Cow::Owned(track) = self.over(ctx.region) {
+            return track.draw(ctx);
+        }
         let band = ctx.band;
         // Scaled, because the band was, as a matrix steps over its headings.
         let head = ctx.px(self.traits.heading_height());
@@ -1498,6 +1552,41 @@ mod tests {
             })
             .filter(|mark| mark.w < 500.0)
             .collect()
+    }
+
+    /// A deletion of the window's own bases is anchored one base before it,
+    /// and the cells of a sample homozygous for it were left empty. A
+    /// substitution between the anchor and the window is no site of it.
+    #[test]
+    fn a_deletion_that_reaches_into_the_window_is_a_site_of_it() {
+        let calls = || vec![gt("0/1"), gt("1/1")];
+        let deletion = || GenotypeSite::new(19, "GAAA", ["G"], calls());
+        let between = GenotypeSite::new(20, "A", ["T"], calls());
+        let after = GenotypeSite::new(25, "C", ["T"], calls());
+        let region = Region::new("chr1", 21, 30).unwrap();
+        for sites in [
+            vec![deletion()],
+            vec![deletion(), between.clone()],
+            vec![deletion(), between.clone(), after],
+        ] {
+            let track = GenotypeTrack::new(names(2), sites);
+            let key = track.key(&region, 80.0, &Theme::light()).unwrap();
+            assert_eq!(key.items().len(), 2, "{key:?}");
+            let svg = drawn(region.clone(), track);
+            assert!(svg.contains("S1, 20, GAAA&gt;G"), "{svg}");
+            assert!(svg.contains("S2, 20, GAAA&gt;G"), "{svg}");
+            assert!(!svg.contains("21, A&gt;T"), "{svg}");
+            let first = marks(&svg)
+                .iter()
+                .map(|mark| mark.x)
+                .fold(f64::INFINITY, f64::min);
+            let all = marks(&svg);
+            assert!(all.iter().filter(|mark| mark.x == first).count() >= 2);
+        }
+        // Nothing of the deletion is left past its last base.
+        let past = Region::new("chr1", 23, 30).unwrap();
+        let track = GenotypeTrack::new(names(2), vec![deletion(), between]);
+        assert!(!drawn(past, track).contains("GAAA"));
     }
 
     fn names(count: usize) -> Vec<String> {

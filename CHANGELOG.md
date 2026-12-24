@@ -2002,6 +2002,13 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with the `0` it stands at beside it. Such a band held nothing but the rule
   under it, as a band where nothing was measured does, so a sample that had
   lost the region looked like a track that had failed to draw.
+- A deletion whose first base gone is the first of the window is drawn, by
+  `VariantTrack` at that base and by `GenotypeTrack` as a cell there. A VCF
+  anchors it one base to the left, so over chr1:21-23 a call at 20 taking just
+  those three bases was read, named in the key and measured on the axis, and no
+  mark was drawn for it; a sample homozygous for it had an empty row. A call
+  whose REF reaches the window but whose own allele changes nothing in it is
+  left out of the key as well.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn
