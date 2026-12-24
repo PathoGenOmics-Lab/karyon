@@ -580,7 +580,7 @@ NC_045512.2  21990  .   TTTA  T    500   PASS    DP=40
   `MLEAF` and `AF_ESP` are not taken for it. One number on a multi-allelic row
   is shared, and a row with none, or an allele whose `AF` is `.`, is drawn at
   1.0: a call with no fraction is still a call.
-- **Category** is what an annotator wrote, the first of these a row has:
+- **Category** is what an annotator wrote, in the first of these a row has:
     - `ANN`, from snpEff, or from VEP run with `--vcf_info_field ANN`: the
       entry naming this allele, or else the first.
     - `BCSQ`, from bcftools csq: the first consequence, without the `*` of an
@@ -594,8 +594,7 @@ NC_045512.2  21990  .   TTTA  T    500   PASS    DP=40
       or `deletion` by length, `breakend` for square brackets, and `deletion`
       for `*`. A symbolic allele is named by its tag: `<DEL>` is `deletion`,
       `<INS:ME:ALU>` is `insertion`, and `<DUP>` is `dup`.
-
-    Consequences joined with `&` are kept whole.
+    - Consequences joined with `&` are kept whole.
 - **Colour** goes to the categories from the most damaging down, in Ensembl's
   ranking of the Sequence Ontology consequences: `stop_gained` before
   `missense_variant` before `synonymous_variant`. Then come `substitution`,

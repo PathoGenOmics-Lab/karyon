@@ -41,8 +41,10 @@
   var MIN_SPAN = K.MIN_SPAN || 60;
   var MAX_PICTURE_ZOOM = 8;
 
-  /* The least width a figure along the genome leaves its data, in pixels. */
-  var ROOM = 260;
+  /* A figure along the genome with less than this for its data, in pixels, is
+     drawn wider, to leave it that much more. */
+  var TIGHT = 170;
+  var ROOM = 280;
 
   /* A figure starts drawing this far before it scrolls into view, so it is
      there by the time the reader is. */
@@ -380,8 +382,8 @@
     } else {
       this.titles();
       this.plotArea();
-      if (!this.roomy && this.moves && this.plot && width < ROOM * 2 &&
-          this.plot.right - this.plot.left < ROOM) {
+      if (!this.roomy && this.moves && this.plot &&
+          this.plot.right - this.plot.left < TIGHT) {
         this.roomy = Math.round(width + ROOM - (this.plot.right - this.plot.left));
         this.host.classList.add("k-fig--roomy");
         svg.style.width = this.roomy + "px";
