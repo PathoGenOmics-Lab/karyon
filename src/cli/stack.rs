@@ -820,11 +820,9 @@ impl fmt::Display for BuildError {
                 f,
                 "--{track} {path}: no {wanted} to draw in {region}, which holds {holds}"
             ),
-            BuildError::Unplaced { path } => write!(
-                f,
-                "{path}: its name does not say what it holds; put its track before it, as \
-                 --matrix {path} or --manhattan {path}, or give it to a track as --traits {path}"
-            ),
+            BuildError::Unplaced { path } => {
+                write!(f, "{}", crate::cli::args::unplaced(path))
+            }
             BuildError::Nowhere {
                 name,
                 held,
@@ -832,6 +830,9 @@ impl fmt::Display for BuildError {
                 annotated,
                 rename,
             } => {
+                if let Some(figure) = crate::cli::args::to_write(name) {
+                    return write!(f, "{figure}");
+                }
                 write!(f, "no gene and no sequence is called {name}")?;
                 match near.as_slice() {
                     [] => write!(f, ".")?,
@@ -862,6 +863,11 @@ impl fmt::Display for BuildError {
                 if let Some(pair) = rename {
                     let (from, to) = pair.as_ref();
                     write!(f, " If {from} is {to}, add --rename {from}={to}.")?;
+                }
+                let first = held.iter().find_map(|(_, sequences)| sequences.first());
+                let written = crate::cli::args::written_as(name, first.map(|(own, _)| &**own));
+                if let (true, Some(written)) = (near.is_empty(), written) {
+                    return write!(f, " {written}");
                 }
                 if near.is_empty() && !annotated {
                     write!(
@@ -16849,6 +16855,45 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
             error.to_string(),
             "no gene and no sequence is called rpoC; did you mean rpoB? genes.gff3 names the sequence chr1."
         );
+    }
+
+    /// A place written some other way is answered with how karyon writes it:
+    /// a figure with its `-o` left out, several places joined by commas and a
+    /// span as three words were each a gene no file names. A chromosome called
+    /// by a number is not a span.
+    #[test]
+    fn a_place_written_some_other_way_is_told_how_it_is_written() {
+        let said = |line: &str| {
+            drawn_from(line, &[("genes.gff3", GENES)])
+                .unwrap_err()
+                .to_string()
+        };
+        for figure in ["fig.svg", "out/fig.PDF"] {
+            assert_eq!(
+                said(&format!("rpoB genes.gff3 {figure}")),
+                format!("{figure} is a figure to write: put -o before it, as -o {figure}")
+            );
+        }
+        assert!(
+            said("rpoB,rpoC genes.gff3")
+                .ends_with("Several places are written with a space between them, as rpoB rpoC."),
+            "{}",
+            said("rpoB,rpoC genes.gff3")
+        );
+        for line in ["chr1 10,000 12,000 genes.gff3", "10000 genes.gff3"] {
+            assert!(
+                said(line).ends_with("A span is one word, as chr1:1,000-2,000."),
+                "{line}: {}",
+                said(line)
+            );
+        }
+        for line in ["7 genes.gff3", "rpoC genes.gff3", "rpoB, genes.gff3"] {
+            let said = said(line);
+            assert!(
+                !said.contains("one word") && !said.contains("space between"),
+                "{line}: {said}"
+            );
+        }
     }
 
     /// A name no file has is most often one file's name for what another

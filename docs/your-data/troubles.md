@@ -112,7 +112,7 @@ than its file.
 
 ## None of these
 
-[Every message](../guide/cli.md#when-something-fails) is explained in the
-command line guide. If yours is not there or makes no sense, [open an
-issue](https://github.com/PathoGenOmics-Lab/karyon/issues/new/choose) with the
-command and the line it wrote.
+The command line guide [shows more of the messages](../guide/cli.md#when-something-fails),
+each with the line that causes it. If yours is not there or makes no sense,
+[open an issue](https://github.com/PathoGenOmics-Lab/karyon/issues/new/choose)
+with the command and the line it wrote.

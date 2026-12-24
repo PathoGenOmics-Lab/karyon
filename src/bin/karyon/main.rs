@@ -1142,15 +1142,26 @@ fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
             for note in &pdf.notes {
                 eprintln!("karyon: {}: {note}", path.display());
             }
-            pdf.save(path)
-                .map_err(|error| format!("{}: {error}", path.display()))?
+            pdf.save(path).map_err(|error| unwritten(path, &error))?
         }
-        Some(path) => {
-            fs::write(path, svg).map_err(|error| format!("{}: {error}", path.display()))?
-        }
+        Some(path) => fs::write(path, svg).map_err(|error| unwritten(path, &error))?,
         None => standard_output(out, &svg)?,
     }
     Ok(())
+}
+
+/// Why a figure could not be written to `path`: the folder it goes in where
+/// that is what is missing, since "no such file" of a file about to be made
+/// says nothing.
+fn unwritten(path: &std::path::Path, error: &io::Error) -> String {
+    match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() && !folder.exists() => format!(
+            "{}: there is no folder {}; make it first",
+            path.display(),
+            folder.display()
+        ),
+        _ => format!("{}: {error}", path.display()),
+    }
 }
 
 /// Writes `text` to `out`, standard output, and says why where it cannot.
@@ -2055,6 +2066,27 @@ mod tests {
                 "the --style entry does not mention {word}"
             );
         }
+    }
+
+    /// A figure for a folder that is not there says which folder, and any
+    /// other failure what the system said of it.
+    #[test]
+    fn a_figure_for_a_missing_folder_names_the_folder() {
+        let missing = io::Error::from(io::ErrorKind::NotFound);
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        let there = std::env::temp_dir().join("a.svg");
+        assert_eq!(
+            unwritten(std::path::Path::new("no/such/a.svg"), &missing),
+            "no/such/a.svg: there is no folder no/such; make it first"
+        );
+        assert_eq!(
+            unwritten(std::path::Path::new("a.svg"), &denied),
+            format!("a.svg: {denied}")
+        );
+        assert_eq!(
+            unwritten(&there, &denied),
+            format!("{}: {denied}", there.display())
+        );
     }
 
     /// The other direction, which closes the loop. `Kind::dashed` is

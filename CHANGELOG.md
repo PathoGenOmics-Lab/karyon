@@ -1413,6 +1413,9 @@ list of what was added.
 
 ### Changed
 
+- A figure named with no `-o`, several places joined by commas, a span written as
+  three words and a figure for a folder that is not there are each answered with
+  what to write. The first three were a gene no file names.
 - A file named with no place, as `karyon genes.gff3`, is answered with the line
   that draws it. It was answered with what every kind of track does without one.
 - A band of calls grows with the rows its key wraps onto, where they came out of

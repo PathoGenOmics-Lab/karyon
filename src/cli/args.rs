@@ -729,11 +729,7 @@ impl fmt::Display for ArgError {
                 "--highlight marks clades of a --tree; to shade {given} across every track, \
                  write --shade {given}"
             ),
-            ArgError::Unplaced(file) => write!(
-                f,
-                "{file}: its name does not say what it holds; put its track before it, as \
-                 --matrix {file} or --manhattan {file}, or give it to a track as --traits {file}"
-            ),
+            ArgError::Unplaced(file) => write!(f, "{}", unplaced(file)),
             ArgError::IndexNamed { index, file } => {
                 write!(
                     f,
@@ -4861,6 +4857,52 @@ pub(crate) fn place_first(track: &TrackSpec, file: String) -> ArgError {
         file,
         sequence: track.kind == Kind::Sequence,
     }
+}
+
+/// What is said of a figure named among the files, its `-o` left out.
+///
+/// It was answered with the track to read it as, or, not being there yet, as a
+/// gene no file names.
+pub(crate) fn to_write(file: &str) -> Option<String> {
+    let lower = file.to_ascii_lowercase();
+    (lower.ends_with(".svg") || lower.ends_with(".pdf"))
+        .then(|| format!("{file} is a figure to write: put -o before it, as -o {file}"))
+}
+
+/// What is said of a file named on its own whose name is no track's.
+pub(crate) fn unplaced(file: &str) -> String {
+    to_write(file).unwrap_or_else(|| {
+        format!(
+            "{file}: its name does not say what it holds; put its track before it, as --matrix \
+             {file} or --manhattan {file}, or give it to a track as --traits {file}"
+        )
+    })
+}
+
+/// How a place no file names is written, where it reads as one written some
+/// other way: a span as three words, which come here together or as the first
+/// of its numbers, or several places joined by commas. `sequence` is one the
+/// files name, for the example.
+pub(crate) fn written_as(place: &str, sequence: Option<&str>) -> Option<String> {
+    // A short number is a chromosome's name, and is left as one.
+    let position = |word: &str| {
+        word.chars().filter(char::is_ascii_digit).count() > 3
+            && word.chars().all(|c| c.is_ascii_digit() || c == ',')
+    };
+    let words: Vec<&str> = place.split_whitespace().collect();
+    if matches!(words[..], [one] if position(one))
+        || matches!(words[..], [_, from, to] if position(from) && position(to))
+    {
+        let sequence = sequence.unwrap_or("chr1");
+        return Some(format!("A span is one word, as {sequence}:1,000-2,000."));
+    }
+    let names: Vec<&str> = place.split(',').map(str::trim).collect();
+    (names.len() > 1 && names.iter().all(|name| !name.is_empty())).then(|| {
+        format!(
+            "Several places are written with a space between them, as {}.",
+            names.join(" ")
+        )
+    })
 }
 
 /// Whether a source is a file whose name ends in one of `endings`, in any
