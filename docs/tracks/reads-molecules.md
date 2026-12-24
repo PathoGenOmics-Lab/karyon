@@ -192,7 +192,7 @@ Methylation one molecule at a time: one row per read, one column per site, a fil
 | `.radius(4.0)` | Radius of one circle | `3.6` |
 | `.color("#1b1f23")` | Colour of the circles | theme foreground |
 | `.show_names(false)` | Shows or hides molecule names (`--no-names`) | shown |
-| `.show_rule(false)` | Shows or hides the faint line along each molecule | shown |
+| `.show_rule(false)` | Shows or hides the faint line along each molecule, from the first site it was read at to the last | shown |
 | `.max_rows(Some(100))` | Caps the molecules drawn; `None` lifts the cap (`--max-rows`) | `Some(40)` |
 
 #### Notes

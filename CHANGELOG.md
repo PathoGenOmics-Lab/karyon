@@ -2055,6 +2055,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   genome of 4.4 megabases, 42 MB before, is 1.1 MB too. `OrfTrack` draws none
   of what lies outside the window, either, where it is given more sequence than
   the window holds.
+- The line along a molecule of a bisulfite track runs from the first site the
+  molecule was read at to the last, circle to circle. Every row had the same
+  line, across every site in view, so a molecule read at three sites looked as
+  long as one read at all of them, and the line stopped half a base short of
+  the last circle.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn
