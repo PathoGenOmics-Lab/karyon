@@ -397,6 +397,11 @@ impl UnrootedGeometry {
         let half = (area.w.min(area.h) / 2.0 - 4.0).max(2.0);
         let ring_outer = (half - label_extent).max(4.0);
         let branch_radius = (ring_outer - ring_room).max(2.0);
+        // How far the point on a coloured tip would reach past the gap that
+        // follows the branches, and into the ring. The gap stops at four
+        // pixels, and a square or a theme with larger marks goes further, so
+        // the branches end that much sooner.
+        let overhang = (track.tip_reach(theme) - gap).max(0.0);
         let (mx, my) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
 
         let (x0, y0, x1, y1) = scene.bounds;
@@ -407,7 +412,7 @@ impl UnrootedGeometry {
             // to the middle of the area rather than the origin, which is only
             // whichever node the walk happened to start from.
             let ((x, y), reach) = scene.circle();
-            let scale = branch_radius / reach;
+            let scale = (branch_radius - overhang).max(1.0) / reach;
             UnrootedGeometry {
                 cx: mx - x * scale,
                 cy: my - y * scale,

@@ -3665,7 +3665,9 @@ list of what was added.
   centre. The rings went round the node the drawing is walked from and the names
   round the middle of the band, and a tree was fitted by half the longer side of
   its box, so a tip towards a corner ran out through the rings and the names.
-  The tree is now fitted by the circle round it, and nothing crosses a ring.
+  The tree is now fitted by the circle round it, and its branches end sooner
+  where the mark on a coloured tip, a square's corner included, would reach the
+  first ring, so nothing crosses one.
 - The names round a circular or unrooted tree are centred on their own tips.
   Each was dropped a third of a letter down the page whichever way it was
   turned, which moved those at the top and the bottom of the circle to one side.

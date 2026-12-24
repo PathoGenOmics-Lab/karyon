@@ -1552,6 +1552,148 @@ fn a_single_unrooted_tip_is_finite() {
     assert!(svg.contains(">A</text>"));
 }
 
+/// The value of `name` in the SVG tag `tag`, as a number.
+fn number_in(tag: &str, name: &str) -> f64 {
+    let from = tag.split(&format!(" {name}=\"")).nth(1).unwrap();
+    from.split('"').next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn no_branch_or_tip_mark_of_an_unrooted_tree_reaches_its_strips() {
+    use crate::style::RenderProfile;
+
+    // Tips coloured by two kinds are round. Seven groups are more than a
+    // palette of six, so those tips are shapes as well, and a square's corner
+    // is the farthest any mark reaches. Two long branches a quarter turn apart
+    // take each direction in turn, which puts tips towards the corners of the
+    // drawing's box and its middle far from the node the layout is walked from.
+    const BRANCH: &str = "#010203";
+    let profiles = [
+        RenderProfile::Compact,
+        RenderProfile::Manuscript,
+        RenderProfile::Presentation,
+    ];
+    let mut squares = 0;
+    for (long, profile) in (0..12).flat_map(|long| profiles.map(|profile| (long, profile))) {
+        for colouring in [None, Some("kind"), Some("group")] {
+            let tips: Vec<String> = (0..12)
+                .map(|at| {
+                    let reach = if at == long || at == (long + 3) % 12 {
+                        3.0
+                    } else {
+                        0.4
+                    };
+                    let held = format!("kind=k{},group=g{}", at % 2, at % 7);
+                    format!("(t{at}[&host=a,{held}]:{reach},u{at}[&host=b,{held}]:0.2):0.3")
+                })
+                .collect();
+            let tree = Tree::parse_annotated_newick(&format!("({});", tips.join(","))).unwrap();
+            let mut track = TreeTrack::new(tree)
+                .unrooted()
+                .color(BRANCH)
+                .show_scale_bar(false)
+                .trait_categorical("host");
+            if let Some(key) = colouring {
+                track = track.tip_color_by(key);
+            }
+            let svg = Figure::new(region())
+                .width(640.0)
+                .profile(profile)
+                .push(track)
+                .to_svg();
+
+            // Each sector of the strip as the numbers of its path: the first
+            // outer corner is 0 and 1, the outer radius 2, the second outer
+            // corner 7 and 8, and the inner radius 11.
+            let sectors: Vec<Vec<f64>> = svg
+                .split("<path d=\"M ")
+                .skip(1)
+                .map(|rest| {
+                    rest.split('"')
+                        .next()
+                        .unwrap()
+                        .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+                        .filter_map(|piece| piece.parse().ok())
+                        .collect()
+                })
+                .filter(|sector: &Vec<f64>| sector.len() == 18)
+                .collect();
+            assert_eq!(sectors.len(), 24, "a sector for each tip");
+            let ring = sectors[0][11];
+            // The strip's own middle, read off three of its corners, so that
+            // a strip drawn round anywhere else is caught too.
+            let corner = |at: usize| (sectors[at][0], sectors[at][1]);
+            let (a, b, c) = (corner(0), corner(8), corner(16));
+            let (d, e) = ((b.0 - a.0, b.1 - a.1), (c.0 - a.0, c.1 - a.1));
+            let (dd, ee) = (d.0 * d.0 + d.1 * d.1, e.0 * e.0 + e.1 * e.1);
+            let cross = 2.0 * (d.0 * e.1 - d.1 * e.0);
+            let middle = (
+                a.0 + (e.1 * dd - d.1 * ee) / cross,
+                a.1 + (d.0 * ee - e.0 * dd) / cross,
+            );
+            let out = |x: f64, y: f64| (x - middle.0).hypot(y - middle.1);
+
+            let ends: Vec<f64> = svg
+                .split("<line")
+                .skip(1)
+                .map(|rest| rest.split('>').next().unwrap())
+                .filter(|tag| tag.contains(BRANCH))
+                .flat_map(|tag| {
+                    let at = |name| number_in(tag, name);
+                    [out(at("x1"), at("y1")), out(at("x2"), at("y2"))]
+                })
+                .collect();
+            assert_eq!(ends.len(), 72, "two ends for each of the branches");
+            let farthest = ends.iter().copied().fold(0.0, f64::max);
+            assert!(
+                farthest < ring && farthest > ring * 0.9,
+                "{profile:?}, {long}: a branch ends {farthest} out, and the strip starts at {ring}"
+            );
+
+            // The marks on the tips, whose tooltips name the key they are
+            // coloured by where a sector's names its host. One may end where
+            // the strip starts, to the thousandth a position is written to.
+            let mut marks = 0;
+            let named = colouring.map(|key| format!("; {key} {}", &key[..1]));
+            for mark in svg
+                .split("<g>")
+                .filter(|group| named.as_deref().is_some_and(|named| group.contains(named)))
+            {
+                let mark = mark.split("</g>").next().unwrap();
+                let mut reach = 0.0f64;
+                for tag in mark.split('<') {
+                    let at = |name| number_in(tag, name);
+                    if tag.starts_with("circle") {
+                        reach = reach.max(out(at("cx"), at("cy")) + at("r"));
+                    } else if tag.starts_with("rect") {
+                        squares += 1;
+                        for x in [at("x"), at("x") + at("width")] {
+                            for y in [at("y"), at("y") + at("height")] {
+                                reach = reach.max(out(x, y));
+                            }
+                        }
+                    } else if let Some(points) = tag.strip_prefix("polygon points=\"") {
+                        for point in points.split('"').next().unwrap().split(' ') {
+                            let (x, y) = point.split_once(',').unwrap();
+                            reach = reach.max(out(x.parse().unwrap(), y.parse().unwrap()));
+                        }
+                    }
+                }
+                assert!(
+                    reach > 0.0 && reach < ring + 0.005,
+                    "{profile:?}, {long}: a tip mark reaches {reach}, and the strip starts at {ring}"
+                );
+                marks += 1;
+            }
+            assert_eq!(marks, if colouring.is_some() { 24 } else { 0 });
+        }
+    }
+    assert!(
+        squares > 0,
+        "no tip was a square, the farthest reaching mark"
+    );
+}
+
 #[test]
 fn a_tree_with_no_lengths_still_draws_as_a_phylogram() {
     let flat = Tree::parse_newick("((A,B),(C,D));").unwrap();
