@@ -55,3 +55,25 @@ draw genotypes rpoB genes.gff3 --genotypes cohort.vcf.gz --with-tree tree.nwk \
 draw time --frequencies lineages.tsv --phylodynamics reproduction.tsv --threshold 1
 draw selection --selection fel.csv
 draw signal reads.slow5
+
+# The same figures for the cards that link to those pages, drawn at the width
+# of a card. Cropped or shrunk from the page's own, a card showed half a gene
+# or letters too small to read. The rows of samples are left out of this list:
+# they fill a card at the page's width.
+card() {
+  name="$1"; shift
+  if [ "$kind" = pdf ]; then return; fi
+  "$karyon" "$@" --no-region-label --width 400 --background '#fbfaff' \
+    2>/dev/null > "$out/card-$name.svg"
+  "$karyon" "$@" --no-region-label --width 400 --theme dark --background '#0d0822' \
+    2>/dev/null > "$out/card-$name-dark.svg"
+}
+card reads rpoB reads.bam genes.gff3 calls.vcf.gz
+card scan trait.assoc --threshold genome-wide
+card assemblies asm1_chr1 assemblies.paf
+card genome NC_000962.3 sampleA.bedgraph sampleB.bedgraph --same-scale
+card plasmid pEX1 --circular pEX1.gff3 --no-legend
+card pairs rpoB genes.gff3 linkage.ld
+card time --frequencies lineages.tsv --phylodynamics reproduction.tsv --threshold 1
+card selection --selection fel.csv
+card signal reads.slow5

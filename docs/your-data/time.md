@@ -21,11 +21,11 @@ karyon --frequencies lineages.tsv \
 
 No place is named: the tables are their own place, and the ruler counts their
 weeks. Each week's lineages fill the band to 100%, and under them is the
-estimate with its interval and a dashed line at 1. Its axis and its key say
-what the table's header says: `mean`, and `lower to upper` for the band, since
-`reproduction.tsv` does not say a mean of what. A header that names the
-quantity titles the axis with it: a column called `Rt` with `Rt`, and
-EpiEstim's `Mean(R)` with `R`.
+estimate, with its interval and a dashed line at 1.
+
+The estimate is called what the table's header calls it, here `mean`, with
+`lower to upper` for the band. A header that names the quantity says more: a
+column called `Rt` titles the axis `Rt`, and EpiEstim's `Mean(R)` titles it `R`.
 
 ## Your tables
 
@@ -37,22 +37,28 @@ week    lineage  count  total
 1       B.1      6      124
 ```
 
-The columns are found by their names: the time as `week`, `day`, `month`,
-`year` or `time`, the group as `lineage`, `mutation` or `variant`, then `count`
-and `total`. The estimate is a time, a `mean`, `median` or `estimate`, and
-`lower` and `upper` where there is an interval. Tabs, commas or spaces separate
-the columns. A time is a number of weeks, days, months or years, as week 12 or
-year 2015; a skyline in decimal years, as BEAST writes one, is drawn as the
-continuous time it is, to a thousandth of a year.
+The columns are found by their names, whatever their order, and tabs, commas or
+spaces separate them:
+
+| Column | Called |
+|:--|:--|
+| The time | `week`, `day`, `month`, `year` or `time` |
+| The group | `lineage`, `mutation` or `variant` |
+| The counts | `count` and `total` |
+| The estimate | `mean`, `median` or `estimate` |
+| Its interval | `lower` and `upper` |
+
+A time is a number, as week 12 or year 2015. A skyline in decimal years, as
+BEAST writes one, is drawn as the continuous time it is.
 
 ## Change it
 
 | To | Write |
 |:--|:--|
-| A line per group, each read against the whole | `--style line` after the counts |
-| Some of the weeks | `week:10-30` as the place, before the files |
+| A line per group, each read against the whole | `--style line`{ data-try="--frequencies lineages.tsv --style line --phylodynamics reproduction.tsv --threshold 1" } after the counts |
+| Some of the weeks | `week:10-30`{ data-try="week:10-30 --frequencies lineages.tsv --phylodynamics reproduction.tsv --threshold 1" } as the place, before the files |
 | A population size on a log scale | `--phylodynamics skyline.tsv --log` |
-| Only the counts, or only the estimate | leave the other file out |
+| Only the counts, or only the estimate | <span data-try="--frequencies lineages.tsv">leave the other file out</span> |
 
 The example files: [lineages.tsv](../data/lineages.tsv) and
 [reproduction.tsv](../data/reproduction.tsv). Every option:

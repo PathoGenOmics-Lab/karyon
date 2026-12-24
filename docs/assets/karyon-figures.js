@@ -17,7 +17,10 @@
    page's light and in its dark, is drawn the same way from that command, over
    the example files the site publishes under data/: the program's own parser
    says which files the command reads, and they are fetched when the figure
-   comes near.
+   comes near. Each row of the table under it that says what to write for a
+   change has the whole command in its `data-try`, and a button that draws it
+   in the figure's place and puts it in the block above, ready to copy. The
+   command on show can be opened in the playground, with its files, to edit.
 
    The file stays in the page as it was written, and is what shows with
    JavaScript off or if the program never arrives. Nothing is fetched but the
@@ -37,6 +40,9 @@
      ruler has nothing left to label. And how far in a picture can go. */
   var MIN_SPAN = K.MIN_SPAN || 60;
   var MAX_PICTURE_ZOOM = 8;
+
+  /* The least width a figure along the genome leaves its data, in pixels. */
+  var ROOM = 260;
 
   /* A figure starts drawing this far before it scrolls into view, so it is
      there by the time the reader is. */
@@ -169,8 +175,9 @@
     return fetches[name];
   }
 
-  function Command(argv) {
+  function Command(argv, text) {
     this.argv = argv;
+    this.text = text;
     this.files = null;
     this.ready = null;
   }
@@ -249,10 +256,15 @@
       (this.wide
         ? '<button type="button" class="k-fig__key" data-act="close" aria-label="Close">&times;</button>'
         : '<button type="button" class="k-fig__key" data-act="open" aria-label="Open larger">Larger</button>') +
-      '<button type="button" class="k-fig__key" data-act="save" aria-label="Save this view as SVG">SVG</button>';
+      '<button type="button" class="k-fig__key" data-act="save" aria-label="Save this view as SVG">SVG</button>' +
+      (this.source.text && !this.wide
+        ? '<a class="k-fig__key k-fig__key--go" data-edit title="Open this command and its files in the playground">Edit</a>'
+        : "");
     host.appendChild(bar);
     this.bar = bar;
     this.where = bar.querySelector(".k-fig__where");
+    this.edit = bar.querySelector("[data-edit]");
+    this.point();
 
     bar.addEventListener("click", function (event) {
       var key = event.target.closest("[data-act]");
@@ -303,12 +315,39 @@
     );
   };
 
+  /* The way to the playground with the command that is on show. */
+  Figure.prototype.point = function () {
+    if (this.edit) this.edit.href = K.playground(this.source.text);
+  };
+
+  /* Draws another command in this figure's place, once its files are here.
+     One the program refuses leaves the figure as it was. */
+  Figure.prototype.turn = function (source) {
+    var self = this;
+    this.wanted = source;
+    return source.prepare().then(function () {
+      if (self.wanted !== source) return;
+      self.source = source;
+      self.learnt = self.moves = false;
+      self.home = self.view = self.box = self.plot = null;
+      self.roomy = 0;
+      self.host.classList.remove("k-fig--moves", "k-fig--moved", "k-fig--roomy");
+      self.learn();
+      self.draw(true);
+      self.point();
+    });
+  };
+
   /* Draws the figure the way it is asked for now, if that is not how it was
      last drawn. */
   Figure.prototype.draw = function (force) {
     if (!K.ready()) return;
     var width = this.thumb ? 0 : Math.round(this.stage.clientWidth);
     if (!this.thumb && width < 40) return;
+    /* A tree and its names can leave a phone's column a strip of data too
+       narrow to read. Such a figure is drawn as wide as its data needs and
+       scrolls in its frame. */
+    if (this.roomy && !this.thumb) width = Math.max(width, this.roomy);
     var ground = groundOf(this.host);
     var want = [scheme(), ground, width, this.view ? regionText(this.view) : ""].join("|");
     if (!force && want === this.drawn) return;
@@ -341,6 +380,15 @@
     } else {
       this.titles();
       this.plotArea();
+      if (!this.roomy && this.moves && this.plot && width < ROOM * 2 &&
+          this.plot.right - this.plot.left < ROOM) {
+        this.roomy = Math.round(width + ROOM - (this.plot.right - this.plot.left));
+        this.host.classList.add("k-fig--roomy");
+        svg.style.width = this.roomy + "px";
+        this.draw(true);
+        return;
+      }
+      if (this.roomy) svg.style.width = width + "px";
       if (!this.moves && this.box) this.applyBox();
     }
     this.host.style.setProperty("--k-fig-ground", ground);
@@ -550,6 +598,7 @@
       drag.moved = true;
       this.host.classList.add("k-fig--dragging");
       hideTip();
+      if (this.roomy && event.pointerType === "touch") return;
       if (this.moves && drag.view && this.plot) {
         var span = drag.view.end - drag.view.start + 1;
         var bases = (dx * this.scale() * span) / (this.plot.right - this.plot.left);
@@ -700,11 +749,88 @@
         img: light,
         stem: name,
         thumb: false,
-        source: new Command(argv),
+        source: new Command(argv, K.join(argv)),
         pair: dark ? [dark] : [],
+        figure: figure,
+        code: code,
       });
     }
     return found;
+  }
+
+  /* ------------------------------------------------- a change, tried out */
+
+  /* A button after each piece of code that says its whole command, for the
+     figure last seen above it. One change is tried at a time, since each is a
+     change to the page's own command, and pressing it again puts that back. */
+  function changes(shown) {
+    if (!shown.length) return;
+    var tries = document.querySelectorAll(".md-typeset [data-try]");
+    var pressed = null;
+
+    function put(item, source, code) {
+      if (code) {
+        /* A word to an element, as the build writes the page's own commands,
+           so a flag is not broken at its hyphens. */
+        item.block.textContent = "";
+        code.split(/( )/).forEach(function (word) {
+          var part = document.createElement("span");
+          if (word !== " ") part.className = "k-w";
+          part.textContent = word;
+          item.block.appendChild(part);
+        });
+      } else {
+        item.block.innerHTML = item.written;
+      }
+      return item.fig.turn(source);
+    }
+
+    Array.prototype.forEach.call(tries, function (code) {
+      var item = null;
+      shown.forEach(function (one) {
+        if (one.figure.compareDocumentPosition(code) & Node.DOCUMENT_POSITION_FOLLOWING) item = one;
+      });
+      if (!item) return;
+      var text = code.getAttribute("data-try");
+      var source = new Command(K.words(text), text);
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "k-try";
+      button.textContent = "Try it";
+      button.setAttribute("aria-pressed", "false");
+      var says = code.closest("tr") && code.closest("tr").cells[0].textContent.trim();
+      if (says) button.setAttribute("aria-label", "Try it: " + says);
+      button.addEventListener("click", function () {
+        var was = pressed;
+        if (was) {
+          was.button.setAttribute("aria-pressed", "false");
+          was.button.textContent = "Try it";
+          pressed = null;
+          if (was.button === button || was.item !== item) put(was.item, was.item.source, null);
+          if (was.button === button) return;
+        }
+        pressed = { button: button, item: item };
+        button.setAttribute("aria-pressed", "true");
+        button.textContent = "Put it back";
+        put(item, source, "karyon " + text + " -o " + item.stem + ".svg").catch(function () {
+          button.click();
+          button.disabled = true;
+        });
+        /* The command and its figure are what changed, and on a phone, or far
+           down a long table, they are off the screen. */
+        var box = item.fig.host.getBoundingClientRect();
+        if (box.top < 0 || box.top > window.innerHeight * 0.5) {
+          var calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          item.block.closest(".language-bash").scrollIntoView({
+            behavior: calm ? "auto" : "smooth",
+            block: "start",
+          });
+        }
+      });
+      var cell = code.closest("td") || code.parentNode;
+      cell.appendChild(document.createTextNode(" "));
+      cell.appendChild(button);
+    });
   }
 
   function each(then) {
@@ -715,6 +841,7 @@
   function start() {
     var found = candidates().concat(commands());
     if (!found.length) return;
+    var shown = [];
     found.forEach(function (item) {
       var fig = new Figure(item.img, item.stem, {
         thumb: item.thumb,
@@ -723,19 +850,29 @@
       });
       fig.host.kFigure = fig;
       all.push(fig);
+      if (item.code) {
+        shown.push({
+          fig: fig,
+          figure: item.figure,
+          block: item.code,
+          written: item.code.innerHTML,
+          source: item.source,
+          stem: item.stem,
+        });
+      }
     });
 
     /* Fetched now rather than when the first figure scrolls near, since a
        page that holds figures is going to want the program, and every moment
        it takes to arrive is a moment a figure shows as a blank. If it never
        arrives, every figure shows the file it was written as. */
-    K.load().then(null, function () {
+    K.load().then(function () { changes(shown); }, function () {
       all.forEach(function (fig) {
         if (fig.host.dataset.state === "waiting") fig.host.dataset.state = "static";
       });
     });
 
-    var shown = new IntersectionObserver(
+    var near = new IntersectionObserver(
       function (entries) {
         entries.forEach(function (entry) {
           var fig = entry.target.kFigure;
@@ -757,7 +894,7 @@
       },
       { rootMargin: AHEAD }
     );
-    all.forEach(function (fig) { shown.observe(fig.host); });
+    all.forEach(function (fig) { near.observe(fig.host); });
 
     /* The page changing between light and dark redraws what is in view now,
        and everything else when it comes into view. */
@@ -777,7 +914,7 @@
         settle = setTimeout(function () {
           each(function (fig) {
             if (!fig.svg || fig.thumb) return;
-            var width = Math.round(fig.stage.clientWidth);
+            var width = Math.max(Math.round(fig.stage.clientWidth), fig.roomy || 0);
             if (Math.abs(width - fig.width) >= 4 && (fig.visible || fig.wide)) fig.draw();
           });
         }, 150);

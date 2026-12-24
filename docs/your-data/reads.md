@@ -30,16 +30,16 @@ karyon rpoB reads.bam genes.gff3 calls.vcf.gz -o rpoB.svg
 
 | To | Write |
 |:--|:--|
-| See the reads, not their depth | `--pileup reads.bam` |
-| See the bases, zoomed in | `NC_000962.3:761,100-761,200 --pileup reads.bam ref.fa` |
-| Number the gene's codons, from its CDS, zoomed in | `NC_000962.3:761,081-761,200` in place of `rpoB`, and `ref.fa --codons` after the files; the CDS is read from `genes.gff3`, which stays on the line |
-| Draw a wider stretch | `NC_000962.3:755,000-770,000` in place of `rpoB` |
-| Draw two genes, one under the other | `rpoB rpoC` in place of `rpoB` |
-| Draw two genes side by side | `rpoB rpoC` in place of `rpoB`, and `--panel-columns 2` |
-| Shade a stretch through every track, named over it | `--shade NC_000962.3:761,082-761,162=RRDR` |
-| Make a row taller | `reads.bam --height 100` |
-| Rename a row | `calls.vcf.gz --label "variant calls"` |
-| Every call in one colour, each consequence keeping its shape, for up to four consequences in view | `calls.vcf.gz --color '#8b0000'` |
+| See the reads, not their depth | `--pileup reads.bam`{ data-try="rpoB --pileup reads.bam genes.gff3 calls.vcf.gz" } |
+| See the bases, zoomed in | `NC_000962.3:761,100-761,200 --pileup reads.bam ref.fa`{ data-try="NC_000962.3:761,100-761,200 --pileup reads.bam ref.fa" } |
+| Number the gene's codons, from its CDS, zoomed in | `NC_000962.3:761,081-761,200`{ data-try="NC_000962.3:761,081-761,200 reads.bam genes.gff3 calls.vcf.gz ref.fa --codons" } in place of `rpoB`, and `ref.fa --codons` after the files; the CDS is read from `genes.gff3`, which stays on the line |
+| Draw a wider stretch | `NC_000962.3:755,000-770,000`{ data-try="NC_000962.3:755,000-770,000 reads.bam genes.gff3 calls.vcf.gz" } in place of `rpoB` |
+| Draw two genes, one under the other | `rpoB rpoC`{ data-try="rpoB rpoC reads.bam genes.gff3 calls.vcf.gz" } in place of `rpoB` |
+| Draw two genes side by side | `rpoB rpoC`{ data-try="rpoB rpoC reads.bam genes.gff3 calls.vcf.gz --panel-columns 2" } in place of `rpoB`, and `--panel-columns 2` |
+| Shade a stretch through every track, named over it | `--shade NC_000962.3:761,082-761,162=RRDR`{ data-try="rpoB reads.bam genes.gff3 calls.vcf.gz --shade NC_000962.3:761,082-761,162=RRDR" } |
+| Make a row taller | `reads.bam --height 100`{ data-try="rpoB reads.bam --height 100 genes.gff3 calls.vcf.gz" } |
+| Rename a row | `calls.vcf.gz --label "variant calls"`{ data-try="rpoB reads.bam genes.gff3 calls.vcf.gz --label 'variant calls'" } |
+| Every call in one colour, each consequence keeping its shape, for up to four consequences in view | `calls.vcf.gz --color '#8b0000'`{ data-try="rpoB reads.bam genes.gff3 calls.vcf.gz --color '#8b0000'" } |
 
 The example files:
 [reads.bam](../data/reads.bam), [reads.bam.bai](../data/reads.bam.bai),

@@ -45,13 +45,13 @@ together are the dark triangles.
 
 | To | Write |
 |:--|:--|
-| Arcs between a few pairs far apart | nothing: a few pairs are drawn as arcs by themselves, and `--style arcs` or `--style triangle` chooses |
-| Only the strong pairs | `--threshold 0.5` |
-| Weak linkage read on a scale of its own, rather than against an r² of 1 | `--max 0.5` |
+| Arcs between a few pairs far apart | nothing: a few pairs are drawn as arcs by themselves, and `--style arcs`{ data-try="rpoB genes.gff3 linkage.ld --style arcs" } or `--style triangle` chooses |
+| Only the strong pairs | `--threshold 0.5`{ data-try="rpoB genes.gff3 linkage.ld --threshold 0.5" } |
+| Weak linkage read on a scale of its own, rather than against an r² of 1 | `--max 0.5`{ data-try="rpoB genes.gff3 linkage.ld --max 0.5" } |
 | Contacts, which fall by orders of magnitude | `--log`, on `log(1 + x)`, its key written at nought, half way and the top |
 | A contact map at bins of 10 kb, where the file holds them | `--resolution 10000` |
-| The ruler along the diagonal, over the triangle | `--axis` before the file |
-| Scores between the calls, over the calls | `rpoB genes.gff3 calls.vcf.gz --pairs epistasis.tsv` |
+| The ruler along the diagonal, over the triangle | `--axis`{ data-try="rpoB genes.gff3 --axis linkage.ld" } before the file |
+| Scores between the calls, over the calls | `rpoB genes.gff3 calls.vcf.gz --pairs epistasis.tsv`{ data-try="rpoB genes.gff3 calls.vcf.gz --pairs epistasis.tsv" } |
 
 The example files: [linkage.ld](../data/linkage.ld) and
 [epistasis.tsv](../data/epistasis.tsv). Every option: `karyon help pairs`, or

@@ -2209,6 +2209,9 @@
   // which is rewritten when a file is added for as long as it is untouched.
   var own = null;
   var written = "";
+  // They came with a command from one of the site's pages, so files the reader
+  // opens after them take their place rather than join them.
+  var lent = false;
 
   // What a stretch of the figure's place is counted in: bases along a
   // sequence, and the place's own unit where the place is a table's, as
@@ -2636,7 +2639,7 @@
   function open(list) {
     var picked = Array.prototype.slice.call(list);
     if (!picked.length) return;
-    var held = own ? weight() : 0;
+    var held = own && !lent ? weight() : 0;
     var more = picked.reduce(function (sum, file) { return sum + file.size; }, 0);
     if (held + more > MOST) {
       el.status.textContent = "these files are " + size(held + more) + ", and this page holds " +
@@ -2652,7 +2655,7 @@
       });
     })).then(function (read) {
       save();
-      var kept = own ? files : [];
+      var kept = own && !lent ? files : [];
       read.forEach(function (file) {
         var at = kept.findIndex(function (held) { return held.name === file.name; });
         if (at >= 0) kept[at] = file; else kept.push(file);
@@ -2661,13 +2664,48 @@
       showing = null;
       files = kept;
       current = null;
-      if (!own) { written = ""; el.command.value = ""; }
+      if (!own || lent) { written = ""; el.command.value = ""; }
+      lent = false;
       show(files.indexOf(read[0]));
       lookOver(read.map(function (file) { return file.name; }));
     }).catch(function (error) {
       el.status.textContent = "a file could not be read: " + error.message;
       el.status.classList.add("pg-bad");
     });
+  }
+
+  // A command sent here from another page of the site, in the address after
+  // `#draw=`, with the example files it names fetched from beside that page.
+  // False where the address carries none.
+  function sent() {
+    var at = /^#draw=(.+)$/.exec(window.location.hash);
+    if (!at) return false;
+    var text;
+    try { text = decodeURIComponent(at[1]); } catch (error) { return false; }
+    K.load().then(function () {
+      var named = K.commandFiles(K.words(text));
+      if (!named.ok) throw new Error(named.body);
+      return Promise.all(named.files.map(function (name) {
+        return fetch(K.data(name)).then(function (response) {
+          if (!response.ok) throw new Error(name + " is not one of the site's example files");
+          return response.arrayBuffer();
+        }).then(function (buffer) { return { name: name, body: bodyOf(buffer) }; });
+      }));
+    }).then(function (read) {
+      showing = null;
+      current = null;
+      files = read;
+      written = "";
+      lent = true;
+      el.command.value = text;
+      show(0);
+      lookOver([]);
+    }).catch(function (error) {
+      if (!drawn) draw();
+      el.status.textContent = "the command in the address was not opened: " + error.message;
+      el.status.classList.add("pg-bad");
+    });
+    return true;
   }
 
   // Asks the program what the files are and writes the command that draws
@@ -2891,6 +2929,7 @@
     current = example;
     own = null;
     written = "";
+    lent = false;
     params = {};
     (example.controls || []).forEach(function (spec) {
       if (spec.kind !== "data") return;
@@ -3351,6 +3390,7 @@
       el.picked.value = "";
     });
     dropping();
+    window.addEventListener("hashchange", sent);
     el.full.addEventListener("click", function () {
       if (document.fullscreenElement) document.exitFullscreen();
       else if (el.app.requestFullscreen) el.app.requestFullscreen();
@@ -3396,7 +3436,7 @@
       .then(function () {
         el.draw.disabled = false;
         // Files opened before the program arrived are looked over now.
-        if (own) lookOver([]); else draw();
+        if (own) lookOver([]); else if (!sent()) draw();
       })
       .catch(function (error) {
         el.status.textContent = "the program did not load: " + error.message;

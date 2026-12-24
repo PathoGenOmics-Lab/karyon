@@ -25,11 +25,11 @@ An alignment needs no place: it is drawn over all its columns.
 
 | To | Write |
 |:--|:--|
-| Only the columns that vary | `--snps aln.fasta --with-tree tree.nwk` |
-| Every base, not only the differences | `--style all` after the alignment |
-| Compare with one sample | `--compare-to S01` |
-| Add what you know about each sample | `--traits samples.tsv --columns lineage` |
-| Zoom into columns 100 to 160 | `aln.fasta:100-160 --msa aln.fasta --with-tree tree.nwk` |
+| Only the columns that vary | `--snps aln.fasta --with-tree tree.nwk`{ data-try="--snps aln.fasta --with-tree tree.nwk" } |
+| Every base, not only the differences | `--style all`{ data-try="--msa aln.fasta --style all --with-tree tree.nwk" } after the alignment |
+| Compare with one sample | `--compare-to S01`{ data-try="--msa aln.fasta --compare-to S01 --with-tree tree.nwk" } |
+| Add what you know about each sample | `--traits samples.tsv --columns lineage`{ data-try="--msa aln.fasta --with-tree tree.nwk --traits samples.tsv --columns lineage" } |
+| Zoom into columns 100 to 160 | `aln.fasta:100-160 --msa aln.fasta --with-tree tree.nwk`{ data-try="aln.fasta:100-160 --msa aln.fasta --with-tree tree.nwk" } |
 
 The example files: [aln.fasta](../data/aln.fasta), [tree.nwk](../data/tree.nwk)
 and [samples.tsv](../data/samples.tsv). Every option: `karyon help msa`, or

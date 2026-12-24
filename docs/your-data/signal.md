@@ -27,21 +27,19 @@ writes it as text. A file of plain numbers, one sample after another, is read
 too, as picoamperes already.
 
 The bases the basecaller called come from its SAM or BAM, as Dorado writes it
-with `--emit-moves`: its move table puts each base over the stretch of
-current it was called from. A base too narrow for its letter at the figure's
-width is a dot, and the command says how many are, which window of samples
-letters every base in it and how many of the read's bases that is, as
-`sample:1-304 letters the 14 of the read's 114 bases in it`, and how wide a
-figure of the whole read letters every one, as `--width 6200`.
+with `--emit-moves`: its move table puts each base over the stretch of current
+it was called from. A base too narrow for its letter is a dot, and the command
+says how to letter them all: a window of samples to draw, as `sample:1-304`, or
+how wide to draw the whole read, as `--width 6200`.
 
 ## Change it
 
 | To | Write |
 |:--|:--|
-| Another read | `--read read_2` |
-| The bases the basecaller called, over the current | `--with-moves moves.sam` |
-| Part of the read | `sample:1-500` as the place, before the file |
-| Another colour | `--color '#d55e00'` |
+| Another read | `--read read_2`{ data-try="reads.slow5 --read read_2" } |
+| The bases the basecaller called, over the current | `--with-moves moves.sam`{ data-try="reads.slow5 --with-moves moves.sam" } |
+| Part of the read | `sample:1-500`{ data-try="sample:1-500 reads.slow5" } as the place, before the file |
+| Another colour | `--color '#d55e00'`{ data-try="reads.slow5 --color '#d55e00'" } |
 
 The example files: [reads.slow5](../data/reads.slow5), and
 [moves.sam](../data/moves.sam) for the bases. Every option:

@@ -8,6 +8,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The command line guide's grammar is four short rules, with the places, several
+  places and no place at all in sections of their own, where it was one list
+  whose first item ran to a page. The pages of your data say in short lists what
+  their paragraphs did.
+- The cards that link to the pages of your data are drawn at the width of a card,
+  where they were cropped from the page's figure and showed half a gene.
 - `read::split::names` returns its count of names directly, where it returned a
   `Result` that was never an error: it passes over a line that is not a SAM
   record rather than refusing it, which `read::split::reads` does. Code that
@@ -703,6 +709,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The playground opens a reader's own files. Picked or dropped on the tool, they
+  are looked over by the program, which writes a command that draws them, a
+  track to a file, and are read in the page and sent nowhere. The place and the
+  track each file is drawn by are controls under the figure, what a terminal
+  prints beside a figure is shown there, and the command is copied for a
+  terminal with one button.
+- The playground saves a figure as PDF and as PNG beside SVG. The PDF is the one
+  `-o fig.pdf` writes; its fonts are fetched when a PDF is first asked for.
+- Each row of a "Change it" table on the pages of your data has a button that
+  draws the change in the figure's place, with its whole command above, and a
+  figure drawn from a command opens in the playground with its files.
+- Two pages: "A figure for a paper", with the width to ask for in millimetres, and
+  "When it does not draw", with what each common message means and what to write.
+- CI draws every example of the playground at every setting its controls offer.
 - A link to a page of the site, pasted into Slack, Mastodon, LinkedIn, X or a
   chat app, unfolds into a card: the page's title and description over a
   picture of the site at night, the logo, the home page's title and a strip of
@@ -1852,6 +1872,22 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A BAM whose index is older than it is drawn with a note saying so and the
+  `samtools index` that writes the index again. It was drawn in silence, and a
+  BAM written again over an old index can be drawn without all its reads.
+- A depth in windows called `.bed`, as mosdepth writes one, is no longer said to
+  stop short where its last window is cut at the end of the sequence, as a
+  `.bedgraph` of the same rows was not.
+- The playground reads an option written with its value on it, `--width=720`, as
+  the command line does. Its controls passed over one.
+- Controls of the playground's examples no longer lead to a refusal: a threshold
+  of 5 on a column of p-values, a window past the end of a genetic map, a choice
+  of sample left unsaid.
+- A long command goes on to a second line on the site, where it went on behind
+  the copy button, and a long piece of code in a sentence breaks between its
+  words, where it went past the edge of the page.
+- On a phone, a figure with a tree beside it leaves its data room and scrolls,
+  where the data was a strip fifty pixels wide.
 - `--help`, `--version` and `karyon help` print through the writer the
   figure, `karyon man` and `karyon completions` print through, so a pipe
   whose reader has gone before they are done, as `karyon help all | head -1`

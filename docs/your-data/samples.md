@@ -27,15 +27,15 @@ depth, drawn pale: a sample sequenced deeper is not a darker row, and what
 changed along the genome is what stands out, a loss in blue and a gain in
 pink. Here one clade lost a stretch, and three samples carry another twice.
 
-`NC_000962.3` is the place, the whole sequence; with no place, the table is
-laid across the whole genome as a bedGraph is, every sequence it names end to
-end in the order chromosomes are counted, so `karyon --heatmap depths.tsv`
-draws this one sequence too. A table of windows does not say how long the
-sequence is, so karyon draws as far as its last window. Where that window is
-cut short of the others, as `bedtools makewindows` and `mosdepth --by` cut the
-one at a sequence's end, that is the end; where every window is whole, karyon
-says it stopped there, and writing the span, as `NC_000962.3:1-4,411,532`,
-sets it yourself.
+`NC_000962.3` is the place, the whole sequence. With no place, every sequence
+the table names is drawn end to end, so `karyon --heatmap depths.tsv` draws this
+one too.
+
+A table of windows does not say how long its sequence is, so the figure ends
+where the table does. Where the last window is cut short of the others, as
+`bedtools makewindows` and `mosdepth --by` cut it, that is the end of the
+sequence. Where it is not, karyon says how far it drew, and you can write the
+span yourself, as `NC_000962.3:1-4,411,532`.
 
 ## Your table
 
@@ -54,13 +54,13 @@ value to a row.
 
 | To | Write |
 |:--|:--|
-| The values as they are | leave out `--relative` |
+| The values as they are | leave out `--relative`{ data-try="NC_000962.3 --heatmap depths.tsv --with-tree tree.nwk --label depth" } |
 | Log ratios, read either side of nought | `--center 0` in place of `--relative` |
-| What is known about each sample, beside the rows | `--traits samples.tsv` |
-| Thinner rows | `--row-height 6` |
-| One stretch of the genome | `NC_000962.3:1,300,000-1,600,000` as the place |
-| Read several heatmaps off one colour scale, the gain ending at three times the usual depth | `--max 3` after `--relative` |
-| Shade the stretch the clade lost, down the whole figure | `--shade NC_000962.3:1,400,001-1,500,000=lost` |
+| What is known about each sample, beside the rows | `--traits samples.tsv`{ data-try="NC_000962.3 --heatmap depths.tsv --relative --with-tree tree.nwk --label depth --traits samples.tsv" } |
+| Thinner rows | `--row-height 6`{ data-try="NC_000962.3 --heatmap depths.tsv --relative --row-height 6 --with-tree tree.nwk --label depth" } |
+| One stretch of the genome | `NC_000962.3:1,300,000-1,600,000`{ data-try="NC_000962.3:1,300,000-1,600,000 --heatmap depths.tsv --relative --with-tree tree.nwk --label depth" } as the place |
+| Read several heatmaps off one colour scale, the gain ending at three times the usual depth | `--max 3`{ data-try="NC_000962.3 --heatmap depths.tsv --relative --max 3 --with-tree tree.nwk --label depth" } after `--relative` |
+| Shade the stretch the clade lost, down the whole figure | `--shade NC_000962.3:1,400,001-1,500,000=lost`{ data-try="NC_000962.3 --heatmap depths.tsv --relative --with-tree tree.nwk --label depth --shade NC_000962.3:1,400,001-1,500,000=lost" } |
 
 The example file: [depths.tsv](../data/depths.tsv), with
 [tree.nwk](../data/tree.nwk). Every option: `karyon help heatmap`, or the

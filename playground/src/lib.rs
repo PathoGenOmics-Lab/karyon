@@ -1092,6 +1092,121 @@ mod tests {
         out
     }
 
+    /// The cards that link to the short path are what its script draws, so a
+    /// change to a track redraws them or fails here.
+    #[test]
+    fn every_card_of_the_short_path_is_its_command_drawn_here() {
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+        let script = std::fs::read_to_string(docs.join("data/draw.sh")).unwrap();
+        let mut cards = 0;
+        for line in script.lines() {
+            let Some(line) = line.strip_prefix("card ") else {
+                continue;
+            };
+            let (name, command) = line.split_once(' ').unwrap();
+            let mut words = command_words(command);
+            words.push("--no-region-label".to_string());
+            let files: Vec<(String, Vec<u8>)> = invocation(&words)
+                .unwrap()
+                .files()
+                .iter()
+                .map(|path| {
+                    let name = path.display().to_string();
+                    let bytes = std::fs::read(docs.join("data").join(&name)).unwrap();
+                    (name, bytes)
+                })
+                .collect();
+            let files: Vec<(&str, Vec<u8>)> = files
+                .iter()
+                .map(|(name, bytes)| (name.as_str(), bytes.clone()))
+                .collect();
+            let argv: Vec<&str> = words.iter().map(String::as_str).collect();
+            for (scheme, ground, ending) in [("light", "#fbfaff", ""), ("dark", "#0d0822", "-dark")]
+            {
+                let live = commanded_on(&argv, &files, scheme, ground, 400, "", "").unwrap();
+                let file = docs.join(format!("assets/start/card-{name}{ending}.svg"));
+                assert!(
+                    live == std::fs::read_to_string(&file).unwrap(),
+                    "{file:?} is not `{command}` drawn in {scheme}"
+                );
+            }
+            cards += 1;
+        }
+        assert_eq!(cards, 9);
+    }
+
+    /// Every "Try it" of the short path draws, and draws something other than
+    /// the figure it is a change to. The command is the whole of it, while the
+    /// table shows the words a reader types, so those words are held to be in
+    /// it: a row that says one thing and draws another is worse than no button.
+    #[test]
+    fn every_change_the_short_path_offers_is_drawn_and_changes_the_figure() {
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+        let draw = |page: &std::path::Path, line: &str| {
+            let words = command_words(line);
+            let named =
+                invocation(&words).unwrap_or_else(|error| panic!("{page:?}: {line}: {error}"));
+            let names: Vec<String> = named
+                .files()
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect();
+            let files: Vec<(&str, Vec<u8>)> = names
+                .iter()
+                .map(|name| {
+                    let bytes = std::fs::read(docs.join("data").join(name))
+                        .unwrap_or_else(|_| panic!("{page:?}: {name} is not an example file"));
+                    (name.as_str(), bytes)
+                })
+                .collect();
+            let argv: Vec<&str> = words.iter().map(String::as_str).collect();
+            commanded_on(&argv, &files, "light", "#fbfaff", 720, "", "")
+                .unwrap_or_else(|error| panic!("{page:?}: {line}: {error}"))
+        };
+        let mut tried = 0;
+        for entry in std::fs::read_dir(docs.join("your-data")).unwrap() {
+            let page = entry.unwrap().path();
+            let text = std::fs::read_to_string(&page).unwrap();
+            let lines: Vec<&str> = text.lines().collect();
+            let mut base = String::new();
+            let mut block = String::new();
+            for (at, line) in lines.iter().enumerate() {
+                if line.starts_with("<figure class=\"k-start\"") {
+                    let close = (0..at).rev().find(|above| lines[*above] == "```").unwrap();
+                    let open = (0..close)
+                        .rev()
+                        .find(|above| lines[*above] == "```bash")
+                        .unwrap();
+                    block = lines[open + 1..close].join("\n");
+                    base = draw(&page, &block);
+                }
+                let Some((before, rest)) = line.split_once("data-try=\"") else {
+                    continue;
+                };
+                let command = rest.split('"').next().unwrap();
+                assert!(
+                    !base.is_empty(),
+                    "{page:?}: {command} comes before any figure"
+                );
+                assert!(
+                    draw(&page, command) != base,
+                    "{page:?}: `{command}` draws what `{block}` does"
+                );
+                // The code the button stands after, unless it is what to leave out.
+                let shown = before.trim_end_matches("{ ").trim_end_matches('`');
+                let shown = &shown[shown.rfind('`').map_or(0, |tick| tick + 1)..];
+                if !line.contains("leave out") && !line.contains("<span") {
+                    let words = command_words(command);
+                    for word in command_words(shown) {
+                        assert!(words.contains(&word), "{page:?}: `{command}` has no {word}");
+                    }
+                }
+                tried += 1;
+            }
+        }
+        assert!(tried >= 70, "only {tried} rows were tried");
+    }
+
     /// Every figure of the short path is the command printed above it, drawn
     /// here over the example files it names, and is the picture drawn in
     /// advance for the light page and for the dark one: what a reader sees

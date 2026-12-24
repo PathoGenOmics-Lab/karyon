@@ -25,8 +25,8 @@ key says which colour is the same strand and which is reversed.
 
 | To | Write |
 |:--|:--|
-| Draw it as a dot plot | `--dotplot assemblies.paf` |
-| Zoom into one stretch | `asm1_chr1:100,000-300,000` in place of `asm1_chr1` |
+| Draw it as a dot plot | `--dotplot assemblies.paf`{ data-try="asm1_chr1 --dotplot assemblies.paf" } |
+| Zoom into one stretch | `asm1_chr1:100,000-300,000`{ data-try="asm1_chr1:100,000-300,000 assemblies.paf" } in place of `asm1_chr1` |
 | Make the PAF | `minimap2 -x asm5 first.fa second.fa > assemblies.paf` |
 
 The example file: [assemblies.paf](../data/assemblies.paf). Every option:

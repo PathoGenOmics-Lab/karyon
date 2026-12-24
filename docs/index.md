@@ -44,12 +44,12 @@ karyon NC_000962.3:761,000-762,999 \
 
 <div class="k-plots kh-cards" markdown>
 
--   [![Reads, calls and genes](assets/start/reads.svg){ .k-light width="720" height="277" loading="lazy" }![Reads, calls and genes](assets/start/reads-dark.svg){ .k-dark width="720" height="277" loading="lazy" }](your-data/reads.md)
+-   [![Reads, calls and genes](assets/start/card-reads.svg){ .k-light .k-card width="400" height="310" loading="lazy" }![Reads, calls and genes](assets/start/card-reads-dark.svg){ .k-dark .k-card width="400" height="310" loading="lazy" }](your-data/reads.md)
 
     **[Reads, calls and genes](your-data/reads.md)**
     A BAM, a VCF and an annotation over one place.
 
--   [![An association scan](assets/start/scan.svg){ .k-light width="720" height="185" loading="lazy" }![An association scan](assets/start/scan-dark.svg){ .k-dark width="720" height="185" loading="lazy" }](your-data/scan.md)
+-   [![An association scan](assets/start/card-scan.svg){ .k-light .k-card width="400" height="152" loading="lazy" }![An association scan](assets/start/card-scan-dark.svg){ .k-dark .k-card width="400" height="152" loading="lazy" }](your-data/scan.md)
 
     **[An association scan](your-data/scan.md)**
     A table from PLINK, REGENIE, SAIGE or another association tool.
@@ -64,12 +64,12 @@ karyon NC_000962.3:761,000-762,999 \
     **[An alignment and its tree](your-data/alignment.md)**
     An aligned FASTA, in the order of a tree drawn beside it.
 
--   [![Two assemblies](assets/start/assemblies.svg){ .k-light width="720" height="234" loading="lazy" }![Two assemblies](assets/start/assemblies-dark.svg){ .k-dark width="720" height="234" loading="lazy" }](your-data/assemblies.md)
+-   [![Two assemblies](assets/start/card-assemblies.svg){ .k-light .k-card width="400" height="204" loading="lazy" }![Two assemblies](assets/start/card-assemblies-dark.svg){ .k-dark .k-card width="400" height="204" loading="lazy" }](your-data/assemblies.md)
 
     **[Two assemblies](your-data/assemblies.md)**
     How two assemblies line up, from a PAF alignment.
 
--   [![A whole sequence](assets/start/genome.svg){ .k-light width="720" height="256" loading="lazy" }![A whole sequence](assets/start/genome-dark.svg){ .k-dark width="720" height="256" loading="lazy" }](your-data/genome.md)
+-   [![A whole sequence](assets/start/card-genome.svg){ .k-light .k-card width="400" height="226" loading="lazy" }![A whole sequence](assets/start/card-genome-dark.svg){ .k-dark .k-card width="400" height="226" loading="lazy" }](your-data/genome.md)
 
     **[A whole sequence](your-data/genome.md)**
     The depth of one sample or several along a whole chromosome.

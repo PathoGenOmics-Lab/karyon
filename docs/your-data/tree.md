@@ -30,13 +30,13 @@ are a few lines each in [Phylogenetics](../guide/phylogenetics.md#from-your-file
 
 | To | Write |
 |:--|:--|
-| Colour the branches too | `--color-by lineage` |
-| Colour the tips by another column, a point and a name each | `--tip-color-by host` |
+| Colour the branches too | `--color-by lineage`{ data-try="tree.nwk --traits samples.tsv --columns lineage,country --color-by lineage" } |
+| Colour the tips by another column, a point and a name each | `--tip-color-by host`{ data-try="tree.nwk --traits samples.tsv --columns lineage,country --tip-color-by host" } |
 | Give the countries colours of your own, which keeps them a strip | `--colors 'country=China:#1b9e77,India:#d95f02,...'`, a colour for each of the seven |
-| Draw it as a circle | `--projection circular` |
-| Show the support values of 70 and over | `--support-style labels --threshold 70` |
-| Fold a large tree to fit | `--max-rows 60` |
-| Draw one clade | `--focus S26,S27` |
+| Draw it as a circle | `--projection circular`{ data-try="tree.nwk --traits samples.tsv --columns lineage,country --projection circular" } |
+| Show the support values of 70 and over | `--support-style labels --threshold 70`{ data-try="tree.nwk --traits samples.tsv --columns lineage,country --support-style labels --threshold 70" } |
+| Fold a large tree to fit | `--max-rows 20`{ data-try="tree.nwk --traits samples.tsv --columns lineage,country --max-rows 20" } |
+| Draw one clade | `--focus S26,S27`{ data-try="tree.nwk --traits samples.tsv --columns lineage,country --focus S26,S27" } |
 
 The example files: [tree.nwk](../data/tree.nwk) and
 [samples.tsv](../data/samples.tsv). Every option: `karyon help tree`, or the

@@ -760,6 +760,21 @@ body {
   object-position: center top;
 }
 
+/* Drawn at the width of a card, so shown whole, on the colour it was drawn on
+   (docs/data/draw.sh). */
+.md-typeset .k-plots > ul > li > p:first-child img.k-card {
+  object-fit: contain;
+  object-position: center;
+}
+
+.md-typeset .k-plots > ul > li > p:first-child a:has(> .k-card) {
+  background: #fbfaff;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .k-plots > ul > li > p:first-child a:has(> .k-card) {
+  background: #0d0822;
+}
+
 .md-typeset .k-plots > ul > li > p:not(:first-child) {
   padding: 0.7rem 0.85rem 0;
   font-size: 0.72rem;
@@ -809,16 +824,28 @@ body {
   box-shadow: inset 0 0 0 1px var(--k-line);
 }
 
-/* A flag such as --coverage is one word; the browser would break it at its
-   hyphens. On a phone the column is too narrow to promise that. */
-.md-typeset :not(pre) > code {
-  white-space: nowrap;
+/* A flag such as --with-tree is one word, and a browser would break it at its
+   hyphens. The build gives each word of a piece of code an element of its own
+   (includes/words.py), which goes to the next line whole and is broken only
+   where it is longer than the line is. */
+.md-typeset .k-w {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: baseline;
+  text-indent: 0;
 }
 
-@media screen and (max-width: 44.9375em) {
-  .md-typeset :not(pre) > code {
-    white-space: normal;
-  }
+.md-typeset :not(pre) > code {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* A command is read whole: one wider than the page goes on to a second line,
+   where it used to go on behind the copy button. */
+.md-typeset .language-bash pre > code {
+  white-space: pre-wrap;
+  padding-right: 3rem;
 }
 
 .md-typeset a > code {
@@ -835,10 +862,19 @@ body {
 
 .md-typeset .highlight {
   margin: 1rem 0 1.2rem;
+  /* Clear of the bar at the top when a page is scrolled to it. */
+  scroll-margin-top: 6rem;
 }
 
-.md-clipboard {
-  color: var(--md-default-fg-color--lighter);
+.md-clipboard,
+.md-typeset .md-code__button {
+  color: var(--md-default-fg-color--light);
+}
+
+/* The theme's own ground for the button is a grey of its own palette, which on
+   a violet page is a dark square in the corner of every command. */
+.md-typeset .md-code__nav {
+  background: transparent;
 }
 
 .md-clipboard:hover,
@@ -948,13 +984,19 @@ body {
   border-top: 0;
 }
 
-/* A name or a flag in a table cell is one token: broken inside, or at the
-   hyphens of --with-sequence, it reads as two. Each code span stays whole and
-   the cell breaks between spans; a table wider than its column scrolls. */
-.md-typeset table:not([class]) code {
+/* A name or a flag in a table cell is one token: broken inside, it reads as
+   two. Each word stays whole here however narrow the column, and a table wider
+   than the page scrolls. */
+.md-typeset table:not([class]) .k-w {
   white-space: nowrap;
-  word-break: normal;
-  overflow-wrap: normal;
+  max-width: none;
+}
+
+/* The box that scrolls is put round a table by the theme's script, and where
+   none runs the table is its own. */
+.no-js .md-typeset table:not([class]) {
+  display: block;
+  overflow-x: auto;
 }
 
 .md-typeset table:not([class]) tbody tr:hover {
@@ -1372,6 +1414,27 @@ body {
   user-select: none;
 }
 
+/* Wider than the column, so that its data has room: it scrolls in its frame,
+   and a finger moves the frame rather than the window on the genome. */
+.k-fig--roomy .k-fig__stage {
+  overflow-x: auto;
+  touch-action: auto;
+}
+
+.md-typeset .k-fig--roomy .k-fig__stage > svg {
+  max-width: none;
+}
+
+.k-fig--roomy::before {
+  content: "Swipe sideways for the rest of the figure.";
+  display: block;
+  margin-bottom: 0.45rem;
+  font-size: 0.68rem;
+  line-height: 1.4;
+  text-align: left;
+  color: var(--md-default-fg-color--light);
+}
+
 .k-fig__bar {
   display: flex;
   align-items: center;
@@ -1379,25 +1442,11 @@ body {
   margin-top: 0.3rem;
   padding-top: 0.3rem;
   border-top: 1px solid color-mix(in srgb, var(--k-fig-ground) 84%, #8e82c4);
-  opacity: 0.62;
-  transition: opacity 0.16s;
 }
 
-/* Quiet until the figure is being looked at, and never out of place: it has
-   its own row under the figure, so it covers nothing the figure drew and the
-   page does not move when it brightens. */
-.k-fig:hover .k-fig__bar,
-.k-fig:focus-within .k-fig__bar,
-.k-fig--moved .k-fig__bar,
-.k-fig-dialog .k-fig__bar {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .k-fig__bar {
-    opacity: 1;
-  }
-}
+/* It has its own row under the figure, so it covers nothing the figure drew.
+   It is plain to see before the figure is touched, since a reader who is not
+   told a figure moves, or can be edited, takes it for a picture. */
 
 .k-fig[data-state="waiting"] .k-fig__bar,
 .k-fig[data-state="static"] .k-fig__bar {
@@ -1410,7 +1459,8 @@ body {
   overflow: hidden;
   padding: 0 0.3rem;
   font: 0.62rem/1 var(--md-code-font-family);
-  color: color-mix(in srgb, var(--k-fig-ground) 35%, #8e82c4);
+  color: var(--md-default-fg-color--light);
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1422,9 +1472,16 @@ body {
   border: 0;
   border-radius: 999px;
   background: transparent;
-  color: color-mix(in srgb, var(--k-fig-ground) 20%, #8e82c4);
+  color: var(--md-default-fg-color--light);
   font: 600 0.64rem/1 var(--md-text-font-family);
   cursor: pointer;
+}
+
+.md-typeset a.k-fig__key {
+  display: inline-flex;
+  align-items: center;
+  color: var(--md-typeset-a-color);
+  text-decoration: none;
 }
 
 .k-fig__key:hover,
@@ -1432,6 +1489,35 @@ body {
   background: color-mix(in srgb, var(--k-fig-ground) 88%, #8e82c4);
   color: #ff4fa3;
   outline: none;
+}
+
+/* A change to the page's command, drawn in the figure's place. */
+.md-typeset .k-try {
+  display: inline-block;
+  margin-left: 0.25rem;
+  padding: 0.12rem 0.55rem;
+  border: 1px solid var(--k-line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--md-typeset-a-color);
+  font: 600 0.62rem/1.5 var(--md-text-font-family);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.md-typeset .k-try:hover,
+.md-typeset .k-try:focus-visible {
+  border-color: currentColor;
+}
+
+.md-typeset .k-try[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--md-primary-fg-color);
+  color: var(--md-primary-bg-color);
+}
+
+.md-typeset .k-try:disabled {
+  display: none;
 }
 
 /* What a mark says about itself, under the pointer. */

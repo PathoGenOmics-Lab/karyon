@@ -24,9 +24,9 @@ high as `-log10` of its p-value, and the dashed line is p = 5e-8.
 
 | To | Write |
 |:--|:--|
-| Zoom into the peak | `1:700,000-820,000` in place of `1` |
-| Draw the line elsewhere | `--threshold 1e-5` |
-| Add the genes under the peak | `NC_000962.3:700,000-820,000 gwas.assoc --threshold genome-wide genes.gff3 --rename 1=NC_000962.3` |
+| Zoom into the peak | `1:700,000-820,000`{ data-try="1:700,000-820,000 gwas.assoc --threshold genome-wide" } in place of `1` |
+| Draw the line elsewhere | `--threshold 1e-5`{ data-try="1 gwas.assoc --threshold 1e-5" } |
+| Add the genes under the peak | `NC_000962.3:700,000-820,000 gwas.assoc --threshold genome-wide genes.gff3 --rename 1=NC_000962.3`{ data-try="NC_000962.3:700,000-820,000 gwas.assoc --threshold genome-wide genes.gff3 --rename 1=NC_000962.3" } |
 
 `--rename` is for a table that names the chromosome `1` where the annotation
 calls it `NC_000962.3`.
@@ -67,17 +67,22 @@ karyon 1:661,000-861,000 gwas.assoc --ld lead.ld --threshold genome-wide \
 ![The same figure on the dark page](../assets/start/locus-dark.svg){ .k-dark width="720" height="230" }
 </figure>
 
-`lead.ld` is PLINK's linkage of the lead with its neighbours, as
-`plink --r2 --ld-snp snp00342 --ld-window-kb 100 --ld-window 99999
---ld-window-r2 0` writes it, and the lead is called by the name the scan gives
-it. The r² are LocusZoom's five bins in its colours, under 0.2 navy to 0.8 and
-over red, keyed under the scan with the lead's purple diamond. `genetic_map.txt` is a genetic map as HapMap writes one, laid over the
-scan by `--with-recombination` and read off the scale on the right; named on
-its own, it is drawn as a track of its own under the scan instead. A window
-that lies inside one interval of the map is drawn at that interval's one rate,
-flat from edge to edge, and karyon says so under the track, on the figure, and
-on standard error, since a flat line reads as a rate measured flat; a map of
-another sequence read under a `--rename` draws one too.
+`lead.ld` is PLINK's linkage of the lead with its neighbours, and the lead is
+called by the name the scan gives it:
+
+```bash
+plink --bfile cohort --r2 --ld-snp snp00342 --ld-window-kb 100 \
+  --ld-window 99999 --ld-window-r2 0 --out lead
+```
+
+The colours are LocusZoom's five bins of r², from navy under 0.2 to red at 0.8
+and over, with the lead a purple diamond.
+
+`genetic_map.txt` is a genetic map as HapMap writes one. `--with-recombination`
+lays it over the scan, read off the scale on the right; named on its own, it is
+a track under the scan instead. Where the whole window lies inside one interval
+of the map, its rate is a flat line, and karyon says so under the track, since
+it reads as a rate measured flat.
 
 The example files: [gwas.assoc](../data/gwas.assoc),
 [trait.assoc](../data/trait.assoc), [lead.ld](../data/lead.ld) and

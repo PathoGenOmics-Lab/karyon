@@ -139,6 +139,10 @@ markdown_extensions:
       emoji_index: !!python/name:material.extensions.emoji.twemoji
       emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
+hooks:
+  # Breaks a line of code between its words and never inside one.
+  - includes/words.py
+
 plugins:
   - search
   # Two guides were merged into others. Their old addresses keep working.
@@ -176,6 +180,8 @@ nav:
       - Counts over time: your-data/time.md
       - Selection along a gene: your-data/selection.md
       - A nanopore signal: your-data/signal.md
+      - A figure for a paper: your-data/paper.md
+      - When it does not draw: your-data/troubles.md
   - Gallery:
       - plots/index.md
       - Signal and sequence: plots/signal-sequence.md

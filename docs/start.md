@@ -18,8 +18,8 @@ cargo install --git https://github.com/PathoGenOmics-Lab/karyon
 
 ## 2. Get the example files
 
-Reads, variant calls, genes and the files of every other page, about 40
-kilobytes in all:
+Reads, variant calls, genes and the files of every other page, under 100
+kilobytes to download:
 
 ```bash
 curl -O https://pathogenomics-lab.github.io/karyon/data/examples.zip
@@ -39,7 +39,11 @@ karyon rpoB reads.bam genes.gff3 calls.vcf.gz -o rpoB.svg
 
 Open `rpoB.svg` in a web browser. Point at a call or a gene, and the browser
 says what it is and where. For a manuscript, `-o rpoB.pdf` writes the same
-figure as PDF.
+figure as PDF, and [A figure for a paper](your-data/paper.md) sizes it to a
+column.
+
+If a line starting with `karyon:` came back instead, [When it does not
+draw](your-data/troubles.md) says what it means.
 
 ## How to read a command
 

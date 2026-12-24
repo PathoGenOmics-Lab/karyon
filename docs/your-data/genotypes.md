@@ -18,25 +18,23 @@ karyon rpoB genes.gff3 --genotypes cohort.vcf.gz --with-tree tree.nwk \
 ![The same figure on the dark page](../assets/start/genotypes-dark.svg){ .k-dark width="720" height="732" }
 </figure>
 
-One row per sample and one cell per site, each at its position under the gene.
-A short grey bar is a call of the reference, a cell in the ink of the text a
-call of the other allele, dark on a light page and light on a dark one, and a
-pale cell no call. In the order of the tree, the alleles a clade
-shares are blocks rather than a speckle. Where sites are closer than a cell
-and a sample was called differently at them, their pixel is cut into thin
-stripes down the row, a stripe a site with the first on top, each in the
-colour of its call, so the figure shows which site carries the other allele;
-more sites than the row has pixels for are shaded by the share of alternate
-calls under them, and the key says so. A line under the track counts these
-cells and names a window that draws them apart, as `7 cells pool calls that
-differ from more than one site, drawn a stripe a site with the first on top;
-NC_000962.3:762,701-763,700 draws them apart`, and the terminal says it too.
-A pixel of a few sites names each and its call in a tooltip, and zoomed in
-they come apart into cells. Each row's tooltip counts
-the sample's calls in the window, and a cell that carries an alternate allele
-names its call in a tooltip of its own. A diploid cohort's heterozygous calls
-are a mid grey, the ink at a little over half strength, between the pale bar
-of the reference and the ink of the other allele.
+Each row is a sample and each cell a site, at its position under the gene. The
+rows are in the order of the tree, so the alleles a clade shares are blocks
+rather than a speckle.
+
+- **The reference** is a short grey bar.
+- **The other allele** is a cell in the ink of the text, dark on a light page
+  and light on a dark one. A diploid's heterozygous call is a mid grey between
+  the two.
+- **No call** is a pale cell.
+
+Point at a cell to read its call, and at a row for the sample's count of them.
+
+Sites too close to have a cell each share one. It is cut into a stripe a site,
+the first on top, or shaded by the share of alternate calls where there are
+more sites than the row has pixels. The figure and the terminal both say how
+many cells do, and name a window that draws them apart, as
+`NC_000962.3:762,701-763,700` for this one.
 
 ## Your file
 
@@ -57,12 +55,12 @@ of the reference and the ink of the other allele.
 
 | To | Write |
 |:--|:--|
-| A few samples, in this order | `--sample S07,S01,S12` |
+| A few samples, in this order | `--sample S07,S01,S12`{ data-try="rpoB genes.gff3 --genotypes cohort.vcf.gz --sample S07,S01,S12" } |
 | More than forty rows | `--max-rows 200`, or `--max-rows all` |
-| Thinner rows | `--row-height 6` |
-| What is known about each sample, beside the rows | `--traits samples.tsv`, with `--columns` to choose |
-| The calls over them as lollipops | `cohort.vcf.gz` as well, before `--genotypes` |
-| A whole sequence | `NC_000962.3:1-4,411,532` as the place |
+| Thinner rows | `--row-height 6`{ data-try="rpoB genes.gff3 --genotypes cohort.vcf.gz --row-height 6 --with-tree tree.nwk --traits samples.tsv --columns lineage" } |
+| What is known about each sample, beside the rows | `--traits samples.tsv`{ data-try="rpoB genes.gff3 --genotypes cohort.vcf.gz --with-tree tree.nwk --traits samples.tsv" }, with `--columns` to choose |
+| The calls over them as lollipops | `cohort.vcf.gz`{ data-try="rpoB genes.gff3 cohort.vcf.gz --genotypes cohort.vcf.gz --with-tree tree.nwk --traits samples.tsv --columns lineage" } as well, before `--genotypes` |
+| A whole sequence | `NC_000962.3:1-4,411,532`{ data-try="NC_000962.3:1-4,411,532 genes.gff3 --genotypes cohort.vcf.gz --with-tree tree.nwk --traits samples.tsv --columns lineage" } as the place |
 
 The example files: [cohort.vcf.gz](../data/cohort.vcf.gz), with
 [tree.nwk](../data/tree.nwk) and [samples.tsv](../data/samples.tsv). Every

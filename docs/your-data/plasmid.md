@@ -17,30 +17,32 @@ karyon pEX1 --circular pEX1.gff3 -o plasmid.svg
 ![The same figure on the dark page](../assets/start/plasmid-dark.svg){ .k-dark width="720" height="751" }
 </figure>
 
-The place is the sequence, by its name, and `--circular` draws it round:
-position zero at twelve o'clock, running clockwise, inside a ruler. A circle
-closes where its sequence ends, which the annotation's `##sequence-region`
-line says here; a FASTA of the sequence among the files says it too. Each gene
-is an arc ending in a point at its 3' end, on the outer half of the ring for
-the forward strand and the inner half for the reverse, so the divergent pair
-tetR and tetA point away from each other. What the annotation calls something
-other than a gene, here the origins of replication and of transfer, is an arc
-with no point in a muted ink, keyed by what the annotation calls it. The ring
-is named for what it holds, and the key under the circle says what each colour
-means.
+The place is the sequence, by its name, and `--circular` draws it round, from
+position zero at twelve o'clock and running clockwise. The annotation's
+`##sequence-region` line says where the circle closes; a FASTA of the sequence
+among the files says it too.
+
+- **A gene** is an arc ending in a point at its 3' end, on the outer half of the
+  ring for the forward strand and the inner half for the reverse. So the
+  divergent pair tetR and tetA point away from each other.
+- **Anything that is not a gene**, here the origins of replication and of
+  transfer, is an arc with no point in a muted ink, keyed by what the annotation
+  calls it.
+
+The ring is named for what it holds, and the key says what each colour means.
 
 ## Change it
 
 | To | Write |
 |:--|:--|
-| Add the sequence's GC skew as a second ring, which turns over at the origin of replication | `pEX1.fa` after `pEX1.gff3` |
-| One colour for every gene | `pEX1.gff3 --color '#6a3d9a'` |
-| Name the ring yourself | `pEX1.gff3 --label annotation` |
-| Leave the names off | `pEX1.gff3 --no-names` |
-| Leave out the key | `--no-legend` |
-| Another title in the middle | `--title 'pEX1, a plasmid'` |
-| Draw it along a line, the genes as arrows | leave out `--circular` |
-| Draw one stretch of it along a line | `pEX1:3,000-5,500 pEX1.gff3`, with no `--circular` |
+| Add the sequence's GC skew as a second ring, which turns over at the origin of replication | `pEX1.fa`{ data-try="pEX1 --circular pEX1.gff3 pEX1.fa" } after `pEX1.gff3` |
+| One colour for every gene | `pEX1.gff3 --color '#6a3d9a'`{ data-try="pEX1 --circular pEX1.gff3 --color '#6a3d9a'" } |
+| Name the ring yourself | `pEX1.gff3 --label annotation`{ data-try="pEX1 --circular pEX1.gff3 --label annotation" } |
+| Leave the names off | `pEX1.gff3 --no-names`{ data-try="pEX1 --circular pEX1.gff3 --no-names" } |
+| Leave out the key | `--no-legend`{ data-try="pEX1 --circular pEX1.gff3 --no-legend" } |
+| Another title in the middle | `--title 'pEX1, a plasmid'`{ data-try="pEX1 --circular pEX1.gff3 --title 'pEX1, a plasmid'" } |
+| Draw it along a line, the genes as arrows | leave out `--circular`{ data-try="pEX1 pEX1.gff3" } |
+| Draw one stretch of it along a line | `pEX1:3,000-5,500 pEX1.gff3`{ data-try="pEX1:3,000-5,500 pEX1.gff3" }, with no `--circular` |
 
 Calls and depth over the plasmid are rings of their own in the same way, in
 the order written, the first outermost; [a whole sequence](genome.md#as-a-circle)

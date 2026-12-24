@@ -965,9 +965,15 @@ self.karyon = self.karyon || (function () {
     return DATA + encodeURIComponent(name).replace(/%2F/g, "/");
   }
 
+  // The playground, opened on a command over those example files.
+  function playground(text) {
+    return (here ? here.replace(/assets\/[^/]*$/, "") : "") + "playground/#draw=" + encodeURIComponent(text);
+  }
+
   return {
     load: load,
     adopt: adopt,
+    playground: playground,
     opened: opened,
     notes: notes,
     pdf: pdf,

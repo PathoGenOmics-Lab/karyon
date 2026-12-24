@@ -22,20 +22,23 @@ karyon NC_000962.3 sampleA.bedgraph sampleB.bedgraph --same-scale -o genome.svg
 The place is the whole sequence, by its name, and each file is a row. The first
 sample drops to nothing where it has lost a stretch and doubles where it
 carries one twice. `--same-scale` reads both off one scale, so the same height
-is the same depth: the second sample was sequenced deeper, which each on a
-scale of its own would hide. A bedGraph does not say how long the sequence is, so karyon
-draws as far as the files reach and says so; write the span, as
-`NC_000962.3:1-4,411,532`, to set it yourself.
+is the same depth: the second sample was sequenced deeper, which a scale of its
+own would hide.
+
+A bedGraph does not say how long its sequence is, so the figure ends where the
+files do. Where the last window is cut short of the others, as it is here, that
+is the end of the sequence. Where it is not, karyon says how far it drew, and
+you can write the span yourself, as `NC_000962.3:1-4,411,532`.
 
 ## Change it
 
 | To | Write |
 |:--|:--|
-| Zoom into the stretch with no reads | `NC_000962.3:1,400,000-1,560,000` in place of `NC_000962.3` |
-| A log scale for the depth | `sampleA.bedgraph --log` |
-| Each sample on a scale of its own | leave out `--same-scale` |
-| Pin the top of a sample's scale, to match a figure drawn apart | `sampleA.bedgraph --max 150` |
-| Shade the stretch the first sample lost, down every row | `--shade NC_000962.3:1,450,001-1,510,000=deletion` |
+| Zoom into the stretch with no reads | `NC_000962.3:1,400,000-1,560,000`{ data-try="NC_000962.3:1,400,000-1,560,000 sampleA.bedgraph sampleB.bedgraph --same-scale" } in place of `NC_000962.3` |
+| A log scale for the depth | `sampleA.bedgraph --log`{ data-try="NC_000962.3 sampleA.bedgraph --log sampleB.bedgraph --log --same-scale" } |
+| Each sample on a scale of its own | leave out `--same-scale`{ data-try="NC_000962.3 sampleA.bedgraph sampleB.bedgraph" } |
+| Pin the top of a sample's scale, to match a figure drawn apart | `sampleA.bedgraph --max 150`{ data-try="NC_000962.3 sampleA.bedgraph --max 150 sampleB.bedgraph --max 150" } |
+| Shade the stretch the first sample lost, down every row | `--shade NC_000962.3:1,450,001-1,510,000=deletion`{ data-try="NC_000962.3 sampleA.bedgraph sampleB.bedgraph --same-scale --shade NC_000962.3:1,450,001-1,510,000=deletion" } |
 | Make depth windows from a BAM | `mosdepth --by 10000 sample reads.bam`, then draw `sample.regions.bed.gz`, read a window at a time through the `.csi` mosdepth writes beside it |
 | Draw a bigWig, as deepTools or UCSC's tools write one | `sampleA.bw` in place of `sampleA.bedgraph`: it says how long each sequence is, and a whole one is read from the summary it keeps at that scale |
 
@@ -55,27 +58,25 @@ karyon tumour.bedgraph --label depth tumour.cns --ploidy 2 --label copies -o cop
 </figure>
 
 `tumour.bedgraph` is the depth `mosdepth --by 500000` counts, and `tumour.cns`
-the segments `cnvkit.py call` writes, read on a ladder of whole copies with
-balanced at `--ploidy 2`. Each chromosome is as long as the furthest either
-file reaches on it, since neither says how long the chromosomes run. The depth
-follows the copies, and the lane along the foot of the copies says where one
-allele was lost: on 8 and 9 with the copy it took, and on 7 with the other
-allele doubled in its place, which the depth cannot show, since the copies
-there still add up to two. The key under the chromosomes names what the
-copies are drawn with: the thick grey bar of the total, the thinner one of the
-minor allele, and the colours of a gain, a loss, a lost allele and a stretch
-with no copies left, each only where a segment has one. Named on its own, the
-segment table is called `tumour copy number`, apart from the depth's `tumour`;
-`--label` names either.
-A chromosome a depth file has no row on would be a gap in its line, not a
-depth of nought.
+the segments `cnvkit.py call` writes. The copies are read on a ladder of whole
+numbers, with balanced at `--ploidy 2`:
+
+- **The thick grey bar** is the total, and the thinner one the minor allele.
+- **The colours** are a gain, a loss and a stretch with no copies left.
+- **The lane along the foot** says where one allele was lost. On 8 and 9 it went
+  with its copy. On 7 the other allele is doubled in its place, which the depth
+  cannot show, since the copies there still add up to two.
+
+Neither file says how long the chromosomes are, so each is as long as the
+furthest either reaches on it. A chromosome a depth file has no row on is a gap
+in its line, not a depth of nought.
 
 | To | Write |
 |:--|:--|
-| Draw one chromosome alone | `5` in front, as `karyon 5 tumour.bedgraph tumour.cns --ploidy 2` |
+| Draw one chromosome alone | `5`{ data-try="5 tumour.bedgraph tumour.cns --ploidy 2" } in front, as `karyon 5 tumour.bedgraph tumour.cns --ploidy 2` |
 | Take where balanced sits from the file | leave out `--ploidy 2`: the calls are split between two alleles, so balanced is two, and karyon says so |
 | Draw a BAM's depth this way | `mosdepth --by 500000 tumour reads.bam`, then `tumour.regions.bed.gz` in place of `tumour.bedgraph`; a BAM itself needs a place |
-| Shade the amplification, down both tracks | `--shade 5:12,000,001-13,500,000=amplified` |
+| Shade the amplification, down both tracks | `--shade 5:12,000,001-13,500,000=amplified`{ data-try="tumour.bedgraph --label depth tumour.cns --ploidy 2 --label copies --shade 5:12,000,001-13,500,000=amplified" } |
 | Lay a scan over the same chromosomes | `trait.assoc` in front, from [the scan page](scan.md); `--rename 1=chr1` where the files call a chromosome differently |
 | Draw a bigWig across the genome | `tumour.bw` in place of `tumour.bedgraph`: each chromosome as long as it says, read from the summary it keeps at that scale |
 
@@ -95,25 +96,29 @@ karyon NC_000962.3 --circular genes.gff3 calls.vcf.gz sampleA.bedgraph \
 ![The same figure on the dark page](../assets/start/circle-dark.svg){ .k-dark width="720" height="800" }
 </figure>
 
-A circle closes where its sequence ends, so something has to say where that
-is: here the `##contig` line of `calls.vcf.gz`, and a FASTA, a BAM or a GFF3's
-`##sequence-region` would do as well. Each depth is cut into a thousand arcs and
-read either side of its median, so the stretch the first sample lost dips inside
-its line and the stretch it carries twice stands outside it, and `--same-scale`
-puts both rings on one reach. The genes sit on the outer half of their ring for
-the forward strand and the inner half for the reverse, and the calls are coloured
-by their consequence. The key under the circle names each ring, outside in, and
-so does each ring when you point at it. A plasmid drawn from its annotation
-alone, its genes as arrows, has [a page of its own](plasmid.md).
+A circle closes where its sequence ends, so one of the files has to say where
+that is: here the `##contig` line of `calls.vcf.gz`. A FASTA, a BAM or a GFF3's
+`##sequence-region` would do as well.
+
+- **The genes** sit on the outer half of their ring for the forward strand and
+  the inner half for the reverse.
+- **The calls** are coloured by their consequence.
+- **The depths** are read either side of their median: the stretch the first
+  sample lost dips inside its line, and the one it carries twice stands outside.
+  `--same-scale` puts both rings on one reach.
+
+The key names each ring from the outside in, and so does a ring when you point
+at it. A plasmid drawn from its annotation alone, its genes as arrows, has [a
+page of its own](plasmid.md).
 
 | To | Write |
 |:--|:--|
-| Leave out the key under the circle | `--no-legend` |
-| Name a ring | `--label depth` after its file |
-| Move the ruler in among the rings, or leave it out | `--axis` where it should go, or `--no-axis` |
+| Leave out the key under the circle | `--no-legend`{ data-try="NC_000962.3 --circular genes.gff3 calls.vcf.gz sampleA.bedgraph sampleB.bedgraph --same-scale --no-legend" } |
+| Name a ring | `--label depth`{ data-try="NC_000962.3 --circular genes.gff3 calls.vcf.gz sampleA.bedgraph --label depth sampleB.bedgraph --same-scale" } after its file |
+| Move the ruler in among the rings, or leave it out | `--axis`{ data-try="NC_000962.3 --circular genes.gff3 calls.vcf.gz --axis sampleA.bedgraph sampleB.bedgraph --same-scale" } where it should go, or `--no-axis` |
 | Draw a reference's GC skew as a ring | the chromosome's FASTA among the files, as `H37Rv.fa` |
 | Draw structural calls, with a chord across the middle for each join | `--structural sv.vcf` |
-| Draw the same files along the chromosome | leave out `--circular` |
+| Draw the same files along the chromosome | leave out `--circular`{ data-try="NC_000962.3 genes.gff3 calls.vcf.gz sampleA.bedgraph sampleB.bedgraph --same-scale" } |
 
 The example files: [sampleA.bedgraph](../data/sampleA.bedgraph),
 [sampleB.bedgraph](../data/sampleB.bedgraph),
