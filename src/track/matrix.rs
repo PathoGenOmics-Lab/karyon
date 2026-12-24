@@ -632,13 +632,20 @@ impl Track for MatrixTrack {
         "a matrix of values by sample"
     }
 
-    fn height(&self, _scale: &Scale) -> f64 {
+    fn height(&self, scale: &Scale) -> f64 {
+        self.height_in(scale, &Theme::default())
+    }
+
+    fn height_in(&self, _scale: &Scale, theme: &Theme) -> f64 {
         let rows = self.rows.len().max(1) as f64;
         // The headings of the metadata columns stand on end above the rows,
         // and the room they take is the track's own: a figure asks a track how
         // tall it is and then hands it exactly that, so anything drawn in room
         // nobody asked for is drawn outside the clip and is not drawn.
-        rows * self.row_height + (rows - 1.0).max(0.0) * self.row_gap + self.traits.heading_height()
+        rows * self.row_height
+            + (rows - 1.0).max(0.0) * self.row_gap
+            + self.traits.heading_height()
+            + crate::track::note_room(self.tips_without_rows() > 0, theme)
     }
 
     fn label(&self) -> Option<&str> {
@@ -692,7 +699,13 @@ impl Track for MatrixTrack {
     }
 
     fn draw(&self, ctx: &mut DrawContext<'_>) {
-        let band = ctx.band;
+        // The rows end above the line that says which tips have none.
+        let without_row = self.tips_without_rows();
+        let room = ctx.px(crate::track::note_room(without_row > 0, ctx.theme));
+        let band = Rect {
+            h: (ctx.band.h - room).max(1.0),
+            ..ctx.band
+        };
         // Scaled, because the band was: the figure multiplies what `height`
         // returned by the density it is drawing at, and room reserved raw and
         // stepped over scaled would put the last row past the bottom of it.
@@ -705,9 +718,10 @@ impl Track for MatrixTrack {
         // The tree takes the left of the strip and the names the right of it,
         // so a leaf, its name and its row of cells all sit on one line.
         let names: Vec<String> = self.rows.iter().map(|row| row.name.clone()).collect();
-        let (tree, without_row) = self.tree.as_ref().map_or((None, 0), |tree| {
-            tree_beside_rows(tree, &names, names.len())
-        });
+        let tree = self
+            .tree
+            .as_ref()
+            .and_then(|tree| tree_beside_rows(tree, &names, names.len()).0);
         if let Some(tree) = tree.as_deref() {
             let area = Rect {
                 x: ctx.axis.x + 2.0,
@@ -838,6 +852,15 @@ impl Track for MatrixTrack {
 }
 
 impl MatrixTrack {
+    /// How many of the tree's tips name no row, which the line under the rows
+    /// says.
+    fn tips_without_rows(&self) -> usize {
+        self.tree.as_ref().map_or(0, |tree| {
+            let names: Vec<String> = self.rows.iter().map(|row| row.name.clone()).collect();
+            tree_beside_rows(tree, &names, names.len()).1
+        })
+    }
+
     /// What a reader hovering one row is told.
     ///
     /// The sample, and how much of it there is. How many sites the row was
@@ -1550,5 +1573,26 @@ mod tests {
         // Three cells are drawn, one with data and two missing, plus the page
         // background and the clip path's own rect.
         assert_eq!(svg.matches("<rect").count(), 5);
+    }
+
+    /// A tip with no row is said on a line under the rows, which it was
+    /// written over.
+    #[test]
+    fn a_tip_with_no_row_is_said_under_the_rows() {
+        let track = || {
+            MatrixTrack::new(
+                vec![10, 20],
+                vec![
+                    MatrixRow::new("a", vec![1.0, 0.0]),
+                    MatrixRow::new("b", vec![0.0, 1.0]),
+                ],
+            )
+        };
+        let tree = Tree::parse_newick("((a:1,b:1):1,gone:2);").unwrap();
+        let scale = Scale::new(&region(), 0.0, 100.0);
+        assert_eq!(
+            track().tree(tree).height(&scale),
+            track().height(&scale) + Theme::default().font_size + 2.0
+        );
     }
 }

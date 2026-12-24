@@ -400,7 +400,7 @@ impl SnpTrack {
     }
 
     /// Height of the strip under the panel: the position labels, where the
-    /// columns are `cell_width` pixels wide enough to stand them in, or else a
+    /// columns are `cell_width` pixels wide enough to stand them in, and a
     /// line for the note on the rows and tips left out, where there is one.
     ///
     /// Measured on the labels as they are written, which count from one: a
@@ -413,19 +413,17 @@ impl SnpTrack {
             return 0.0;
         }
         let size = theme.font_size - 2.0;
+        let says = self.visible_rows().1 > 0 || self.tips_without_rows() > 0;
+        let note = crate::track::note_room(says, theme);
         if self.show_positions && cell_width >= size {
             let widest = self
                 .sites
                 .iter()
                 .map(|site| text_width(&shown(site).to_string(), size))
                 .fold(0.0f64, f64::max);
-            return widest + 6.0;
+            return widest + 6.0 + note;
         }
-        if self.visible_rows().1 > 0 || self.tips_without_rows() > 0 {
-            theme.font_size + 2.0
-        } else {
-            0.0
-        }
+        note
     }
 
     /// How wide one column is when the panel is `width` pixels wide, the
@@ -1492,5 +1490,21 @@ mod tests {
             roomy.matches("rotate(").count() >= 6,
             "six wide columns lost their labels too"
         );
+    }
+
+    /// Under wide columns the strip holds the positions, and the count of the
+    /// samples left out has a line of its own below them.
+    #[test]
+    fn what_was_left_out_is_said_under_the_positions() {
+        let names: Vec<String> = (0..12).map(|i| format!("s{i}")).collect();
+        let track = |cap: Option<usize>| {
+            let site = SnpSite::new(120, b'A', vec![b'T'; 12]);
+            SnpTrack::new(names.clone(), vec![site]).max_rows(cap)
+        };
+        let scale = Scale::new(&Region::new("sites", 0, 200).unwrap(), 0.0, 400.0);
+        let whole = track(Some(12)).height(&scale);
+        let cut = track(Some(11)).height(&scale);
+        let row = track(Some(11)).row_height + track(Some(11)).row_gap;
+        assert!((cut - (whole - row + Theme::default().font_size + 2.0)).abs() < 1e-9);
     }
 }

@@ -379,11 +379,7 @@ pub(super) fn dnds_branch_style(
     theme: &Theme,
     width: f64,
 ) -> BranchStyle {
-    let Some(value) = tree
-        .annotation(node, &dnds.key)
-        .and_then(AnnotationValue::as_number)
-        .filter(|value| value.is_finite() && *value >= 0.0)
-    else {
+    let Some(value) = dnds.ratio(tree, node) else {
         return BranchStyle {
             color: mix(theme.surface(), &theme.rule, 0.88),
             width: (width * 0.9).max(theme.tokens.hairline),
@@ -661,11 +657,7 @@ pub(super) fn branch_title(
         }
     }
     if let Some(dnds) = dnds {
-        match tree
-            .annotation(node, &dnds.key)
-            .and_then(AnnotationValue::as_number)
-            .filter(|value| value.is_finite() && *value >= 0.0)
-        {
+        match dnds.ratio(tree, node) {
             Some(value) => parts.push(format!(
                 "dN/dS ω {} ({})",
                 text_rounded(value, 3),

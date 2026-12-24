@@ -1081,8 +1081,18 @@ impl Track for ManhattanTrack {
                 LinkageColors::LocusZoom => &ctx.theme.foreground,
                 LinkageColors::Ramp => &lead_color,
             };
-            ctx.svg
-                .text(x, baseline_y, &text, ink, size, Anchor::Middle);
+            // Over a halo of the page: the lead stands in the thick of its
+            // peak, and its name was written across its neighbours.
+            ctx.svg.text_haloed(
+                x,
+                baseline_y,
+                &text,
+                ink,
+                ctx.theme.surface(),
+                size,
+                Anchor::Middle,
+                false,
+            );
         }
 
         // The rate's own scale on the right, in the line's colour, with its

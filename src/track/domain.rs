@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::scale::Scale;
 use crate::svg::{fit_text, text_width, Anchor};
-use crate::theme::{contrast_ink, mix, wash};
+use crate::theme::{contrast_ink, mix, wash, Theme};
 use crate::track::traits::Traits;
 use crate::track::tree::{draw_tree, leaf_order, tree_beside_rows, TreeShape, TreeStyle};
 use crate::track::{DrawContext, Rect, Track};
@@ -220,6 +220,15 @@ impl DomainTrack {
         self.tree.as_ref()
     }
 
+    /// How many of the tree's tips name no row, which the line under the rows
+    /// says.
+    fn tips_without_rows(&self) -> usize {
+        self.tree.as_ref().map_or(0, |tree| {
+            let names: Vec<String> = self.rows.iter().map(|row| row.name.clone()).collect();
+            tree_beside_rows(tree, &names, names.len()).1
+        })
+    }
+
     fn categories(&self) -> BTreeMap<String, usize> {
         let mut categories = BTreeMap::new();
         for feature in self.rows.iter().flat_map(|row| &row.features) {
@@ -236,16 +245,23 @@ impl Track for DomainTrack {
         "protein domains"
     }
 
-    fn height(&self, _scale: &Scale) -> f64 {
+    fn height(&self, scale: &Scale) -> f64 {
+        self.height_in(scale, &Theme::default())
+    }
+
+    fn height_in(&self, _scale: &Scale, theme: &Theme) -> f64 {
         let rows = self.rows.len().max(1) as f64;
-        rows * self.row_height + (rows - 1.0).max(0.0) * self.row_gap + self.traits.heading_height()
+        rows * self.row_height
+            + (rows - 1.0).max(0.0) * self.row_gap
+            + self.traits.heading_height()
+            + crate::track::note_room(self.tips_without_rows() > 0, theme)
     }
 
     fn label(&self) -> Option<&str> {
         self.label.as_deref()
     }
 
-    fn y_axis_width(&self, theme: &crate::Theme) -> f64 {
+    fn y_axis_width(&self, theme: &Theme) -> f64 {
         let tree = self.tree.as_ref().map_or(0.0, |_| self.tree_width);
         let strip = self.traits.strip_width();
         if !self.show_names || self.rows.is_empty() {
@@ -263,13 +279,15 @@ impl Track for DomainTrack {
 
     fn draw(&self, ctx: &mut DrawContext<'_>) {
         // The band the rows are drawn in starts below the room the headings
-        // of the metadata columns took, which `height` already asked for. The
-        // bottom is unmoved, so everything measured from it still lands.
+        // of the metadata columns took, and ends above the line that says
+        // which tips have no row. `height` already asked for both.
         let head = ctx.px(self.traits.heading_height());
+        let without_row = self.tips_without_rows();
+        let room = ctx.px(crate::track::note_room(without_row > 0, ctx.theme));
         let strip = self.traits.strip_width();
         let band = Rect {
             y: ctx.band.y + head,
-            h: (ctx.band.h - head).max(1.0),
+            h: (ctx.band.h - head - room).max(1.0),
             ..ctx.band
         };
         let categories = self.categories();
@@ -279,9 +297,10 @@ impl Track for DomainTrack {
         let zebra = mix(ctx.theme.surface(), &ctx.theme.rule, 0.16);
 
         let names: Vec<String> = self.rows.iter().map(|row| row.name.clone()).collect();
-        let (tree, without_row) = self.tree.as_ref().map_or((None, 0), |tree| {
-            tree_beside_rows(tree, &names, names.len())
-        });
+        let tree = self
+            .tree
+            .as_ref()
+            .and_then(|tree| tree_beside_rows(tree, &names, names.len()).0);
         if let Some(tree) = tree.as_deref() {
             draw_tree(
                 ctx.svg,
@@ -420,7 +439,7 @@ impl Track for DomainTrack {
                 x: ctx.axis.right() - strip,
                 y: ctx.band.y,
                 w: strip,
-                h: ctx.band.h,
+                h: ctx.band.h - room,
             },
             &placed,
         );

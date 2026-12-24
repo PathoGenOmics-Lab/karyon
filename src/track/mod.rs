@@ -142,6 +142,16 @@ pub(crate) fn band_note(ctx: &mut DrawContext<'_>, text: &str) {
     );
 }
 
+/// The room a track of rows keeps under them for [`band_note`], where it has
+/// something to say: over the last row, the note hid that row's cells.
+pub(crate) fn note_room(says: bool, theme: &Theme) -> f64 {
+    if says {
+        theme.font_size + 2.0
+    } else {
+        0.0
+    }
+}
+
 /// Sentences written under a band in small print, each broken into lines
 /// that fit `width` pixels, and the size they are set at: what a track says
 /// of the way it was drawn that a reader of the figure has to know, where

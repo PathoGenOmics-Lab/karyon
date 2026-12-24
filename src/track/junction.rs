@@ -479,12 +479,15 @@ impl Track for JunctionTrack {
             ctx.theme.tokens.hairline,
         );
 
-        let placed = self.lanes(ctx.scale, ctx.region);
+        let mut placed = self.lanes(ctx.scale, ctx.region);
         let lanes = placed.iter().map(|(lane, _)| *lane).max().unwrap_or(0) + 1;
         let size = ctx.theme.font_size - 1.0;
         let room = (band.h - size - 4.0).max(6.0);
         let step = room / lanes as f64;
 
+        // The outer arcs first, so the count over an inner one is on top of
+        // whatever crosses it.
+        placed.sort_by_key(|(lane, _)| std::cmp::Reverse(*lane));
         for (lane, junction) in &placed {
             // The left edge of a base, not its middle. A junction is not at a
             // base, it is the boundary between two, and the arc has to meet the
@@ -510,13 +513,17 @@ impl Track for JunctionTrack {
                 // packing free of the theme: a label that does not fit is left
                 // out rather than given a lane of its own.
                 if (x1 - x0).abs() > text_width(&text, size) + 6.0 {
-                    ctx.svg.text(
+                    // A halo of the page, so a count over a short arc reads
+                    // where a longer one crosses it.
+                    ctx.svg.text_haloed(
                         (x0 + x1) / 2.0,
                         apex - 3.0,
                         &text,
                         &ctx.theme.foreground,
+                        ctx.theme.surface(),
                         size,
                         Anchor::Middle,
+                        false,
                     );
                 }
             }
@@ -714,5 +721,18 @@ mod tests {
         .min_reads(5);
         assert_eq!(track.drawn().count(), 1);
         assert!(drawn(track).contains("+2 not drawn"));
+    }
+
+    /// A count over a short arc is written after the long arc that crosses it,
+    /// which was drawn through the number.
+    #[test]
+    fn an_inner_count_is_drawn_over_the_outer_arc() {
+        let svg = drawn(JunctionTrack::new(vec![
+            Junction::new(500, 1_400, 312),
+            Junction::new(500, 2_800, 88),
+        ]));
+        let outer = svg.find(">88</text>").expect("the outer count is drawn");
+        let inner = svg.find(">312</text>").expect("the inner count is drawn");
+        assert!(outer < inner, "{svg}");
     }
 }

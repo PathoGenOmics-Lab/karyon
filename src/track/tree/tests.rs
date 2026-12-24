@@ -483,6 +483,30 @@ fn dnds_is_direct_diverging_and_projection_independent() {
     }
 }
 
+/// The key names a branch with no ratio where there is one, and spends the
+/// room on the others where there is none: it said "missing" beside a tree
+/// with every ratio, and cut its own title to say it.
+#[test]
+fn a_dnds_key_names_a_missing_ratio_only_where_one_is() {
+    let key = |newick: &str| {
+        let tree = Tree::parse_annotated_newick(newick).unwrap();
+        Figure::new(region())
+            .width(400.0)
+            .show_region_label(false)
+            .push(
+                TreeTrack::new(tree)
+                    .dnds("omega")
+                    .dnds_significance("p", 0.05),
+            )
+            .to_svg()
+    };
+    let whole = key("(A[&omega=0.2,p=0.01]:1,B[&omega=3,p=0.2]:1);");
+    assert!(!whole.contains(">missing</text>"), "{whole}");
+    assert!(whole.contains(">dN/dS (ω)</text>"), "{whole}");
+    let gap = key("(A[&omega=0.2,p=0.01]:1,B:1);");
+    assert!(gap.contains(">missing</text>"), "{gap}");
+}
+
 #[test]
 fn a_dnds_colouring_takes_the_branches_whichever_came_first() {
     // The last of the two won, so the same settings in another order drew
