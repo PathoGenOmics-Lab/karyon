@@ -660,10 +660,12 @@ impl Track for MatrixTrack {
         if !self.any_missing(region) {
             return ramp;
         }
-        Some(
-            ramp.unwrap_or_else(crate::track::legend::Legend::new)
-                .key("missing", self.missing(theme)),
-        )
+        // A new legend and not a default one, whose swatches have no size.
+        let key = match ramp {
+            Some(ramp) => ramp,
+            None => crate::track::legend::Legend::new(),
+        };
+        Some(key.key("missing", self.missing(theme)))
     }
 
     fn footnotes(&self, _region: &Region, _px_per_bp: f64, _theme: &Theme) -> Vec<String> {
