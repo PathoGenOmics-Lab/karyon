@@ -776,6 +776,31 @@ fn branch_length_scale_bars_are_exact_across_phylogram_projections() {
     assert!(!cladogram.contains("branch length scale"), "{cladogram}");
 }
 
+/// The bar is written as exactly as its own length asks, on the shortest
+/// trees too: a tree of close isolates, whose branches are a few changes in
+/// millions of sites, had a bar that read 0.
+#[test]
+fn the_bar_of_a_tree_of_short_branches_says_how_long_it_is() {
+    for (scale, says) in [
+        (1.0, "0.2"),
+        (0.01, "0.002"),
+        (0.0005, "0.0001"),
+        (0.000001, "2e-7"),
+    ] {
+        let branch = |length: f64| format!("{:.12}", length * scale);
+        let newick = format!("((A:{0},B:{0}):{0},(C:{0},D:{0}):{0});", branch(0.5));
+        let svg = Figure::new(region())
+            .show_region_label(false)
+            .push(TreeTrack::new(Tree::parse_newick(&newick).unwrap()).scale_bar())
+            .to_svg();
+        assert!(
+            svg.contains(&format!("<title>branch length scale {says}</title>"))
+                && svg.contains(&format!(">{says}</text>")),
+            "{newick} {svg}"
+        );
+    }
+}
+
 #[test]
 fn track_builders_reroot_by_node_name_outgroup_and_midpoint() {
     let named_tree = Tree::parse_newick("((A:1,B:1)AB:2,(C:1,D:1)CD:2);").unwrap();

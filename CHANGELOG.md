@@ -1874,6 +1874,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The scale bar of a tree of close isolates says how long it is. It was written
+  to three decimals, so with branches of a few changes in millions of sites it
+  read 0, as did the p-value of a strong test in a branch's tooltip.
+- `--pairs` refuses a window that none of its pairs reaches, saying where on the
+  sequence they are, where it drew an empty band.
 - A scale of colours too wide for a narrow figure goes on to a second line. At
   the width of a journal's column the key of r² lost its two highest classes off
   the right edge, and the ramp of a heatmap or of genotypes its far end.

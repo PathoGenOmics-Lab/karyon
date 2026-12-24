@@ -9953,8 +9953,9 @@ fn built(
                 ..
             } = found;
             let window = (region.start(), region.end());
+            let none_here = !pairs.iter().any(|pair| pair.touches(window));
             match left_out.clone() {
-                Some(holds) if !pairs.iter().any(|pair| pair.touches(window)) => {
+                Some(holds) if none_here => {
                     return Err(BuildError::Unmarked {
                         track: name,
                         path: path.clone(),
@@ -9963,7 +9964,9 @@ fn built(
                         holds,
                     });
                 }
-                _ if pairs.is_empty() => return Err(empty("pairs")),
+                // Pairs elsewhere on the sequence are none here: the band was
+                // drawn empty, with nothing said, where a VCF's is refused.
+                _ if none_here => return Err(empty("pairs")),
                 _ => {}
             }
             // A triangle where most of the pairs the places could make were
@@ -14390,6 +14393,25 @@ chr2\t300\t.\tA\tG\t.\t.\t.
             centred.contains(">-1</text>") && centred.contains(">2</text>"),
             "{centred}"
         );
+    }
+
+    /// Pairs that all lie elsewhere on the sequence are none in the window,
+    /// and are refused as a VCF with no calls there is: the band was drawn
+    /// empty and nothing said so.
+    #[test]
+    fn a_window_no_pair_reaches_is_refused_rather_than_drawn_empty() {
+        let pairs = "chr1\t100\t110\tchr1\t300\t310\tloop1\t5\n\
+                     chr1\t200\t210\tchr1\t450\t460\tloop2\t10\n";
+        let held = [("a.bedpe", pairs)];
+        let error = drawn_from("chr1:600-700 --pairs a.bedpe", &held).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "--pairs a.bedpe: no pairs in chr1:600-700, though the file holds 2 on chr1, \
+             from 100 to 460"
+        );
+        // One place in the window is not a pair in it.
+        drawn_from("chr1:101-250 --pairs a.bedpe", &held).unwrap_err();
+        drawn_from("chr1:101-310 --pairs a.bedpe", &held).unwrap();
     }
 
     /// Linkage is a triangle and a few pairs are arcs, unless told; an r² is

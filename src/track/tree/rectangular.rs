@@ -7,6 +7,7 @@
 //! rectangular answer to what a ring is in polar coordinates.
 
 use super::*;
+use crate::style::scale_numbers;
 
 #[derive(Debug, Clone)]
 pub(super) struct BranchStyle {
@@ -679,12 +680,10 @@ pub(super) fn branch_title(
                 .filter(|value| value.is_finite() && *value >= 0.0)
             {
                 let relation = if value <= test.maximum { "≤" } else { ">" };
-                parts.push(format!(
-                    "{} {} ({relation} {})",
-                    test.key,
-                    text_rounded(value, 3),
-                    text_rounded(test.maximum, 3)
-                ));
+                // A strong test is a small number, and at three decimals the
+                // strongest all read 0.
+                let ([value], [most]) = (scale_numbers([value]), scale_numbers([test.maximum]));
+                parts.push(format!("{} {value} ({relation} {most})", test.key));
             }
         }
     }
