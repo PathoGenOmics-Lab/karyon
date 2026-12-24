@@ -8,6 +8,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- A band of calls grows with the rows its key wraps onto, where they came out of
+  its stems. At the width of a journal's column the stems had 17 pixels left.
 - The command line guide's grammar is four short rules, with the places, several
   places and no place at all in sections of their own, where it was one list
   whose first item ran to a page. The pages of your data say in short lists what

@@ -470,6 +470,10 @@ impl VariantTrack {
     }
 }
 
+/// The stems a key of several rows leaves, in pixels, where the band is tall
+/// enough to have had them under a key of one.
+const STEMS: f64 = 40.0;
+
 impl Track for VariantTrack {
     fn noun(&self) -> &str {
         "variant calls"
@@ -481,12 +485,17 @@ impl Track for VariantTrack {
 
     // In the theme it is drawn in, since the words of the key wrap in it.
     fn height_in(&self, scale: &Scale, theme: &Theme) -> f64 {
-        if self.keyed() {
-            self.height
-                .max(self.legend(theme).height(scale.width(), theme) + self.radius + 2.0)
-        } else {
-            self.height
+        if !self.keyed() {
+            return self.height;
         }
+        // The stems keep the room a key of one row leaves them, up to
+        // `STEMS`, however many rows it wraps onto: in a figure the width of
+        // a journal's column the second row came out of the stems, which had
+        // 17 pixels left to tell a fraction of 0.1 from one of 1.
+        let key = self.legend(theme).height(scale.width(), theme);
+        let row = self.legend(theme).height(f64::INFINITY, theme);
+        let stems = (self.height - row - self.radius).clamp(2.0, STEMS);
+        self.height.max(key + self.radius + stems)
     }
 
     fn label(&self) -> Option<&str> {
@@ -1095,6 +1104,39 @@ fn format_value(value: f64) -> String {
 mod tests {
     use super::*;
     use crate::figure::Figure;
+
+    /// A key that wraps takes its rows from the band's height and not from the
+    /// stems, so two calls of different fractions are told apart in a figure
+    /// the width of a journal's column. A band asked to be tall is left as
+    /// asked, and one row of key changes nothing.
+    #[test]
+    fn a_key_of_several_rows_leaves_the_stems_their_room() {
+        let calls: Vec<Variant> = ["missense_variant", "synonymous_variant", "stop_gained"]
+            .iter()
+            .zip([50, 150, 250])
+            .map(|(kind, at)| Variant::new(at).value(0.5).category(*kind))
+            .collect();
+        let track = VariantTrack::new(calls);
+        let theme = Theme::default();
+        let region = Region::new("chr1", 0, 400).unwrap();
+        let room = |track: &VariantTrack, width: f64| {
+            let scale = Scale::new(&region, 0.0, width);
+            let key = track.legend(&theme).height(width, &theme);
+            track.height(&scale) - key - track.radius
+        };
+        let wide = room(&track, 900.0);
+        for width in [110.0, 140.0, 200.0, 300.0] {
+            assert!(
+                room(&track, width) >= wide.min(STEMS),
+                "{width}: {} of {wide}",
+                room(&track, width)
+            );
+        }
+        let height = |track: &VariantTrack, width| track.height(&Scale::new(&region, 0.0, width));
+        assert_eq!(height(&track, 900.0), track.height);
+        let tall = track.clone().height(200.0);
+        assert_eq!(height(&tall, 110.0), 200.0);
+    }
 
     /// The title names what the stems measure, and there is nothing to
     /// title where no stem measures anything.
