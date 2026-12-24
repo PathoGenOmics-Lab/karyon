@@ -1051,6 +1051,15 @@ index -c` writes the `.csi`, which a sequence longer than 536,870,912 bases
 needs, and a BAM with both is read through the one samtools reads. Depth is counted as `samtools depth -a`
 counts it: every base, with reads that are unmapped, secondary, failing
 quality checks or duplicates left out, and a deletion not counted as covered.
+The reads are let go as they are counted, so a depth costs what the bases with
+a read on them do: 200 reads along a chromosome of 248,956,422 bases take 8 MB
+to draw, and a million over one of ten million take 126 MB.
+
+A BAM's header and a bigWig's index say how long each sequence is. A place that
+runs past the end draws the signal up to it and nothing after, with a note
+that says where the sequence ends, and a place wholly past it is refused, as a
+reference's is. A text file does not say, and a base past its last row is
+nought.
 
 ```bash
 karyon NC_000962.3:761,000-763,000 --coverage aln.bam --pileup aln.bam -o rpoB.svg

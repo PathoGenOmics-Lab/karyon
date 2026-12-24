@@ -1875,6 +1875,7 @@ fn ring_of(
         most: _,
         least: _,
         absent,
+        length,
     } = slurped;
     // A file named on its own may hold another kind than its name says, as
     // a figure along it finds, and that kind may have no ring.
@@ -1948,7 +1949,8 @@ fn ring_of(
             if spans == 0 {
                 return Err(empty("values"));
             }
-            let painted = painted.aggregate(spec.aggregate.unwrap_or(Aggregate::Max));
+            let painted =
+                ended(painted, region, length).aggregate(spec.aggregate.unwrap_or(Aggregate::Max));
             // Read either side of its median, so a stretch lost dips inside
             // the line and one carried twice stands outside it: against
             // nought every arc of a sequenced genome stands outside, and a
@@ -3478,6 +3480,16 @@ fn one_sample(spec: &TrackSpec, path: &str, text: &str) -> Result<(), BuildError
         });
     }
     Ok(())
+}
+
+/// A signal over `region` with nothing past the end of a sequence of `length`
+/// bases, where its file says how long it is: a depth of nought there was a
+/// stretch the reads missed.
+fn ended(mut painted: CoverageTrack, region: &Region, length: Option<u64>) -> CoverageTrack {
+    if let Some(length) = length {
+        painted.paint(length, region.end(), f64::NAN);
+    }
+    painted
 }
 
 /// A coverage track as the options after it ask: how a column of many bases
@@ -5510,6 +5522,10 @@ struct Slurped {
     /// does not name, where `text` holds no rows: a track that finds none
     /// says this, rather than that the region holds none.
     absent: Option<String>,
+    /// How long the BAM or the bigWig the text is from says the sequence is,
+    /// for a signal drawn past its end to stop there: a base no row covers is
+    /// nought, and there is no base.
+    length: Option<u64>,
 }
 
 /// A track's own file, read as much of it as the track needs.
@@ -5557,6 +5573,7 @@ fn slurp(
             most: None,
             least: None,
             absent: None,
+            length: None,
         });
     };
     let bam = match spec.kind {
@@ -5581,6 +5598,13 @@ fn slurp(
                 format: true,
             });
         }
+        let length = files
+            .sequences(source)
+            .ok()
+            .flatten()
+            .and_then(|held| held.into_iter().find(|(name, _)| name == region.seq()))
+            .map(|(_, length)| length);
+        reaches(spec.kind.flag(), &called(source), region, length)?;
         return Ok(Slurped {
             text,
             path: called(source),
@@ -5591,6 +5615,7 @@ fn slurp(
             most: None,
             least: None,
             absent: None,
+            length,
         });
     }
     let opened = native(files, source).map_err(|cause| BuildError::Open {
@@ -5632,7 +5657,30 @@ fn slurp(
         most: None,
         least: None,
         absent: None,
+        length: None,
     })
+}
+
+/// Refuses a window past the end of a sequence of `length` bases, as a
+/// reference's is refused: with no base in it there is no read and no value,
+/// and a BAM drew it as a depth of nought.
+fn reaches(
+    track: &'static str,
+    path: &str,
+    region: &Region,
+    length: Option<u64>,
+) -> Result<(), BuildError> {
+    match length {
+        Some(length) if length > 0 && region.start() >= length => Err(BuildError::Beyond {
+            track,
+            path: path.to_string(),
+            record: region.seq().to_string(),
+            first: 1,
+            last: length,
+            region: region.to_string(),
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// A source that is a binary format a track reads as it is, a bigWig, a
@@ -5710,6 +5758,7 @@ fn natively(
     }
     let mut absent = None;
     let mut least = None;
+    let mut length = None;
     let (text, reference, most) = match (binary, spec.kind) {
         (Binary::BigWig, Kind::Coverage | Kind::Windows | Kind::Dynseq)
         | (Binary::BigBed, Kind::Features) => {
@@ -5740,6 +5789,7 @@ fn natively(
                                 )?;
                                 least = Some(floor.spans);
                             }
+                            length = Some(signal.length);
                             Ok((
                                 read::bigwig::bedgraph(region.seq(), &signal.spans),
                                 signal.most,
@@ -5749,6 +5799,7 @@ fn natively(
                 }
                 _ => read::bigbed::bed(&mut file, Some(region)).map(|text| (text, None)),
             };
+            reaches(track, &path, region, length)?;
             match written {
                 Ok((text, most)) => (text, None, most),
                 Err(error) => {
@@ -5787,6 +5838,7 @@ fn natively(
         most,
         least,
         absent,
+        length,
     })
 }
 
@@ -5899,6 +5951,7 @@ fn contact_map(
         most: None,
         least: None,
         absent,
+        length: None,
     })
 }
 
@@ -5993,6 +6046,7 @@ fn calls(
         most: None,
         least: None,
         absent: None,
+        length: None,
     })
 }
 
@@ -6661,6 +6715,7 @@ fn windowed(
         most: None,
         least: None,
         absent: None,
+        length: None,
     })
 }
 
@@ -7270,15 +7325,20 @@ pub trait Files {
     }
 
     /// The depth of the reads a binary alignment file holds over `region`, as
-    /// bedGraph, or `None` for a source this cannot read that way.
+    /// bedGraph, or `None` for a source this cannot read that way. A base with
+    /// no row is one of no depth, up to the length [`Files::sequences`] gives
+    /// the sequence.
     ///
     /// # Errors
     ///
     /// Whatever stopped it being read.
     fn depth(&mut self, source: &Source, region: &Region) -> io::Result<Option<String>> {
-        Ok(bam_window(self, source, region)?.map(|(_, records)| {
-            read::bam::bedgraph(region.seq(), region, &read::bam::depth(&records, region))
-        }))
+        let Some((file, index)) = indexed_bam(self, source)? else {
+            return Ok(None);
+        };
+        read::bam::window_bedgraph(file, index.as_ref(), region)
+            .map(Some)
+            .map_err(unreadable)
     }
 
     /// The reads a binary alignment file holds over `region`, as SAM text, or
@@ -7288,8 +7348,12 @@ pub trait Files {
     ///
     /// Whatever stopped it being read.
     fn reads(&mut self, source: &Source, region: &Region) -> io::Result<Option<String>> {
-        Ok(bam_window(self, source, region)?
-            .map(|(header, records)| read::bam::sam(&header, &records)))
+        let Some((file, index)) = indexed_bam(self, source)? else {
+            return Ok(None);
+        };
+        read::bam::window(file, index.as_ref(), region)
+            .map(|(header, records)| Some(read::bam::sam(&header, &records)))
+            .map_err(unreadable)
     }
 
     /// The sequences a binary file names, each with its length, or `None`
@@ -7377,9 +7441,11 @@ fn opened_bam<F: Files + ?Sized>(
     Ok(Some(file))
 }
 
-/// The header and the reads over `region`, for a source that is a BAM, read
-/// through the index beside it where there is one and from its start where
-/// there is not.
+/// A BAM opened at its start, and its index where there is one.
+type IndexedBam = (Box<dyn Seekable>, Option<read::index::Index>);
+
+/// A source that is a BAM, opened at its start, and the index beside it where
+/// there is one, for its reads over a window to be read through.
 ///
 /// The index is looked for as htslib looks for it, a `.csi` before a `.bai`,
 /// each after the whole name and then in place of its last extension:
@@ -7388,11 +7454,10 @@ fn opened_bam<F: Files + ?Sized>(
 /// and samtools reads it before a `.bai` beside it, so a BAM with both is read
 /// through the index samtools reads. Either one, damaged, is refused, as
 /// samtools refuses it.
-fn bam_window<F: Files + ?Sized>(
+fn indexed_bam<F: Files + ?Sized>(
     files: &mut F,
     source: &Source,
-    region: &Region,
-) -> io::Result<Option<(read::bam::Header, Vec<read::bam::Record>)>> {
+) -> io::Result<Option<IndexedBam>> {
     let Some(file) = opened_bam(files, source)? else {
         return Ok(None);
     };
@@ -7411,9 +7476,7 @@ fn bam_window<F: Files + ?Sized>(
             None => None,
         },
     };
-    read::bam::window(file, index.as_ref(), region)
-        .map(Some)
-        .map_err(unreadable)
+    Ok(Some((file, index)))
 }
 
 /// The names a file beside `path` is looked for under, in the order htslib
@@ -8479,6 +8542,7 @@ fn built(
         most,
         least,
         absent,
+        length,
     } = slurped;
     // A file named on its own was placed by its name, and a few names hide
     // another format: modkit writes its bedMethyl as `.bed`. Lines written
@@ -8560,8 +8624,18 @@ fn built(
             if spans == 0 {
                 return Err(empty("values"));
             }
+            painted = ended(painted, region, length);
+            if let Some(length) = length.filter(|length| *length < region.end()) {
+                files.note(&format!(
+                    "{} is {} bases long, which {region} runs past, and no signal is drawn \
+                     past its end",
+                    region.seq(),
+                    crate::track::axis::group_thousands(length)
+                ));
+            }
             if let Some(least) = least {
-                painted = painted.floored(CoverageTrack::from_spans(region, least));
+                let least = CoverageTrack::from_spans(region, least);
+                painted = painted.floored(ended(least, region, length));
             }
             Box::new(named(
                 dressed_coverage(painted, spec, most),
@@ -12883,7 +12957,7 @@ chr2\t300\t.\tA\tG\t.\t.\t.
             fs::remove_file(&index).unwrap();
         }
         dir.write("tiny.bam.bai", b"not an index");
-        assert!(bam_window(&mut disk, &source, &region).is_err());
+        assert!(disk.reads(&source, &region).is_err());
     }
 
     /// Files held in memory draw what the same files on disk draw: a BAM a
@@ -17163,6 +17237,73 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
 
     fn held_figure(held: &mut Held, line: &str) -> Result<String, BuildError> {
         build_files(&invocation(line), held, |_, _| None)
+    }
+
+    /// A BAM and a bigWig say how long a sequence is, and past its end there
+    /// is no base for a depth to be nought over: the signal stops there and a
+    /// note says why, and a place with none of the sequence in it is refused,
+    /// as a reference's is. A BAM drew an empty band for one, and both drew
+    /// nought from the end on.
+    #[test]
+    fn a_signal_stops_where_its_file_says_the_sequence_ends() {
+        let mut held = binaries();
+        held.insert("tiny.bam", crate::read::bam::fixture::BAM);
+        let rows = include_str!("../read/fixtures/signal.bedgraph");
+        // A row of `nan` is no value, and leaves a gap.
+        held.insert("ended.bedgraph", format!("{rows}chr1\t1000\t1200\tnan\n"));
+        held.insert("depth.bedgraph", "chr2\t0\t500\t0\nchr2\t500\t600\tnan\n");
+        for (binary, text) in [
+            (
+                "chr1:801-1,200 signal.bw --label s",
+                "chr1:801-1,200 ended.bedgraph --label s",
+            ),
+            (
+                "chr1:801-1,200 signal.bw --label s --aggregate max",
+                "chr1:801-1,200 ended.bedgraph --label s --aggregate max",
+            ),
+            (
+                "chr2:451-600 tiny.bam --label s",
+                "chr2:451-600 depth.bedgraph --label s",
+            ),
+        ] {
+            held.notes.clear();
+            let drawn = held_figure(&mut held, binary).unwrap();
+            let said = held.notes.join("\n");
+            assert!(
+                said.contains("and no signal is drawn past its end"),
+                "{said}"
+            );
+            assert!(drawn == held_figure(&mut held, text).unwrap(), "{binary}");
+        }
+        held.notes.clear();
+        held_figure(&mut held, "chr1:801-1,000 signal.bw").unwrap();
+        assert!(held.notes.is_empty(), "{:?}", held.notes);
+
+        for (line, said) in [
+            (
+                "chr2:501-600 tiny.bam",
+                "--coverage tiny.bam: chr2 holds bases 1 to 500, and none of them is in \
+                 chr2:501-600",
+            ),
+            (
+                "chr2:501-600 --pileup tiny.bam",
+                "--pileup tiny.bam: chr2 holds bases 1 to 500, and none of them is in \
+                 chr2:501-600",
+            ),
+            (
+                "chr2:501-600 signal.bw",
+                "--coverage signal.bw: chr2 holds bases 1 to 500, and none of them is in \
+                 chr2:501-600",
+            ),
+            (
+                "chr1:1-1,000 chr2:501-600 tiny.bam",
+                "--coverage tiny.bam: chr2 holds bases 1 to 500, and none of them is in \
+                 chr2:501-600",
+            ),
+        ] {
+            let error = held_figure(&mut held, line).unwrap_err();
+            assert_eq!(error.to_string(), said, "{line}");
+        }
     }
 
     /// A bigWig, a bigBed and a 2bit draw the figure the text they were

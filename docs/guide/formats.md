@@ -299,7 +299,7 @@ UCSC's `bedGraphToBigWig` and `wigToBigWig` write it, and so does deepTools'
 | Read by | `--coverage`, `--windows` and `--dynseq`, or a `.bw` or `.bigwig` named on its own; `read::bigwig::window`, and `read::bigwig::genome` for every sequence |
 | What is read | the blocks over the window, through the index: its bedGraph, variable-step and fixed-step sections alike, as `bigWigToBedGraph` prints them |
 | Coordinates | 0-based and half-open, as bedGraph, passed through |
-| A base no value covers | 0, as in a bedGraph |
+| A base no value covers | 0, as in a bedGraph, up to the end of the sequence, which the index gives; nothing is drawn past it |
 | Refused | a place on a sequence the file does not name, with the ones it does, where it is the figure's one place; a file damaged or cut short; the file compressed with gzip, with the `gunzip -k` that gives it back; `--format`, since the file says what it holds; the file on standard input, since it is read out of order |
 
 kent indexes only the sequences that hold data, so a bigWig written against a

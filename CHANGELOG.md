@@ -3159,6 +3159,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   exited 0, where the same place on its own was refused naming the sequence the
   file is on. A place with nothing in it on a sequence some file does name, by
   its rows or by a length in its header, is still a panel that says so.
+- A depth and a signal stop where the sequence does. A BAM's header and a
+  bigWig's index say how long a sequence is, and a place that ran past the end
+  drew a depth of nought over bases that are not there, or a profile that fell
+  to the axis and ran along it. Nothing is drawn past the end now and a note
+  says where it is, and a BAM's place wholly past the end, which drew an empty
+  band and exited 0, is refused as a reference's is. `read::bigwig::Signal` has
+  the `length`.
+- The depth of a BAM is counted as its reads go by, and held only where a read
+  lies, where every read of the place was kept and a count taken for every base
+  of it. Two hundred reads along a chromosome of 248,956,422 bases took 1.0 GB
+  to draw and take 8 MB; a million reads over ten million bases took 391 MB and
+  take 126 MB. The figures are the same, byte for byte.
 
 ### Changed
 
