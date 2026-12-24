@@ -2030,6 +2030,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   writes in lower case, as the capital it is. The letter is sized by the height
   of a capital, so an `a` stood a quarter short of its score and a `g` hung
   below it.
+- A missing cell of a matrix or a heatmap is a plain grey, and the key says
+  `missing` where one is in view. It was a tint of the page all but the colour
+  of a cell of 0, on the light page and the dark, so a sample that was never
+  typed read as one that was, and did not carry the allele.
+  `MatrixTrack::missing_color` still sets it.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn

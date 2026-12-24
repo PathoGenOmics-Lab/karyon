@@ -178,6 +178,7 @@ pub struct MatrixTrack {
     unit: String,
     /// The value the ramp ends at, pinned; see [`MatrixTrack::max`].
     top: Option<f64>,
+    footnotes: Vec<String>,
 }
 
 impl MatrixTrack {
@@ -204,7 +205,16 @@ impl MatrixTrack {
             traits: Traits::default(),
             unit: String::new(),
             top: None,
+            footnotes: Vec::new(),
         }
+    }
+
+    /// Adds a sentence the figure writes under the band, for what a reader of
+    /// the figure has to know to read the cells right: which samples have no
+    /// usual value to be read against. See [`Track::footnotes`].
+    pub fn footnote(mut self, sentence: impl Into<String>) -> Self {
+        self.footnotes.push(sentence.into());
+        self
     }
 
     /// A matrix over `windows`, one row per sample: the depth, copy number
@@ -319,10 +329,30 @@ impl MatrixTrack {
         self.top.filter(|top| *top > 0.0)
     }
 
-    /// Sets the colour of a missing cell.
+    /// Sets the colour of a missing cell, a grey in no hue until told.
     pub fn missing_color(mut self, color: impl Into<String>) -> Self {
         self.missing_color = Some(color.into());
         self
+    }
+
+    /// The colour of a missing cell.
+    ///
+    /// A grey with no hue in it, half way from the page to the middle of the
+    /// scale, so it is on no ramp the matrix paints. Mixed from the rule it
+    /// was a tint of the page two or three units of colour difference from the
+    /// cell of a nought, and a sample that was never typed read as one that
+    /// was, and did not carry the allele.
+    fn missing(&self, theme: &Theme) -> String {
+        self.missing_color
+            .clone()
+            .unwrap_or_else(|| mix(theme.surface(), "#808080", 0.5))
+    }
+
+    /// Whether a cell drawn over `region` holds no value.
+    fn any_missing(&self, region: &Region) -> bool {
+        (0..self.sites.len())
+            .filter(|column| self.shown(*column, region))
+            .any(|column| self.rows.iter().any(|row| row.value(column).is_none()))
     }
 
     /// Sets how wide a cell is drawn at its narrowest.
@@ -511,66 +541,8 @@ impl MatrixTrack {
         })
     }
 
-    /// Colour of one cell.
-    fn cell_color(&self, value: f64, extent: Extent, theme: &Theme) -> String {
-        let ceiling = extent.above;
-        match &self.scale {
-            CellScale::Categorical => theme.color(value.max(0.0).round() as usize).to_string(),
-            CellScale::Diverging { center, .. } => {
-                let (hue, fraction) = if value < *center {
-                    (theme.color(0), (*center - value) / extent.below)
-                } else {
-                    (theme.color(1), (value - *center) / extent.above)
-                };
-                mix(&Self::centre_color(theme), hue, fraction.clamp(0.0, 1.0))
-            }
-            CellScale::Sequential { hue, .. } => {
-                let hue = hue.clone().unwrap_or_else(|| theme.accent.clone());
-                let fraction = if ceiling > 0.0 {
-                    (value / ceiling).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                // The ramp starts a step off the page rather than on it. A pure
-                // surface at the bottom would make an absent genotype
-                // indistinguishable from no cell at all, and "this sample does
-                // not have it" and "this sample was not typed" are different
-                // statements that must not look the same.
-                let t = ZERO_TINT + (1.0 - ZERO_TINT) * fraction;
-                mix(theme.surface(), &hue, t)
-            }
-        }
-    }
-}
-
-impl Track for MatrixTrack {
-    fn noun(&self) -> &str {
-        "a matrix of values by sample"
-    }
-
-    fn height(&self, _scale: &Scale) -> f64 {
-        let rows = self.rows.len().max(1) as f64;
-        // The headings of the metadata columns stand on end above the rows,
-        // and the room they take is the track's own: a figure asks a track how
-        // tall it is and then hands it exactly that, so anything drawn in room
-        // nobody asked for is drawn outside the clip and is not drawn.
-        rows * self.row_height + (rows - 1.0).max(0.0) * self.row_gap + self.traits.heading_height()
-    }
-
-    fn label(&self) -> Option<&str> {
-        self.label.as_deref()
-    }
-
-    /// The ramp a quantity is painted on, from nought to the value that
-    /// saturates it. Without it a matrix of depths says which cells are
-    /// deeper and not how deep. A matrix of labels names its categories
-    /// nowhere a ramp could, and has none.
-    fn key(
-        &self,
-        region: &Region,
-        _px_per_bp: f64,
-        theme: &Theme,
-    ) -> Option<crate::track::legend::Legend> {
+    /// The key to the values: their ramp, or `None` for a matrix of labels.
+    fn ramp_key(&self, region: &Region, theme: &Theme) -> Option<crate::track::legend::Legend> {
         if let CellScale::Diverging { center, spread } = &self.scale {
             let (below, above) = self.reach(*center, *spread);
             let ends = [center - below, *center, center + above];
@@ -623,6 +595,81 @@ impl Track for MatrixTrack {
         ))
     }
 
+    /// Colour of one cell.
+    fn cell_color(&self, value: f64, extent: Extent, theme: &Theme) -> String {
+        let ceiling = extent.above;
+        match &self.scale {
+            CellScale::Categorical => theme.color(value.max(0.0).round() as usize).to_string(),
+            CellScale::Diverging { center, .. } => {
+                let (hue, fraction) = if value < *center {
+                    (theme.color(0), (*center - value) / extent.below)
+                } else {
+                    (theme.color(1), (value - *center) / extent.above)
+                };
+                mix(&Self::centre_color(theme), hue, fraction.clamp(0.0, 1.0))
+            }
+            CellScale::Sequential { hue, .. } => {
+                let hue = hue.clone().unwrap_or_else(|| theme.accent.clone());
+                let fraction = if ceiling > 0.0 {
+                    (value / ceiling).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                // The ramp starts a step off the page rather than on it. A pure
+                // surface at the bottom would make an absent genotype
+                // indistinguishable from no cell at all, and "this sample does
+                // not have it" and "this sample was not typed" are different
+                // statements that must not look the same.
+                let t = ZERO_TINT + (1.0 - ZERO_TINT) * fraction;
+                mix(theme.surface(), &hue, t)
+            }
+        }
+    }
+}
+
+impl Track for MatrixTrack {
+    fn noun(&self) -> &str {
+        "a matrix of values by sample"
+    }
+
+    fn height(&self, _scale: &Scale) -> f64 {
+        let rows = self.rows.len().max(1) as f64;
+        // The headings of the metadata columns stand on end above the rows,
+        // and the room they take is the track's own: a figure asks a track how
+        // tall it is and then hands it exactly that, so anything drawn in room
+        // nobody asked for is drawn outside the clip and is not drawn.
+        rows * self.row_height + (rows - 1.0).max(0.0) * self.row_gap + self.traits.heading_height()
+    }
+
+    fn label(&self) -> Option<&str> {
+        self.label.as_deref()
+    }
+
+    /// The ramp a quantity is painted on, from nought to the value that
+    /// saturates it, and the grey of a missing cell where one is in view.
+    /// Without the ramp a matrix of depths says which cells are deeper and
+    /// not how deep. A matrix of labels names its categories nowhere a ramp
+    /// could, and keys the missing cell alone.
+    fn key(
+        &self,
+        region: &Region,
+        _px_per_bp: f64,
+        theme: &Theme,
+    ) -> Option<crate::track::legend::Legend> {
+        let ramp = self.ramp_key(region, theme);
+        if !self.any_missing(region) {
+            return ramp;
+        }
+        Some(
+            ramp.unwrap_or_else(crate::track::legend::Legend::new)
+                .key("missing", self.missing(theme)),
+        )
+    }
+
+    fn footnotes(&self, _region: &Region, _px_per_bp: f64, _theme: &Theme) -> Vec<String> {
+        self.footnotes.clone()
+    }
+
     fn y_axis_width(&self, theme: &Theme) -> f64 {
         let tree = if self.tree.is_some() {
             self.tree_width
@@ -650,10 +697,7 @@ impl Track for MatrixTrack {
         let head = ctx.px(self.traits.heading_height());
         let strip = self.traits.strip_width();
         let extent = self.extent();
-        let missing = self
-            .missing_color
-            .clone()
-            .unwrap_or_else(|| mix(ctx.theme.surface(), &ctx.theme.rule, 0.45));
+        let missing = self.missing(ctx.theme);
         let name_size = (ctx.theme.font_size - 2.0).min(self.row_height);
 
         // The tree takes the left of the strip and the names the right of it,
@@ -895,6 +939,97 @@ mod tests {
         )
     }
 
+    /// A missing cell reads as neither a nought nor any other step of a
+    /// ramp, on either page, by eye and not only by its hex: the grey it was
+    /// mixed from the rule in was three units of colour difference from the
+    /// cell of a nought on the light page and two on the dark.
+    #[test]
+    fn a_missing_cell_is_on_no_ramp() {
+        // CIE L*a*b*, D65, from the hex a cell is painted in.
+        let lab = |color: &str| {
+            let (r, g, b) = crate::theme::parse_hex(color).unwrap();
+            let linear = |c: u8| {
+                let s = f64::from(c) / 255.0;
+                if s <= 0.04045 {
+                    s / 12.92
+                } else {
+                    ((s + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            let (r, g, b) = (linear(r), linear(g), linear(b));
+            let f = |t: f64| {
+                if t > 0.008856 {
+                    t.cbrt()
+                } else {
+                    7.787 * t + 16.0 / 116.0
+                }
+            };
+            let x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047);
+            let y = f(0.2126 * r + 0.7152 * g + 0.0722 * b);
+            let z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+            [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
+        };
+        let apart = |a: &str, b: &str| {
+            let (a, b) = (lab(a), lab(b));
+            a.iter()
+                .zip(b)
+                .map(|(a, b)| (a - b).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
+        let rows = vec![MatrixRow::new("S1", vec![0.0, 1.0, 2.0, f64::NAN])];
+        let scales = [
+            CellScale::default(),
+            CellScale::Diverging {
+                center: 1.0,
+                spread: None,
+            },
+        ];
+        for theme in [Theme::light(), Theme::dark()] {
+            for scale in &scales {
+                let track = MatrixTrack::new(vec![1, 2, 3, 4], rows.clone()).scale(scale.clone());
+                let missing = track.missing(&theme);
+                assert!(apart(&missing, theme.surface()) > 12.0, "{missing}");
+                for step in 0..=40 {
+                    let cell = track.cell_color(f64::from(step) / 20.0, track.extent(), &theme);
+                    let far = apart(&missing, &cell);
+                    assert!(far > 12.0, "{missing} is {far} from {cell}, step {step}");
+                }
+            }
+        }
+    }
+
+    /// The key names the missing cell where one is on the page and nowhere
+    /// else, under a ramp or, for a matrix of labels, on its own.
+    #[test]
+    fn the_key_names_a_missing_cell_in_view() {
+        let theme = Theme::default();
+        let rows = vec![MatrixRow::new("S1", vec![0.0, 1.0, f64::NAN])];
+        let track = MatrixTrack::new(vec![10, 20, 80], rows);
+        let labels = |track: &MatrixTrack, end: u64| -> Vec<String> {
+            let region = Region::new("c1", 0, end).unwrap();
+            track.key(&region, 1.0, &theme).map_or(Vec::new(), |key| {
+                key.items()
+                    .iter()
+                    .map(|item| match item {
+                        crate::LegendItem::Ramp { label, .. } => format!("ramp {label}"),
+                        crate::LegendItem::Key { label, color, .. } => format!("{label} {color}"),
+                        other => format!("{other:?}"),
+                    })
+                    .collect()
+            })
+        };
+        let missing = format!("missing {}", track.missing(&theme));
+        assert_eq!(
+            labels(&track, 100),
+            ["ramp value".to_string(), missing.clone()]
+        );
+        assert_eq!(labels(&track, 50), ["ramp value"]);
+        let named = track.scale(CellScale::Categorical);
+        assert_eq!(labels(&named, 100), [missing]);
+        assert!(labels(&named, 50).is_empty());
+    }
+
     #[test]
     fn a_missing_value_is_missing_rather_than_zero() {
         let row = MatrixRow::new("s", vec![1.0, f64::NAN, 0.0]);
@@ -1012,8 +1147,10 @@ mod tests {
                 &Theme::light(),
             )
             .expect("a ramp");
-        let [crate::track::legend::LegendItem::Ramp { low, high, .. }] = key.items() else {
-            panic!("one ramp: {:?}", key.items());
+        // The ramp comes first, before the missing cell of a matrix with one.
+        let Some(crate::track::legend::LegendItem::Ramp { low, high, .. }) = key.items().first()
+        else {
+            panic!("a ramp: {:?}", key.items());
         };
         (low.clone(), high.clone())
     }

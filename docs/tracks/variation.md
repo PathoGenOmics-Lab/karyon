@@ -411,7 +411,7 @@ One row per sample, one column per site, and a cell saying what that sample had 
 | `.row_height(14.0)` | Height of one row (`--row-height`) | `11` |
 | `.row_gap(2.0)` | Gap between rows, in the page colour | `1` |
 | `.scale(CellScale::Categorical)` | How a value becomes a colour: a one-hue `Sequential` ramp, `Categorical` palette indices, or `Diverging { center, spread }`, two hues either side of a centre (`--center`, and `--relative` about 1) | `Sequential { max: None, hue: None }` |
-| `.missing_color("#bdbdbd")` | Colour of a missing cell | from the theme |
+| `.missing_color("#bdbdbd")` | Colour of a missing cell | a grey half way from the page to `#808080` |
 | `.min_cell_width(4.0)` | Narrowest a cell is drawn, in pixels | `3` |
 | `.show_row_names(false)` | Shows or hides sample names (`--no-names`) | shown |
 | `.tree(tree)` | Draws a phylogeny beside the rows and sorts them to match it | none |
@@ -423,7 +423,7 @@ One row per sample, one column per site, and a cell saying what that sample had 
 
 #### Notes
 
-Three things must look different: a sample that does not carry the allele, a sample that was never typed, and a stretch with no site at all. So the sequential ramp starts a step off the page colour rather than on it, and missing data has its own grey: `f64::NAN` is missing, and zero is a genotype. `Sequential` is one hue from light to dark, because two hues would imply a meaningful middle; `Categorical` reads the value as an index into the palette, for genotypes that name rather than measure.
+Three things must look different: a sample that does not carry the allele, a sample that was never typed, and a stretch with no site at all. So the sequential ramp starts a step off the page colour rather than on it, and missing data has its own grey, with no hue in it and so on no ramp, which the key names where a missing cell is in view: `f64::NAN` is missing, and zero is a genotype. `Sequential` is one hue from light to dark, because two hues would imply a meaningful middle; `Categorical` reads the value as an index into the palette, for genotypes that name rather than measure.
 
 A cell's width is a floor, `min_cell_width`, so it says nothing about how much sequence it covers. A matrix of windows is the other kind: `MatrixTrack::windows` takes a 0-based, half-open span for each column, and each cell covers exactly its window, as the depth of forty samples in windows of 100 kb does on the command line with `--heatmap`. There `--relative` divides each sample by its own median first, so 1× is its usual value and a sample sequenced deeper is not a darker row from end to end.
 
