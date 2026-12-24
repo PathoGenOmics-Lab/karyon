@@ -709,12 +709,12 @@ impl Track for LegendTrack {
     }
 
     fn height(&self, scale: &Scale) -> f64 {
-        // The theme reaches the height only through the font size, and the
-        // default is what the figure will use unless the caller changed it, as
-        // in the feature track.
-        self.legend
-            .height(scale.width(), &Theme::default())
-            .max(1.0)
+        self.height_in(scale, &Theme::default())
+    }
+
+    // In the theme it is drawn in, since larger words wrap onto more rows.
+    fn height_in(&self, scale: &Scale, theme: &Theme) -> f64 {
+        self.legend.height(scale.width(), theme).max(1.0)
     }
 
     fn label(&self) -> Option<&str> {

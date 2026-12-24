@@ -414,6 +414,8 @@ together. On a figure it never changes the image width or the coordinates, so a
 larger scale makes a taller figure, not a wider one; on a sheet it scales the
 panels as well. The density multiplies only what is inside the tracks, rows,
 bands and marks: `Compact` is `0.84`, `Balanced` `1.0` and `Spacious` `1.14`.
+Each band is drawn whole and scaled whole, so its rows close up or spread with
+it and none is left outside; type follows the visual scale and not the density.
 Both are also settings of their own, `visual_scale(f64)` and `density(Density)`.
 
 `profile` is on `Plot`, `Figure` and `Rings`, where it sets all three, and on

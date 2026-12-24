@@ -1179,12 +1179,16 @@ impl Track for GenotypeTrack {
         "genotypes by sample"
     }
 
-    fn height(&self, _scale: &Scale) -> f64 {
+    fn height(&self, scale: &Scale) -> f64 {
+        self.height_in(scale, &Theme::default())
+    }
+
+    fn height_in(&self, _scale: &Scale, theme: &Theme) -> f64 {
         let rows = self.visible_rows().0.max(1) as f64;
         // A line under the rows for what was left out, in the room the track
         // asked for, since anything drawn outside it is clipped away.
         let note = if self.note().is_some() {
-            Theme::default().font_size + 2.0
+            theme.font_size + 2.0
         } else {
             0.0
         };

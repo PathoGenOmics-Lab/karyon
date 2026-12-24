@@ -658,9 +658,9 @@ single edge down its middle.
 
 Every length in that list is multiplied by the visual scale, and the track
 heights by the density as well. A track's height comes from
-`Track::height(&scale)`, and the scale is passed in because some tracks change
-height with zoom: a feature track needs more rows when features overlap on
-screen, so the same track is shorter zoomed in than zoomed out.
+`Track::height_in(&scale, &theme)`, and the scale is passed in because some
+tracks change height with zoom: a feature track needs more rows when features
+overlap on screen, so the same track is shorter zoomed in than zoomed out.
 
 !!! note "Tracks that do not map through the shared scale"
     Most tracks place their data through one shared

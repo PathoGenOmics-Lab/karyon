@@ -530,11 +530,15 @@ impl Track for TanglegramTrack {
         (!legend.is_empty()).then_some(legend)
     }
 
-    fn height(&self, _scale: &Scale) -> f64 {
+    fn height(&self, scale: &Scale) -> f64 {
+        self.height_in(scale, &Theme::default())
+    }
+
+    fn height_in(&self, _scale: &Scale, theme: &Theme) -> f64 {
         // The names sit above the trees, so they are part of the height. Left
         // out, the last tip of an eight tip pair fell past the bottom of the
         // band and the clip took it.
-        self.rows() as f64 * self.row_height + self.header(&Theme::default())
+        self.rows() as f64 * self.row_height + self.header(theme)
     }
 
     fn label(&self) -> Option<&str> {

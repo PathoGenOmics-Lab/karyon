@@ -95,6 +95,7 @@ may paint in, and clips it there.
 | Method | Answers | Default |
 |:--|:--|:--|
 | `height(&Scale)` | how tall the band is, in pixels before the figure's scale factor | required |
+| `height_in(&Scale, &Theme)` | the same in the theme the band is drawn in, for a track that packs or wraps text | `height` |
 | `label()` | the name in the left gutter, which the figure draws | `None` |
 | `y_axis_width(&Theme)` | how much room this track wants for a [value axis](#asking-for-a-value-axis) | `0.0` |
 | `on_coordinates()` | whether the track is laid on the shared coordinate axis | `true` |
@@ -155,7 +156,7 @@ impl Track for RugTrack {
 
     fn draw(&self, ctx: &mut DrawContext<'_>) {
         let band = ctx.band;
-        let stroke = ctx.px(1.0);
+        let stroke = 1.0;
         // Half a stroke inside the band, or the clip takes half the rule.
         let floor = band.bottom() - stroke / 2.0;
         ctx.svg.line(band.x, floor, band.right(), floor, &ctx.theme.rule, stroke);
@@ -224,7 +225,7 @@ pattern that takes it apart ends in `..`.
   `bounds()` the region on display. This is what makes a track a track.
 
 `theme`
-: Shared colours, fonts and measurements, already scaled for the figure.
+: Shared colours, fonts and measurements, at the size the band is drawn at.
   `theme.accent` for a single series, `theme.color(i)` for a categorical one,
   `theme.rule` for baselines, `theme.muted` for secondary text, and
   `theme.tokens` for stroke widths and marker sizes. Blend a tint towards
@@ -249,9 +250,10 @@ pattern that takes it apart ends in `..`.
   cheap way to skip what is off screen.
 
 `visual_scale`
-: The figure's factor for track geometry, from its profile and its density.
-  The band already includes it; `ctx.px(value)` applies it to a measurement of
-  your own, such as a stroke or a gap. Genomic x still comes only from `scale`.
+: What is left for the track to scale its own measurements by, which in a
+  figure is always `1.0`: the figure draws the band at the plain scale and
+  scales the whole of it for its profile and its density. `ctx.px(value)` is
+  the value times this.
 
 `extent`
 : The span the value axis covers, low first, when the figure draws its tracks
@@ -310,9 +312,15 @@ for its dimensions lays it out again, so it has to be a pure function of the
 track and the scale. A different answer the second time would hand `draw` a
 band that no longer fits what it draws.
 
-The number `height` returns is in pixels before the figure's scale factor,
-which multiplies it by `ctx.visual_scale`. Inside `draw`, measure the band or
-use `ctx.px(8.0)` rather than repeating the bare constant.
+The number `height` returns is in the pixels `draw` works in. A figure with a
+profile, a visual scale or a density draws the band inside a group that scales
+all of it, so a row 8 pixels tall in `height` is 8 pixels tall in `draw`
+whatever the size of the figure.
+
+A track whose rows depend on the size of its type, because it packs names or
+wraps a key, answers `height_in(&Scale, &Theme)` as well, which is what the
+figure asks and which is `height` unless you write it. It is handed the theme
+`draw` will be handed, so the two count the same rows.
 
 ## Asking for a value axis
 
@@ -349,7 +357,7 @@ impl Track for CountedRug {
             .collect();
         for &site in &here {
             let x = ctx.scale.x_center(site);
-            ctx.svg.line(x, band.y, x, band.bottom(), &ctx.theme.accent, ctx.px(1.0));
+            ctx.svg.line(x, band.y, x, band.bottom(), &ctx.theme.accent, 1.0);
         }
         if ctx.axis.w > 0.0 {
             ctx.svg.text(
@@ -432,9 +440,9 @@ extra spacing on one run of text with `text_styled`.
 - **Never write a colour down.** Take ink from `ctx.theme` and derive shades
   with `karyon::theme::mix`, `wash` and `contrast_ink`, so the track is right
   on a light page and on a dark one.
-- **Scale your own measurements.** Size strokes, gaps and marks with `ctx.px`,
-  so a presentation profile or a compact density moves them with everything
-  else.
+- **Count rows in `height` as `draw` lays them out.** The band is as tall as
+  `height` said and clipped there, so a row counted at one size and drawn at
+  another is a row nobody sees.
 - **Be deterministic.** No hash map iteration order, no clock, no unstable sort
   without a tie-break. The same input has to give byte-identical output, or the
   figure in the paper and the figure in the repository stop being the same

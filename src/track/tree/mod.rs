@@ -3362,6 +3362,10 @@ impl Track for TreeTrack {
     }
 
     fn height(&self, scale: &Scale) -> f64 {
+        self.height_in(scale, &Theme::default())
+    }
+
+    fn height_in(&self, scale: &Scale, theme: &Theme) -> f64 {
         match self.projection {
             TreeProjection::Rectangular => {
                 let rows = visible_terminals(&self.tree, self.folded()).len().max(1) as f64;
@@ -3378,13 +3382,13 @@ impl Track for TreeTrack {
                     } else {
                         0.0
                     }
-                    + self.annotation_header_room(scale.width(), &Theme::default())
-                    + self.warning_room(scale.width(), &Theme::default())
+                    + self.annotation_header_room(scale.width(), theme)
+                    + self.warning_room(scale.width(), theme)
             }
             TreeProjection::Circular | TreeProjection::Unrooted => {
-                self.radial_diameter(scale, &Theme::default())
-                    + self.annotation_header_room(scale.width(), &Theme::default())
-                    + self.warning_room(scale.width(), &Theme::default())
+                self.radial_diameter(scale, theme)
+                    + self.annotation_header_room(scale.width(), theme)
+                    + self.warning_room(scale.width(), theme)
             }
         }
     }

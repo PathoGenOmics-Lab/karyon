@@ -756,7 +756,8 @@ impl Figure {
             // area, and not the widest strip in the figure: a track that asked
             // for no axis gets none, and is clipped to its band alone rather
             // than to a neighbour's room.
-            let axis_width = Self::axis_room(track.as_ref(), &theme, *shared);
+            let axis_width =
+                Self::axis_room(track.as_ref(), &layout.band_theme, *shared) * layout.band_factor;
             let axis = Rect {
                 x: band.x - axis_width,
                 y,
@@ -774,7 +775,7 @@ impl Figure {
                 .axis_title()
                 .filter(|title| !title.is_empty())
                 .filter(|title| track.label().map(str::trim) != Some(title.trim()));
-            let title_size = theme.font_size - 1.0;
+            let title_size = self.axis_title_size(&theme);
             let lift = match (track.label(), title) {
                 (Some(_), Some(_)) => (title_size + 3.0 * self.visual_scale) / 2.0,
                 _ => 0.0,
@@ -835,33 +836,49 @@ impl Figure {
             let right_axis = Rect {
                 x: band.right(),
                 y,
-                w: track.right_axis_width(&theme).max(0.0),
+                w: track.right_axis_width(&layout.band_theme).max(0.0) * layout.band_factor,
                 h: *height,
             };
             svg.begin_clip(axis.x, band.y, axis.w + band.w + right_axis.w, band.h);
+            // The track draws at the plain scale, in the pixels it answered
+            // its height in, and the group around it takes all of it to the
+            // size it is seen at: see `Figure::band_factor`.
+            let plain = |rect: Rect| Rect {
+                x: rect.x / layout.band_factor,
+                y: rect.y / layout.band_factor,
+                w: rect.w / layout.band_factor,
+                h: rect.h / layout.band_factor,
+            };
+            svg.begin_scaled(layout.band_factor);
             let mut ctx = DrawContext {
                 svg: &mut svg,
-                scale: &layout.scale,
-                theme: &theme,
-                band,
-                axis,
-                right_axis,
+                scale: &layout.band_scale,
+                theme: &layout.band_theme,
+                band: plain(band),
+                axis: plain(axis),
+                right_axis: plain(right_axis),
                 region: &self.region,
-                visual_scale: self.visual_scale * self.density.scale(),
+                visual_scale: 1.0,
                 extent: *shared,
             };
             track.draw(&mut ctx);
+            svg.end_scaled();
             svg.end_group();
             // Under the band and outside its clip, in the room the layout
-            // kept for it, from the plot's left edge.
-            crate::track::draw_foot(
-                &mut svg,
-                band.x + 4.0,
-                band.bottom(),
-                foot,
-                *foot_size,
-                &theme,
-            );
+            // kept for it, from the plot's left edge, and at the band's size.
+            if !foot.is_empty() {
+                let band = plain(band);
+                svg.begin_scaled(layout.band_factor);
+                crate::track::draw_foot(
+                    &mut svg,
+                    band.x + 4.0,
+                    band.bottom(),
+                    foot,
+                    *foot_size,
+                    &layout.band_theme,
+                );
+                svg.end_scaled();
+            }
         }
 
         // The edges over every track, from under the row of names, and the
@@ -918,10 +935,11 @@ impl Figure {
     /// once, for a [`LegendTrack`](crate::LegendTrack) to explain: the colours
     /// of bases drawn as blocks, for one. Empty where every mark names itself.
     pub fn key(&self) -> crate::track::legend::Legend {
-        let px_per_bp = self.px_per_bp();
+        let layout = self.layout();
+        let px_per_bp = layout.band_scale.px_per_bp();
         self.tracks
             .iter()
-            .filter_map(|track| track.key(&self.region, px_per_bp, &self.theme))
+            .filter_map(|track| track.key(&self.region, px_per_bp, &layout.band_theme))
             .fold(crate::track::legend::Legend::new(), |key, more| {
                 key.and(&more)
             })
@@ -932,10 +950,11 @@ impl Figure {
     /// [`Track::notes`].
     #[must_use]
     pub fn notes(&self) -> Vec<String> {
-        let px_per_bp = self.px_per_bp();
+        let layout = self.layout();
+        let px_per_bp = layout.band_scale.px_per_bp();
         self.tracks
             .iter()
-            .flat_map(|track| track.notes(&self.region, px_per_bp, &self.theme))
+            .flat_map(|track| track.notes(&self.region, px_per_bp, &layout.band_theme))
             .collect()
     }
 
@@ -945,11 +964,26 @@ impl Figure {
     /// also says them, as the command line does on its terminal.
     #[must_use]
     pub fn footnotes(&self) -> Vec<String> {
-        let px_per_bp = self.px_per_bp();
+        let layout = self.layout();
+        let px_per_bp = layout.band_scale.px_per_bp();
         self.tracks
             .iter()
-            .flat_map(|track| track.footnotes(&self.region, px_per_bp, &self.theme))
+            .flat_map(|track| track.footnotes(&self.region, px_per_bp, &layout.band_theme))
             .collect()
+    }
+
+    /// How many times the plain size every band is drawn at: the visual
+    /// scale and the density together.
+    ///
+    /// A track is asked for its height and drawn at the plain scale, and the
+    /// group around its band scales the whole of it. Each track used to be
+    /// left to multiply its own rows, gaps and marks by the factor its band
+    /// had been multiplied by, and those that did not kept their rows apart as
+    /// they were: a compact figure cut the last samples of an alignment and
+    /// the last tips of a tree off the bottom of the band, and a figure for
+    /// slides left an empty strip under them.
+    fn band_factor(&self) -> f64 {
+        self.visual_scale * self.density.scale()
     }
 
     fn layout(&self) -> Layout {
@@ -983,6 +1017,11 @@ impl Figure {
         let margin_bottom = self.margin.bottom * spacing;
         let margin_left = self.margin.left * spacing;
         let track_gap = self.track_gap * spacing;
+        // The theme a band is drawn in, inside the group that scales it. The
+        // type of a figure follows its visual scale and not its density, so
+        // what the density adds to the group is taken out of the type first.
+        let band_factor = self.band_factor();
+        let band_theme = self.theme.clone().scaled(self.visual_scale / band_factor);
         let has_header = self.title.is_some() || self.draws_locus(width, theme);
         let header_height = if has_header {
             theme.title_font_size + 12.0 * spacing
@@ -1011,7 +1050,7 @@ impl Figure {
             .tracks
             .iter()
             .zip(&scales)
-            .map(|(t, scale)| Self::axis_room(t.as_ref(), theme, *scale))
+            .map(|(t, scale)| Self::axis_room(t.as_ref(), &band_theme, *scale) * band_factor)
             .fold(0.0f64, f64::max);
         let plot_x = margin_left + gutter + axis_width;
         // And the widest strip any track asks for on the right, taken from
@@ -1019,42 +1058,43 @@ impl Figure {
         let right_axis_width = self
             .tracks
             .iter()
-            .map(|t| t.right_axis_width(theme).max(0.0))
+            .map(|t| t.right_axis_width(&band_theme).max(0.0) * band_factor)
             .fold(0.0f64, f64::max);
         let plot_width = (width - plot_x - margin_right - right_axis_width).max(1.0);
         let scale = Scale::new(&self.region, plot_x, plot_width);
+        let band_scale = Scale::new(&self.region, plot_x / band_factor, plot_width / band_factor);
 
         // A height that is not a number is not a height. It would reach
         // `total_height`, which is written out as `height="0"`, and on a sheet
         // it would stack every later panel back at the top.
-        let content_scale = self.visual_scale * self.density.scale();
         let track_heights: Vec<f64> = self
             .tracks
             .iter()
             .map(|t| {
-                let height = t.height(&scale) * content_scale;
-                if height.is_finite() {
-                    height.max(1.0)
+                let height = t.height_in(&band_scale, &band_theme);
+                let scaled = height.max(1.0) * band_factor;
+                if height.is_finite() && scaled.is_finite() {
+                    scaled
                 } else {
-                    1.0
+                    band_factor
                 }
             })
             .collect();
         // What each track writes under its band, broken to the width of the
         // plot, and the room it takes there, which is the band's and not a
         // gap between two: a note under a track is read as that track's.
-        let px_per_bp = scale.px_per_bp();
+        let px_per_bp = band_scale.px_per_bp();
         let feet: Vec<(Vec<String>, f64)> = self
             .tracks
             .iter()
             .map(|t| {
-                let notes = t.footnotes(&self.region, px_per_bp, theme);
-                crate::track::foot_lines(&notes, plot_width, theme)
+                let notes = t.footnotes(&self.region, px_per_bp, &band_theme);
+                crate::track::foot_lines(&notes, band_scale.width(), &band_theme)
             })
             .collect();
         let foot_heights: Vec<f64> = feet
             .iter()
-            .map(|(lines, size)| crate::track::foot_room(lines.len(), *size))
+            .map(|(lines, size)| crate::track::foot_room(lines.len(), *size) * band_factor)
             .collect();
         let content_height: f64 = track_heights.iter().sum::<f64>()
             + foot_heights.iter().sum::<f64>()
@@ -1102,6 +1142,9 @@ impl Figure {
         Layout {
             width,
             scale,
+            band_factor,
+            band_scale,
+            band_theme,
             scales,
             plot_x,
             axis_width,
@@ -1169,6 +1212,12 @@ impl Figure {
         self.tracks.iter().any(|track| track.shows_shades())
     }
 
+    /// The size what a value axis measures is written at, under the track's
+    /// name: a point under the figure's type, the point scaled as the type is.
+    fn axis_title_size(&self, theme: &Theme) -> f64 {
+        theme.font_size - self.visual_scale
+    }
+
     /// Room for the widest label plus the quiet gap between labels and axes.
     fn automatic_label_width(&self, theme: &Theme) -> f64 {
         let names = self
@@ -1180,7 +1229,7 @@ impl Figure {
             .tracks
             .iter()
             .filter_map(|track| track.axis_title())
-            .map(|title| text_width(title, theme.font_size - 1.0));
+            .map(|title| text_width(title, self.axis_title_size(theme)));
         let widest = names.chain(titles).fold(0.0f64, f64::max);
         (widest + 14.0 * self.visual_scale).clamp(
             MIN_AUTO_LABEL_WIDTH * self.visual_scale,
@@ -1228,6 +1277,12 @@ struct Layout {
     /// floor.
     width: f64,
     scale: Scale,
+    /// How many times its plain size a band is drawn at.
+    band_factor: f64,
+    /// The scale and the theme a band is drawn with, inside the group that
+    /// multiplies both by `band_factor`.
+    band_scale: Scale,
+    band_theme: Theme,
     /// The span each track's value axis is drawn over, where it shares one.
     scales: Vec<Option<(f64, f64)>>,
     plot_x: f64,

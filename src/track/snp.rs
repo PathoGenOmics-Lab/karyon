@@ -508,11 +508,14 @@ impl Track for SnpTrack {
     }
 
     fn height(&self, scale: &Scale) -> f64 {
+        self.height_in(scale, &Theme::default())
+    }
+
+    fn height_in(&self, scale: &Scale, theme: &Theme) -> f64 {
         let rows = self.drawn_rows().max(1) as f64;
-        let theme = Theme::default();
         rows * self.row_height
             + (rows - 1.0).max(0.0) * self.row_gap
-            + self.position_strip(&theme, self.cell_width(scale.width(), &theme))
+            + self.position_strip(theme, self.cell_width(scale.width(), theme))
             + self.traits.heading_height()
     }
 

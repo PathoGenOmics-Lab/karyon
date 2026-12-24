@@ -3094,6 +3094,25 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   numbers on the page for a measurement that was never made.
 - A copy number track built by hand with no ploidy is refused rather than given
   a diploid ladder whose rule came from nowhere.
+- A figure drawn at another size or density keeps every row of every track.
+  `RenderProfile::Compact` and `Density::Compact` shrank each band and left the
+  rows inside it as far apart as they were, so the last samples of an
+  alignment, the last tips of a tree, a tanglegram or a panel of clades, the
+  last molecules, protein, reading frame and transcription unit were cut off
+  under the band with nothing said, and `Presentation` left an empty strip
+  under the same tracks. A figure now draws each band at the plain scale and
+  scales the whole of it, so rows, gaps, marks and strokes move together, a
+  track written outside the crate included. `DrawContext::visual_scale` is
+  always one in a figure and `DrawContext::px` gives back what it is handed,
+  so a track that multiplied its own marks by them draws them the size it did.
+- Genes and keys keep every row at any size of type. `FeatureTrack` packed its
+  names at the default size to say how tall it was and at the figure's to draw
+  them, so under `RenderProfile::Presentation`, or a theme with larger type,
+  five genes of nine were drawn below the band, shapes and names both, and a
+  `LegendTrack` lost the last row of its key. `Track::height_in` asks a track
+  for its height in the theme it is drawn in; it is `Track::height` for a track
+  that does not write it, and the tracks that pack, wrap or head their rows
+  with text answer it.
 
 ### Changed
 
