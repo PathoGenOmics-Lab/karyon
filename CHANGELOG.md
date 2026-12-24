@@ -3113,6 +3113,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   for its height in the theme it is drawn in; it is `Track::height` for a track
   that does not write it, and the tracks that pack, wrap or head their rows
   with text answer it.
+- An unrooted tree keeps its branches, its trait rings and its names on one
+  centre. The rings went round the node the drawing is walked from and the names
+  round the middle of the band, and a tree was fitted by half the longer side of
+  its box, so a tip towards a corner ran out through the rings and the names.
+  The tree is now fitted by the circle round it, and nothing crosses a ring.
+- The names round a circular or unrooted tree are centred on their own tips.
+  Each was dropped a third of a letter down the page whichever way it was
+  turned, which moved those at the top and the bottom of the circle to one side.
 
 ### Changed
 
