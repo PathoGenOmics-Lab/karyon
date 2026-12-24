@@ -1874,6 +1874,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A place written out in a note under a narrow band goes on to a second line,
+  where it ran past the edge of the image.
 - The scale bar of a tree of close isolates says how long it is. It was written
   to three decimals, so with branches of a few changes in millions of sites it
   read 0, as did the p-value of a strong test in a branch's tooltip.

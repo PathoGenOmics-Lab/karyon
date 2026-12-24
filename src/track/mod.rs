@@ -148,24 +148,43 @@ pub(crate) fn band_note(ctx: &mut DrawContext<'_>, text: &str) {
 /// the figure goes into the paper with it.
 pub(crate) fn foot_lines(notes: &[String], width: f64, theme: &Theme) -> (Vec<String>, f64) {
     let size = (theme.font_size - 1.0).max(6.0);
+    let room = width - 8.0;
     let mut lines = Vec::new();
     for note in notes {
         let mut line = String::new();
         for word in note.split(' ') {
-            let longer = if line.is_empty() {
-                word.to_string()
-            } else {
-                format!("{line} {word}")
-            };
-            if !line.is_empty() && crate::svg::text_width(&longer, size) > width - 8.0 {
-                lines.push(std::mem::replace(&mut line, word.to_string()));
-            } else {
-                line = longer;
+            for (piece, follows) in pieces(word, room, size) {
+                let longer = match (line.is_empty(), follows) {
+                    (true, _) => piece.to_string(),
+                    (false, true) => format!("{line}{piece}"),
+                    (false, false) => format!("{line} {piece}"),
+                };
+                if !line.is_empty() && crate::svg::text_width(&longer, size) > room {
+                    lines.push(std::mem::replace(&mut line, piece.to_string()));
+                } else {
+                    line = longer;
+                }
             }
         }
         lines.push(line);
     }
     (lines, size)
+}
+
+/// A word as the pieces it may be broken into, each with whether it follows on
+/// from the one before with no space: the word whole where it fits `room`, and
+/// after its colons, dashes and commas where it does not. A place written out,
+/// `NC_000962.3:759,701-759,800`, is one word to a line breaker, and under a
+/// narrow band it ran past the edge of the image. A name with nowhere to break
+/// is left whole.
+fn pieces(word: &str, room: f64, size: f64) -> Vec<(&str, bool)> {
+    if crate::svg::text_width(word, size) <= room {
+        return vec![(word, false)];
+    }
+    word.split_inclusive([':', '-', ',', '/'])
+        .enumerate()
+        .map(|(at, piece)| (piece, at > 0))
+        .collect()
 }
 
 /// The room `lines` lines of small print at `size` take under a band, in
@@ -675,6 +694,34 @@ mod tests {
                 Extent::new("coverage", 0.0, 90.0),
                 Extent::new("windows about 0", -1.0, 3.0),
             ]
+        );
+    }
+
+    /// A note fits its band whatever is in it: a place written out is broken
+    /// after its colon, dash and commas where it does not fit whole, with no
+    /// letter lost or space put in, and is whole where it does.
+    #[test]
+    fn a_long_place_in_a_note_breaks_rather_than_run_past_the_band() {
+        let theme = crate::Theme::light();
+        let note = "9 cells pool calls; NC_000962.3:759,701-759,800 draws them apart";
+        let notes = [note.to_string()];
+        for width in [84.0, 96.0, 120.0, 170.0, 400.0] {
+            let (lines, size) = foot_lines(&notes, width, &theme);
+            for line in &lines {
+                assert!(
+                    crate::svg::text_width(line, size) <= width - 8.0,
+                    "{width}: {lines:?}"
+                );
+            }
+            let bare = |text: &str| text.replace(' ', "");
+            assert_eq!(bare(&lines.concat()), bare(note), "{width}");
+        }
+        let whole = foot_lines(&notes, 200.0, &theme).0;
+        assert!(
+            whole
+                .iter()
+                .any(|line| line.contains("NC_000962.3:759,701-759,800")),
+            "{whole:?}"
         );
     }
 
