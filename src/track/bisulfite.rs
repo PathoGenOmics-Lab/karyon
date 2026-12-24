@@ -123,7 +123,7 @@ impl Molecule {
     /// `None` when it covered none, since nothing over nothing is not zero.
     pub fn fraction(&self) -> Option<f64> {
         let (covered, modified) = self.covered();
-        (covered > 0).then(|| modified as f64 / covered as f64)
+        (covered > 0).then_some(modified as f64 / covered as f64)
     }
 }
 
