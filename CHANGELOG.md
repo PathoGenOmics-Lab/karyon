@@ -2248,6 +2248,11 @@ list of what was added.
 
 ### Fixed
 
+- The depth of a BAM over a window longer than eight million bases is pooled as
+  its reads go by, so memory no longer grows with the window or the depth. A
+  chromosome of 248 million bases at thirty-fold draws in 22 MB; one of fifty
+  million took 820 MB. Every pixel still shows the lowest and the highest depth
+  under it, and a peak on the edge between two pixels stands in both.
 - A gene of `--loci` whose match lies outside the window is said to match there. It
   was outlined as unmatched, which says the other genome has no such gene, and a
   window with no match drawn whole was refused as joining nothing. A genome with no

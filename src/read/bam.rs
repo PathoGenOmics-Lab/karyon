@@ -33,7 +33,7 @@
 
 use std::io::{Read, Seek};
 
-use crate::Region;
+use crate::{Aggregate, Region};
 
 use super::ReadError;
 
@@ -738,6 +738,164 @@ pub(crate) fn window_bedgraph<R: Read + Seek>(
     Ok(out)
 }
 
+/// The depth over a long window, pooled: its lowest, its highest and its sum
+/// over each of so many equal stretches, and no base held once a read has
+/// passed it.
+///
+/// A whole chromosome counted base by base is four bytes a base and then a
+/// row for each change of depth: at thirty-fold, fifty megabases took 820 MB.
+/// Reads in order of position never come back to a base they have passed, so
+/// what is held at once is a read's length of counts and the stretches.
+struct Pool {
+    /// Bases to a stretch.
+    size: u64,
+    /// The counts of the bases from `front` on that some read has reached.
+    open: std::collections::VecDeque<u32>,
+    front: u64,
+    /// The lowest, the highest and the sum of each stretch.
+    stretches: Vec<(u32, u32, u64)>,
+    /// Whether a read came before a base already let go.
+    disordered: bool,
+}
+
+impl Pool {
+    fn new(size: u64) -> Pool {
+        Pool {
+            size: size.max(1),
+            open: std::collections::VecDeque::new(),
+            front: 0,
+            stretches: Vec::new(),
+            disordered: false,
+        }
+    }
+
+    /// `bases` bases of one count, after the ones already let go.
+    fn close(&mut self, mut bases: u64, count: u32) {
+        while bases > 0 {
+            let at = (self.front / self.size) as usize;
+            if at == self.stretches.len() {
+                self.stretches.push((count, count, 0));
+            }
+            let here = bases.min(self.size - self.front % self.size);
+            let (low, high, sum) = &mut self.stretches[at];
+            *low = (*low).min(count);
+            *high = (*high).max(count);
+            *sum += here * u64::from(count);
+            self.front += here;
+            bases -= here;
+        }
+    }
+
+    /// Lets go of every base before `to`, which no read still to come covers.
+    fn reach(&mut self, to: u64) {
+        while self.front < to {
+            match self.open.pop_front() {
+                Some(count) => self.close(1, count),
+                None => self.close(to - self.front, 0),
+            }
+        }
+    }
+
+    /// One more over the bases from `from` up to `to`.
+    fn add(&mut self, from: u64, to: u64) {
+        let (from, to) = (from - self.front, (to - self.front) as usize);
+        if self.open.len() < to {
+            self.open.resize(to, 0);
+        }
+        for count in self.open.range_mut(from as usize..to) {
+            *count += 1;
+        }
+    }
+
+    /// Counts a read over the window from `start` to `end`.
+    fn read(&mut self, record: &Record, start: i64, end: i64) {
+        if record.flag & NOT_COUNTED != 0 || record.position < 0 {
+            return;
+        }
+        let first = (record.position.max(start) - start) as u64;
+        if first < self.front {
+            self.disordered = true;
+        }
+        if self.disordered {
+            return;
+        }
+        self.reach(first.min((end - start).max(0) as u64));
+        aligned(record, |from, to| {
+            let (from, to) = (from.max(start), to.min(end));
+            if from < to {
+                self.add((from - start) as u64, (to - start) as u64);
+            }
+        });
+    }
+}
+
+/// The depth over a window, a value to each stretch of it.
+#[derive(Debug)]
+pub(crate) struct Pooled {
+    /// What `aggregate` takes of each stretch, start and end 0-based and
+    /// half-open, neighbours of one value joined.
+    pub(crate) spans: Vec<(u64, u64, f64)>,
+    /// The lowest of each stretch, joined likewise.
+    pub(crate) least: Vec<(u64, u64, f64)>,
+    /// The highest depth of them all.
+    pub(crate) most: f64,
+}
+
+/// The depth over `region` pooled into stretches of `size` bases, or `None`
+/// where the reads are not in order of position, which only a count of every
+/// base takes.
+///
+/// # Errors
+///
+/// As [`window`].
+pub(crate) fn window_pooled<R: Read + Seek>(
+    reader: R,
+    index: Option<&Index>,
+    region: &Region,
+    size: u64,
+    aggregate: Aggregate,
+) -> Result<Option<Pooled>, ReadError> {
+    let (start, end) = (region.start() as i64, region.end() as i64);
+    let mut pool = Pool::new(size);
+    let (header, target) = each_over(reader, index, region, |record| {
+        pool.read(&record, start, end);
+    })?;
+    if pool.disordered {
+        return Ok(None);
+    }
+    let length = header.references[target].1;
+    let covered = region.end().min(length).saturating_sub(region.start());
+    pool.reach(covered);
+
+    let mut pooled = Pooled {
+        spans: Vec::new(),
+        least: Vec::new(),
+        most: 0.0,
+    };
+    // Neighbours of one value are one span, as they are one row of a bedGraph.
+    let join = |spans: &mut Vec<(u64, u64, f64)>, from, to, value| match spans.last_mut() {
+        Some(last) if last.2 == value => last.1 = to,
+        _ => spans.push((from, to, value)),
+    };
+    for (at, (low, high, sum)) in pool.stretches.into_iter().enumerate() {
+        let from = at as u64 * pool.size;
+        let to = (from + pool.size).min(covered);
+        if from >= to {
+            break;
+        }
+        let value = match aggregate {
+            Aggregate::Max => f64::from(high),
+            Aggregate::Min => f64::from(low),
+            Aggregate::Mean => sum as f64 / (to - from) as f64,
+        };
+        let (from, to) = (region.start() + from, region.start() + to);
+        join(&mut pooled.spans, from, to, value);
+        join(&mut pooled.least, from, to, f64::from(low));
+        pooled.most = pooled.most.max(f64::from(high));
+    }
+    Ok(Some(pooled))
+}
+
 /// Depth as bedGraph, one line per run of the same count.
 #[must_use]
 pub fn bedgraph(sequence: &str, region: &Region, depth: &[u32]) -> String {
@@ -979,6 +1137,69 @@ d\t256\tchr1\t20\t0\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII\n\
             "chr2\t400\t500\t0\n"
         );
         assert_eq!(written(&region("chr2:501-900"), None), "");
+    }
+
+    /// Pooled as the reads go by, a stretch holds what counting its every base
+    /// gives, wherever the window starts and however long the stretches are.
+    #[test]
+    fn a_pooled_depth_is_that_of_its_bases() {
+        let bai = index(&BAI).unwrap();
+        for start in (0..100u64).step_by(7) {
+            for (width, size) in [(1, 1), (40, 3), (61, 8), (900, 7), (900, 2000)] {
+                let over = Region::new("chr1", start, start + width).unwrap();
+                let (_, records) = window(Cursor::new(&BAM[..]), None, &over).unwrap();
+                let depth = depth(&records, &over);
+                for aggregate in [Aggregate::Max, Aggregate::Min, Aggregate::Mean] {
+                    let pooled = |index: Option<&Index>| {
+                        window_pooled(Cursor::new(&BAM[..]), index, &over, size, aggregate)
+                            .unwrap()
+                            .unwrap()
+                    };
+                    let held = pooled(None);
+                    let through = pooled(Some(&bai));
+                    assert_eq!((&held.spans, &held.least), (&through.spans, &through.least));
+                    assert_eq!(held.most, f64::from(*depth.iter().max().unwrap()));
+                    // Each base's value, from the spans and from its stretch.
+                    let spread = |spans: &[(u64, u64, f64)]| -> Vec<f64> {
+                        spans
+                            .iter()
+                            .flat_map(|(from, to, value)| (*from..*to).map(|_| *value))
+                            .collect()
+                    };
+                    let counted = |aggregate: Aggregate| -> Vec<f64> {
+                        depth
+                            .chunks(size as usize)
+                            .flat_map(|bases| {
+                                let sum: u32 = bases.iter().sum();
+                                let value = match aggregate {
+                                    Aggregate::Max => f64::from(*bases.iter().max().unwrap()),
+                                    Aggregate::Min => f64::from(*bases.iter().min().unwrap()),
+                                    Aggregate::Mean => f64::from(sum) / bases.len() as f64,
+                                };
+                                bases.iter().map(move |_| value)
+                            })
+                            .collect()
+                    };
+                    assert_eq!(spread(&held.spans), counted(aggregate), "{over} by {size}");
+                    assert_eq!(spread(&held.least), counted(Aggregate::Min), "{over}");
+                }
+            }
+        }
+    }
+
+    /// A read before a base already let go cannot be counted, and the pool
+    /// says so rather than leaving it out.
+    #[test]
+    fn a_pool_says_when_the_reads_are_out_of_order() {
+        let over = region("chr1:1-1000");
+        let (_, records) = window(Cursor::new(&BAM[..]), None, &over).unwrap();
+        let read = |records: &mut dyn Iterator<Item = &Record>| {
+            let mut pool = Pool::new(10);
+            records.for_each(|record| pool.read(record, 0, 1000));
+            pool.disordered
+        };
+        assert!(!read(&mut records.iter()));
+        assert!(read(&mut records.iter().rev()));
     }
 
     /// The counts are held a page at a time, and a run goes on from one page

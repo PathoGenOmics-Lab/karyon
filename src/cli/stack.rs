@@ -5672,16 +5672,30 @@ fn slurp(
             length: None,
         });
     };
-    let bam = match spec.kind {
-        Kind::Coverage => files.depth(source, region),
-        Kind::Pileup | Kind::SplitReads => files.reads(source, region),
-        _ => Ok(None),
-    }
-    .map_err(|cause| BuildError::Open {
+    let unopened = |cause| BuildError::Open {
         track: spec.kind.flag(),
         path: called(source),
         cause,
-    })?;
+    };
+    let pooled = match spec.kind {
+        Kind::Coverage if region.len() > COUNTED => {
+            pooled_depth(files, source, region, width, spec.aggregate).map_err(unopened)?
+        }
+        _ => None,
+    };
+    let (mut least, mut most) = (None, None);
+    let bam = match (pooled, spec.kind) {
+        (Some(pooled), _) => {
+            // As a bigWig's zoom level is drawn: the runs hold the most of
+            // each stretch, and a pixel's lowest value needs the least too.
+            least = spec.aggregate.is_none().then_some(pooled.least);
+            most = Some(pooled.most);
+            Some(read::bigwig::bedgraph(region.seq(), &pooled.spans))
+        }
+        (None, Kind::Coverage) => files.depth(source, region).map_err(unopened)?,
+        (None, Kind::Pileup | Kind::SplitReads) => files.reads(source, region).map_err(unopened)?,
+        _ => None,
+    };
     if let Some(text) = bam {
         // `--format` says what the columns of a text file are, and a BAM says
         // what it holds itself, as a bigWig does: given one, it was passed
@@ -5708,8 +5722,8 @@ fn slurp(
             probe: None,
             held: None,
             reference: None,
-            most: None,
-            least: None,
+            most,
+            least,
             absent: None,
             length,
         });
@@ -7539,6 +7553,39 @@ fn opened_bam<F: Files + ?Sized>(
 
 /// A BAM opened at its start, and its index where there is one.
 type IndexedBam = (Box<dyn Seekable>, Option<read::index::Index>);
+
+/// The longest window whose depth is counted base by base, in bases. Every
+/// bacterial genome but the largest is under it.
+const COUNTED: u64 = 8_000_000;
+
+/// How many stretches a longer one is pooled into, at the least: a hundred
+/// and more to a pixel of a figure of the default width. A stretch across the
+/// edge between two pixels is drawn in both, so a peak in it stands in the
+/// pixel beside its own as well, less than a hundredth of a pixel from where
+/// it lies.
+const STRETCHES: u64 = 1 << 17;
+
+/// The widest figure stretches are cut finer for, in pixels, which is as many
+/// columns as a signal is ever drawn in.
+const WIDEST: f64 = 100_000.0;
+
+/// The depth of a BAM over a window too long to count base by base, or `None`
+/// for a source that is no BAM, or one whose reads are not in order.
+fn pooled_depth(
+    files: &mut dyn Files,
+    source: &Source,
+    region: &Region,
+    width: f64,
+    aggregate: Option<Aggregate>,
+) -> io::Result<Option<read::bam::Pooled>> {
+    let Some((file, index)) = indexed_bam(files, source)? else {
+        return Ok(None);
+    };
+    let stretches = STRETCHES.max(width.min(WIDEST) as u64 * 32);
+    let size = region.len().div_ceil(stretches);
+    let aggregate = aggregate.unwrap_or(Aggregate::Max);
+    read::bam::window_pooled(file, index.as_ref(), region, size, aggregate).map_err(unreadable)
+}
 
 /// A source that is a BAM, opened at its start, and the index beside it where
 /// there is one, for its reads over a window to be read through.
@@ -18547,6 +18594,46 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
             assert_eq!(scale(&zoomed), scale(&written), "{aggregate}");
             assert!(scale(&zoomed).contains(&"30".to_string()), "{aggregate}");
             assert!(zoomed.contains("<path"), "{aggregate}: no profile");
+        }
+    }
+
+    /// A window too long to count base by base is pooled as it is read: the
+    /// text holds the most of each stretch, with the least beside it for the
+    /// band that draws a pixel's lowest value, and the highest depth of all
+    /// for the scale. A shorter one is a row for each change of depth.
+    #[test]
+    fn a_long_window_of_a_bam_is_pooled_and_a_short_one_counted() {
+        use crate::read::bam::fixture::BAM;
+        let read = |line: &str, last: u64, width: f64| {
+            let spec = invocation(line).tracks.remove(0);
+            let region = Region::new("chr1", 0, last).unwrap();
+            let mut files = Held::new();
+            files.insert("tiny.bam", BAM);
+            slurp(&spec, &region, width, &mut files, false).unwrap()
+        };
+        let line = "chr1:1-1000 --coverage tiny.bam";
+        let counted = read(line, COUNTED, 1000.0);
+        assert_eq!((counted.most, &counted.least), (None, &None));
+        assert!(counted.text.starts_with("chr1\t0\t9\t0\nchr1\t9\t14\t1\n"));
+
+        let pooled = read(line, COUNTED + 1, 1000.0);
+        assert_eq!(pooled.most, Some(3.0));
+        // Sixty-two bases to a stretch, and none past the end of the sequence.
+        assert!(
+            pooled.text.starts_with("chr1\t0\t62\t3\n"),
+            "{}",
+            pooled.text
+        );
+        assert!(pooled.text.ends_with("\t1000\t0\n"), "{}", pooled.text);
+        // Every stretch has a base with no read on it, so all are one span.
+        assert_eq!(pooled.least, Some(vec![(0, 1000, 0.0)]));
+
+        // One value a pixel needs no least beside it.
+        let mean = read(&format!("{line} --aggregate mean"), COUNTED + 1, 1000.0);
+        assert_eq!((mean.most, mean.least), (Some(3.0), None));
+        // No width asks for more stretches than there are columns to fill.
+        for width in [f64::MAX, f64::INFINITY] {
+            assert_eq!(read(line, COUNTED * 100, width).most, Some(3.0));
         }
     }
 
