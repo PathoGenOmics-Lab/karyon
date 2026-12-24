@@ -1132,7 +1132,7 @@ mod tests {
             }
             cards += 1;
         }
-        assert_eq!(cards, 9);
+        assert_eq!(cards, 11);
     }
 
     /// Every "Try it" of the short path draws, and draws something other than

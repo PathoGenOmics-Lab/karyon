@@ -775,6 +775,10 @@ body {
   background: #0d0822;
 }
 
+[data-md-color-scheme] .md-typeset .k-plots > ul > li > p:first-child img.k-card {
+  background: transparent;
+}
+
 .md-typeset .k-plots > ul > li > p:not(:first-child) {
   padding: 0.7rem 0.85rem 0;
   font-size: 0.72rem;

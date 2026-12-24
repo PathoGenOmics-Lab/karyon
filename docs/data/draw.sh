@@ -59,7 +59,7 @@ draw signal reads.slow5
 # The same figures for the cards that link to those pages, drawn at the width
 # of a card. Cropped or shrunk from the page's own, a card showed half a gene
 # or letters too small to read. The rows of samples are left out of this list:
-# they fill a card at the page's width.
+# they fill a card at the page's width. The last two are the gallery's.
 card() {
   name="$1"; shift
   if [ "$kind" = pdf ]; then return; fi
@@ -77,3 +77,5 @@ card pairs rpoB genes.gff3 linkage.ld
 card time --frequencies lineages.tsv --phylodynamics reproduction.tsv --threshold 1
 card selection --selection fel.csv
 card signal reads.slow5
+card frames rpoB genes.gff3 --codons --orfs ref.fa
+card folded tree.nwk --traits samples.tsv --columns lineage --max-rows 14

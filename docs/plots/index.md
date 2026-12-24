@@ -10,8 +10,8 @@ Find the plot for the question you are asking of your data: start from what the
 data describes, or from the file you already have.
 { .k-lead }
 
-Every figure here is drawn by karyon in your browser, in this page's light or
-dark. On the pages they lead to, drag a figure along its genome, zoom it with
+Every figure here is drawn by karyon, in this page's light or dark. On the
+pages they lead to, drag a figure along its genome, zoom it with
 the buttons under it or a pinch, and hover a mark for what it holds.
 
 ## Browse by what you want to show
@@ -23,7 +23,7 @@ the buttons under it or a pinch, and hover a mark for what it holds.
     **[Signal and sequence](signal-sequence.md)**
     A value or a symbol at every position: depth, windowed statistics, methylation by strand, the reference bases, logos and per-base attribution.
 
--   [![Three transcription units over the ESX-1 genes of M. tuberculosis, each a bent arrow at its start site with a hairpin or a bar at its end, above the gene models they carry](../assets/figures/example-transcripts.svg){ width="880" height="217" loading="lazy" .k-wide }](annotation-coordinates.md)
+-   [![A gene with a ruler counting its codons and the open reading frames of the sequence under it](../assets/start/card-frames.svg){ .k-light .k-card width="400" height="243" loading="lazy" }![A gene with a ruler counting its codons and the open reading frames of the sequence under it](../assets/start/card-frames-dark.svg){ .k-dark .k-card width="400" height="243" loading="lazy" }](annotation-coordinates.md)
 
     **[Annotation and coordinates](annotation-coordinates.md)**
     Genes, transcription units and reading frames, with rulers in bases or codons and a key to the colours.
@@ -43,12 +43,12 @@ the buttons under it or a pinch, and hover a mark for what it holds.
     **[Comparisons and alignments](comparisons-alignments.md)**
     Two or more sequences compared: alignments, domain architectures, dotplots, synteny ribbons and gene neighbourhoods.
 
--   [![Four radial views of one outbreak tree: a circular time tree with country and depth rings, a fan with a collapsed clade, time radiating inwards, and a circular cladogram](../assets/figures/example-phylo-layouts.svg){ width="1400" height="1228" loading="lazy" }](phylogeny-clades.md)
+-   [![A tree with its clades folded to triangles, each named by a tip and the count of the rest, and a strip of lineages beside it](../assets/start/card-folded.svg){ .k-light .k-card width="400" height="310" loading="lazy" }![A tree with its clades folded to triangles, each named by a tip and the count of the rest, and a strip of lineages beside it](../assets/start/card-folded-dark.svg){ .k-dark .k-card width="400" height="310" loading="lazy" }](phylogeny-clades.md)
 
     **[Phylogeny and clades](phylogeny-clades.md)**
     Trees in every layout with their metadata, two trees face to face, spans painted onto clades, and a tree around a map.
 
--   [![An eight-panel synthetic atlas of tree geometries, ancestral states, selection on branches and at sites, a tanglegram, a population trajectory and lineage frequencies through time](../assets/figures/example-evolutionary-surveillance.svg){ width="1408" height="2093" loading="lazy" }](evolution-surveillance.md)
+-   [![Lineage frequencies stacked over the weeks, above an estimate of the reproduction number with its interval](../assets/start/card-time.svg){ .k-light .k-card width="400" height="342" loading="lazy" }![Lineage frequencies stacked over the weeks, above an estimate of the reproduction number with its interval](../assets/start/card-time-dark.svg){ .k-dark .k-card width="400" height="342" loading="lazy" }](evolution-surveillance.md)
 
     **[Evolution and surveillance](evolution-surveillance.md)**
     Results fitted upstream: ancestral states, selection on branches and at sites, population trajectories and lineage counts through time.
