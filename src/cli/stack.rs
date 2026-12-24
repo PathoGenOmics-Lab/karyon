@@ -3324,7 +3324,7 @@ fn spread_of(
     }
     if !spec.kind.genome_wide() {
         return Err(BuildError::Placeless(if invocation.tracks.len() == 1 {
-            crate::cli::args::ArgError::NoRegion
+            crate::cli::args::place_first(&spec, path)
         } else {
             crate::cli::args::ArgError::NotGenomeWide {
                 track: spec.kind.flag(),
@@ -15702,11 +15702,14 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         let alone = drawn_from("genes.bed", &[("genes.bed", genes)]).unwrap_err();
         assert!(matches!(
             alone,
-            BuildError::Placeless(crate::cli::args::ArgError::NoRegion)
+            BuildError::Placeless(crate::cli::args::ArgError::PlaceFirst { flag: None, .. })
         ));
-        assert_eq!(
-            alone.to_string(),
-            crate::cli::args::ArgError::NoRegion.to_string()
+        assert!(
+            alone.to_string().starts_with(
+                "genes.bed is drawn over a place, and the first argument is the place: karyon \
+                 chr1 genes.bed draws"
+            ),
+            "{alone}"
         );
         let table = "CHR\tBP\tP\n1\t100\t0.5\n";
         let beside = drawn_from(

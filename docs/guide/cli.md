@@ -1274,8 +1274,8 @@ karyon: the bases are blocks of colour at this width, too narrow for their lette
 The command line is checked before any file is opened:
 
 ```text
-$ karyon --features genes.gff3
-karyon: the first argument is the place, as in NC_000962.3:761,000-763,000, or a gene or a sequence drawn whole; --coverage, --copy-number, --windows, --manhattan and --heatmap tracks alone are drawn across the whole genome, and a figure of --tree, --msa, --snps, --logo, --tanglegram, --frequencies, --phylodynamics, --selection or --squiggle tracks goes without one
+$ karyon genes.gff3
+karyon: genes.gff3 is drawn over a place, and the first argument is the place: karyon chr1 genes.gff3 draws the whole of a sequence called chr1, chr1:1-20,000 a stretch of it, and a gene's name the gene
 
 $ karyon trait.assoc genes.gff3
 karyon: --features genes.gff3 is drawn over a place, and with none a figure is drawn across the whole genome, which --coverage, --copy-number, --windows, --manhattan and --heatmap tracks alone are: write the place first, as chr1 for a sequence drawn whole or chr1:1-2,000,000 for a stretch of it

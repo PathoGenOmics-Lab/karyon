@@ -10,6 +10,19 @@ file. Find yours below. The names and numbers will be your own.
 
 ## It cannot find the place
 
+**`is drawn over a place, and the first argument is the place`**
+{ #no-place }
+
+The line has the file and not where to look. Put a gene, a region or the name of
+a sequence before it:
+
+```bash
+karyon rpoB genes.gff3 -o rpoB.svg
+```
+
+If you do not know what your sequences are called, write any name. karyon
+answers with the ones the file has.
+
 **`no gene and no sequence is called rpoB`**
 { #no-gene }
 

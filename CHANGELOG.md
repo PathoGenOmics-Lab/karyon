@@ -1413,6 +1413,8 @@ list of what was added.
 
 ### Changed
 
+- A file named with no place, as `karyon genes.gff3`, is answered with the line
+  that draws it. It was answered with what every kind of track does without one.
 - A band of calls grows with the rows its key wraps onto, where they came out of
   its stems. At the width of a journal's column the stems had 17 pixels left.
 - The command line guide's grammar is four short rules, with the places, several

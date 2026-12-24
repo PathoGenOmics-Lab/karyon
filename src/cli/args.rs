@@ -257,6 +257,20 @@ pub enum ArgError {
         /// The file, as it was written.
         file: String,
     },
+    /// A file drawn over a place, and no place.
+    ///
+    /// `karyon genes.gff3` is what a first try looks like, and it was answered
+    /// with what every kind of track does without a place, and not with the
+    /// word its own line lacked.
+    PlaceFirst {
+        /// The flag that reads the file, as it was written, and none for a
+        /// file named on its own.
+        flag: Option<&'static str>,
+        /// The file, as it was written.
+        file: String,
+        /// Whether it is a sequence, which an alignment looks like by name.
+        sequence: bool,
+    },
     /// A track drawn over a place, in a figure that names none and whose
     /// other tracks would be drawn across the whole genome.
     ///
@@ -506,6 +520,29 @@ impl fmt::Display for ArgError {
                     across_genome(),
                     rest.join(", ")
                 )
+            }
+            ArgError::PlaceFirst {
+                flag,
+                file,
+                sequence,
+            } => {
+                let named = match flag {
+                    Some(flag) => format!("{flag} {file}"),
+                    None => file.clone(),
+                };
+                write!(
+                    f,
+                    "{file} is drawn over a place, and the first argument is the place: karyon \
+                     chr1 {named} draws the whole of a sequence called chr1, \
+                     chr1:1-20,000 a stretch of it, and a gene's name the gene"
+                )?;
+                if *sequence {
+                    write!(
+                        f,
+                        "; if it is an alignment, karyon --msa {file} draws it with no place"
+                    )?;
+                }
+                Ok(())
             }
             ArgError::PlacelessBigWig { file } => write!(
                 f,
@@ -4772,7 +4809,8 @@ fn circled(
 /// drawn over a place beside tracks that alone would be drawn across the
 /// genome, named, since that line is right but for it, and where it is of a
 /// kind drawn across a genome itself, with the option that keeps it over a
-/// place. Otherwise, what the first argument is.
+/// place. Then the first file of a kind drawn over a place, with the line that
+/// draws it. Otherwise, what the first argument is.
 fn placeless(tracks: &[TrackSpec]) -> ArgError {
     let file = |track: &TrackSpec| match &track.source {
         Some(Source::Path(path)) => Some(path.display().to_string()),
@@ -4808,7 +4846,20 @@ fn placeless(tracks: &[TrackSpec]) -> ArgError {
             file: file(track),
             tied: track.tied(),
         },
+        Some(track) if !track.kind.genome_wide() => match file(track) {
+            Some(file) => place_first(track, file),
+            None => ArgError::NoRegion,
+        },
         _ => ArgError::NoRegion,
+    }
+}
+
+/// What is said of `file`, read by `track`, where the line names no place.
+pub(crate) fn place_first(track: &TrackSpec, file: String) -> ArgError {
+    ArgError::PlaceFirst {
+        flag: (!track.guessed).then(|| track.kind.dashed()),
+        file,
+        sequence: track.kind == Kind::Sequence,
     }
 }
 
@@ -7593,7 +7644,10 @@ mod tests {
         assert_eq!(two.more, [Place::Named("katG".to_string())]);
         // No place at all, and a track that is drawn in one.
         let error = parse(&args("calls.vcf genes.gff3")).unwrap_err();
-        assert!(matches!(error, ArgError::NoRegion), "{error:?}");
+        assert!(
+            matches!(&error, ArgError::PlaceFirst { file, .. } if file == "calls.vcf"),
+            "{error:?}"
+        );
     }
 
     /// `--panel-columns` takes a whole number of columns for a line of
@@ -7659,6 +7713,26 @@ mod tests {
     fn a_missing_region_is_its_own_message() {
         let err = parse(&args("--features genes.gff3")).unwrap_err();
         assert!(err.to_string().contains("the first argument is the place"));
+    }
+
+    /// A file and nothing else is what a first try looks like. It is answered
+    /// with its own line and the word it lacked, in a command that parses.
+    #[test]
+    fn a_file_with_no_place_is_answered_with_the_line_that_draws_it() {
+        for (line, shown) in [
+            ("genes.gff3", "karyon chr1 genes.gff3"),
+            ("calls.vcf.gz", "karyon chr1 calls.vcf.gz"),
+            ("--features genes.gff3", "karyon chr1 --features genes.gff3"),
+            ("--tree t.nwk genes.gff3", "karyon chr1 genes.gff3"),
+            ("ref.fa", "karyon chr1 ref.fa"),
+        ] {
+            let said = parse(&args(line)).unwrap_err().to_string();
+            assert!(said.contains(&format!("{shown} draws")), "{line}: {said}");
+            draw(shown.strip_prefix("karyon ").unwrap());
+            let aligned = said.contains("karyon --msa ref.fa draws it with no place");
+            assert_eq!(aligned, line == "ref.fa", "{line}: {said}");
+        }
+        draw("--msa ref.fa");
     }
 
     /// A tree is not drawn in a window, and a command line of trees was made
@@ -7734,7 +7808,10 @@ mod tests {
             "--msa aln.fa --ideogram c.txt --axis",
         ] {
             assert!(
-                matches!(parse(&args(line)).unwrap_err(), ArgError::NoRegion),
+                matches!(
+                    parse(&args(line)).unwrap_err(),
+                    ArgError::PlaceFirst { flag: Some(_), .. }
+                ),
                 "{line}"
             );
         }
