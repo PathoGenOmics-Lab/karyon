@@ -18,55 +18,70 @@ karyon <PLACE> [FILE | TRACK FILE]... [OPTIONS]
 
 Four rules cover every command:
 
-1. **The place comes first.** A region, a gene or a whole sequence:
-    - a region is a locus string, 1-based and inclusive as samtools and IGV
-      write it, a sequence name, a colon and a span, with commas and
-      underscores in the numbers ignored, so `NC_000962.3:761,000-762,999` and
-      `NC_000962.3:761000-762999` are the same 2,000 bases;
-    - a gene is a name the figure's annotation gives, and the figure is that
-      gene with a tenth of its length either side, titled with its name;
-    - a sequence's name is the whole sequence, which `--circular` draws as a
-      circle; a name that ends as one position does, such as `ctg7:12`, is
-      the sequence a file names so, and one position no file names,
-      `chr1:18,350`, is answered with a span around it.
-
-    A figure made only of `--tree`, `--tanglegram` and `--snps` tracks takes no
-    place, since none of them is drawn in a window, and neither does a figure
-    across the whole genome: with no place, `--manhattan`, `--coverage`,
-    `--windows`, `--copy-number` and `--heatmap` files are drawn over every
-    sequence they name end to end, in the order chromosomes are counted, each
-    as long as the furthest any file reaches on it, or as a bigWig says, and
-    named under the tracks, as `karyon tumour.bedgraph tumour.cns --ploidy 2`.
-    A sequence a coverage file names no row on is a gap in its track, not a
-    depth of nought, and files that name one sequence draw it as though it were
-    the place written. Anything else needs a place, and one beside them is
-    refused by name: a FASTA, an annotation, calls. So does a scan read with
-    `--ld` or `--with-recombination`, or a signal with `--format values`, and
-    the option is what is named. A BAM or a CRAM, whose depth across a genome
-    is every read it holds, is refused with the `mosdepth --by` that counts it
-    in windows instead. A sequence drawn to the end of a file's rows, because
-    no file says how long it is, is said to stop there, unless the rows are
-    windows whose last is cut short of the others, which a table of windows
-    does only at a sequence's end.
-
-    Several places draw one panel each, one under the other, with the same
-    tracks over each, as `karyon rpoB katG inhA reads.bam genes.gff3
-    calls.vcf.gz`; `--panel-columns 2` lays them two to a row instead, in the
-    order they are written. A gene is titled with its name and a locus says
-    itself at the top right, the key is drawn once after them all, `--title`
-    goes over the whole figure, and a track with nothing in one place says so
-    there, as `no variants here`, where a figure of that place alone is
-    refused.
-2. **Each file, or each track flag and its file, starts a track.** A file
-   named on its own is the kind of track its name says, as the table below
-   has it; a flag in front chooses the kind, as `--pileup reads.bam`. Tracks
-   stack from top to bottom in the order you write them.
+1. **The place comes first**: a region, a gene or a whole sequence.
+2. **Each file, or each track flag and its file, starts a track.** A file named
+   on its own is the kind of track its name says, as the table below has it. A
+   flag in front chooses the kind, as `--pileup reads.bam`. Tracks stack from
+   top to bottom in the order you write them.
 3. **The options after a track describe that track**, up to the next one. Each
    is said once per track: a second `--label` for the same track is refused,
-   since it was almost always meant for the next one. A track given no
-   `--label` is called after its file.
+   since it was almost always meant for the next one.
 4. **Figure options** such as `--title` and `-o` belong to no track and can go
    anywhere on the line.
+
+### The place
+
+- **A region** is a sequence name, a colon and a span, counted from 1 with both
+  ends included, as samtools and IGV write it. Commas and underscores in the
+  numbers are ignored, so `NC_000962.3:761,000-762,999` and
+  `NC_000962.3:761000-762999` are the same 2,000 bases.
+- **A gene** is a name the figure's annotation gives. The figure is that gene
+  with a tenth of its length either side, titled with its name.
+- **A sequence's name** is the whole sequence, which `--circular` draws as a
+  circle. A name that ends as one position does, such as `ctg7:12`, is the
+  sequence a file names so. One position no file names, `chr1:18,350`, is
+  answered with a span around it.
+
+A sequence no file gives the length of is drawn to the end of its files' rows,
+and karyon says so. It says nothing where the rows are windows and the last is
+cut short of the others, which happens only at a sequence's end.
+
+### Several places
+
+Several places draw one panel each, one under the other, with the same tracks
+over each:
+
+```bash
+karyon rpoB katG inhA reads.bam genes.gff3 calls.vcf.gz -o genes.svg
+```
+
+- `--panel-columns 2` lays them two to a row, in the order they are written.
+- A gene is titled with its name, and a region says itself at the top right.
+- The key is drawn once after them all, and `--title` goes over the whole figure.
+- A track with nothing in one place says so there, as `no variants here`, where
+  a figure of that place alone is refused.
+
+### No place at all
+
+Three kinds of figure take none.
+
+- **Every sequence, end to end**, for `--manhattan`, `--coverage`, `--windows`,
+  `--copy-number` and `--heatmap` files, as `karyon tumour.bedgraph tumour.cns
+  --ploidy 2`. The sequences are in the order chromosomes are counted, each as
+  long as the furthest any file reaches on it, or as a bigWig says. A sequence a
+  coverage file names no row on is a gap in its track, not a depth of nought.
+- **A phylogeny or the variable sites of an alignment**, `--tree`,
+  `--tanglegram` and `--snps`, which are drawn in no window.
+- **A file that is its own place**: an alignment, a table over time, the sites
+  of a gene, a read's signal. [Track flags](#track-flags) has more on these.
+
+Anything else needs a place, and is refused by name without one: a FASTA, an
+annotation or calls beside a scan, a scan with `--ld` or `--with-recombination`,
+a signal with `--format values`. A BAM or a CRAM is too, since its depth across
+a genome is every read it holds; the message gives the `mosdepth --by` that
+counts it in windows instead.
+
+### What a file's name says
 
 | A file named | Is drawn as |
 |:--|:--|
@@ -89,41 +104,36 @@ Four rules cover every command:
 | `.slow5` | a read's signal (`--squiggle`) |
 | a name holding `genetic_map` | a recombination map (`--recombination`) |
 
-Any of these may end in `.gz`, except the four read through their index,
-which are read as they are written and not out of a `.gz`. A name that could
-be several things, `.tsv` or `.txt`, needs its track's flag, except the
-genetic maps HapMap and the imputation panels ship, whose names say what they
-are. So does a file whose ending says nothing karyon knows, as `.narrowPeak`
-or `.cov`: named on its own it is taken for a place, a gene or a sequence, and
-where no file of the figure names one so, the answer asks for its track as it
-does for a `.tsv`.
+Any of these may end in `.gz`, except the four read through their index, which
+are read as they are written.
 
-An option and its value may be written as two words or joined by `=`, as
-`--label depth` or `--label=depth`, and `-o fig.svg` as `-o=fig.svg`. A flag
-that takes no value, as `--no-axis` or `--circular`, is refused one after an
-`=`: `--no-axis takes no value, and was given "yes": write it alone`.
+A name that could be several things, `.tsv` or `.txt`, needs its track's flag.
+The genetic maps HapMap and the imputation panels ship are the exception, since
+their names say what they are. A file whose ending karyon does not know, as
+`.narrowPeak` or `.cov`, needs one too: named on its own it is taken for a
+place, and where no file names a gene or a sequence so, the answer asks for its
+track.
+
+An option and its value may be two words or joined by `=`, as `--label depth` or
+`--label=depth`. A flag that takes no value, as `--no-axis`, is refused one:
+`--no-axis takes no value, and was given "yes": write it alone`.
 
 ### Asking the program
 
-`karyon --help` fits on one screen: the grammar, every track by what it draws,
-and the figure options. `karyon help coverage`, or `--help` written after a
-track flag, prints one track's entry and only the options that track takes,
-with a link to its page here. A format's name, or a file's, as `karyon help
-hic` or `karyon help genes.gtf.gz`, prints the help on the track a file of
-that format is named on its own, after a line on standard error that names
-the track and the others that read one: `a .bcf named on its own is a
---variants track; --genotypes and --structural read one too`. A format karyon
-does not read, `karyon help cram`, `cool` or `mcool`, is said to be so on that
-line, with the command that writes the text a track reads, before that
-track's help. `karyon help all` prints everything, every track and every
-option in full. `karyon man`
-prints the same as a manual page, and `karyon completions bash`, `zsh` or
-`fish` a script that completes the flags, the words a flag takes and the names
-of files in that shell; [Installation](../getting-started/installation.md#tab-completion-and-the-manual-page)
-says where each one goes. A command is only ever the first word, so a gene or
-a sequence called `help`, `completions` or `man` is drawn when it is written
-after a file, as `karyon genes.gff3 man`. A flag typed wrong is answered with
-the one it was probably meant to be:
+| Write | To read |
+|:--|:--|
+| `karyon --help` | the grammar, every track by what it draws and the figure options, on one screen |
+| `karyon help coverage`, or `--help` after a track flag | one track and only the options it takes, with a link to its page here |
+| `karyon help hic`, `karyon help genes.gtf.gz` | the track a format or a file is drawn as, and the others that read one |
+| `karyon help cram`, `cool` or `mcool` | for a format karyon does not read, the command that writes one it does |
+| `karyon help all`, `karyon man` | everything, plain or as a manual page |
+| `karyon completions bash`, `zsh` or `fish` | a script that completes flags, their words and file names; [Installation](../getting-started/installation.md#tab-completion-and-the-manual-page) says where it goes |
+
+A command is only ever the first word, so a gene or a sequence called `help`,
+`completions` or `man` is drawn when it is written after a file, as
+`karyon genes.gff3 man`.
+
+A flag typed wrong is answered with the one it was probably meant to be:
 
 ```text
 $ karyon chr1:1-10 --coverge depth.bedgraph
@@ -135,7 +145,7 @@ is answered with how karyon says the same thing:
 
 ```text
 $ karyon rpoB --vcf calls.vcf.gz
-karyon: unknown flag --vcf; variant calls are --variants FILE, or the VCF named on its own, and --genotypes FILE draws each sample's calls, a row per sample
+karyon: unknown flag --vcf; variant calls are --variants FILE, or the VCF or BCF named on its own, and --genotypes FILE draws each sample's calls, a row per sample
 ```
 
 ### A worked example
@@ -264,47 +274,32 @@ A few things about track flags are worth knowing before they surprise you:
   takes**: reading frames from the FASTA `--sequence` takes, a logo from the
   alignment `--msa` takes. Either can sit under the track it was derived from,
   reading the same file.
-- **The ruler goes wherever something is measured against it.** It is added at
-  the bottom of any figure holding a track laid on the coordinates. `--axis`
-  puts it where the flag sits instead, and `--no-axis` leaves the automatic one
-  out. A phylogeny is not laid on the coordinates (its x is branch length), nor
-  is a panel of variable sites (its x is a site index) or an ideogram (its x is
-  the whole chromosome), so a figure of nothing but `--tree`, `--tanglegram`,
-  `--snps` and `--ideogram` gets no ruler. An ideogram is drawn over a place,
-  the chromosome it is of, and takes one where you write `--axis`; a figure of
-  phylogenies and variable sites alone is drawn over no place at all, so
-  `--axis` in one is refused, since it would measure nothing there, and a tree
-  carries a scale bar of its own branch lengths. A place written before such a
-  figure is left out, with a line on standard error saying so, and several
-  places, which would draw the same tree once each, are refused. A place with
-  no file after it is refused too, where it drew a bare ruler.
-- **`--codons` counts one gene.** Placed on a gene by its name, as `karyon
-  rpoB genes.gff3 ref.fa --codons`, it numbers that gene's CDS; over a place
-  written, as `NC_000962.3:761,081-761,200`, the CDS of the one gene that codes
-  there, read through the annotation's tabix index where it has one. Codon 1
-  is the start codon, at the right on the reverse strand, and a trailing
-  partial codon is left off with a note. The CDS has to be one unbroken
-  stretch, in one frame, from its start codon. A gene with no CDS row, two
-  genes in the place or transcripts that code different stretches are refused
-  with what to write instead; a CDS split by introns, one whose rows overlap
-  or meet out of frame, as a ribosomal slippage is written, and one that does
-  not begin on its start codon, by a phase of 1 or 2 or NCBI's `start_range`,
-  are refused saying why. A ruler over the wrong stretch names the wrong
-  residue at every codon and looks no different. A page that moves the window
-  keeps counting the gene of the place written.
-- **Some files are their own place.** An alignment, a table over time, a table
-  of the sites of a gene and a read's signal need no place named: the figure is
-  drawn over all of it, and its ruler counts columns, weeks, sites or samples
-  rather than bases, numbering them from 1 as the file does; `--axis` puts
-  that ruler where the flag sits, with a place written or without. A place
-  narrows it, as `week:10-30` or `site:50-200`. A table whose times have
-  fractions, as a skyline in decimal years has, is a continuous time: its
-  ruler and its tooltips write the times as the file does, to a thousandth,
-  from nought.
-- **A flag takes the next word as its file or its value, unless the word is
-  one of karyon's own flags.** A forgotten path or value is refused naming
-  the flag that came in its place, rather than read as a file called
-  `--label` or a label reading `--no-axis`:
+- **The ruler goes wherever something is measured against it**: at the bottom of
+  any figure holding a track laid on the coordinates. `--axis` puts it where the
+  flag sits instead, and `--no-axis` leaves it out. A phylogeny, a panel of
+  variable sites and an ideogram are not laid on the coordinates, so a figure of
+  nothing else gets no ruler. An ideogram takes one where you write `--axis`; the
+  other two refuse it, since it would measure nothing there.
+- **A place beside a phylogeny is left out**, with a line on standard error
+  saying so, and several places, which would draw the same tree once each, are
+  refused. So is a place with no file after it.
+- **`--codons` counts one gene.** Placed on a gene by its name, as `karyon rpoB
+  genes.gff3 ref.fa --codons`, it numbers that gene's CDS; over a region, the CDS
+  of the one gene that codes there. Codon 1 is the start codon, at the right on
+  the reverse strand, and a trailing partial codon is left off with a note.
+- **`--codons` refuses what it cannot count**, saying why and what to write
+  instead: a gene with no CDS, two genes in the place, transcripts that code
+  different stretches, a CDS split by introns or by a frameshift, or one that
+  does not begin on its start codon. A ruler over the wrong stretch names the
+  wrong residue at every codon and looks no different.
+- **Some files are their own place.** An alignment, a table over time, the sites
+  of a gene and a read's signal are drawn whole, and the ruler counts columns,
+  weeks, sites or samples from 1. A place narrows it, as `week:10-30` or
+  `site:50-200`. Times with fractions, as a skyline in decimal years has, are a
+  continuous time, written as the file writes them.
+- **A flag takes the next word as its file or its value, unless the word is one
+  of karyon's own flags.** A forgotten path is refused naming the flag that came
+  in its place, rather than read as a file called `--label`:
 
     ```text
     $ karyon NC_000962.3:761,000-763,000 --coverage --label depth
@@ -324,7 +319,7 @@ takes.
 
 | Option | Takes | Applies to | When left out |
 |:--|:--|:--|:--|
-| `--label <TEXT>` | any text; a scan is titled under it by its table's header already, `-log10 p` for p-values and REGENIE's `LOG10P` or the value column's own name, as `FST`, and a name the same as that title is written once | every track, `--axis` and `--codons` included | no name in the gutter; the gene's name for `--codons` |
+| `--label <TEXT>` | any text; a scan is titled under it by its table's header already, `-log10 p` for p-values and REGENIE's `LOG10P` or the value column's own name, as `FST`, and a name the same as that title is written once | every track, `--axis` and `--codons` included | the name of its file, without its ending; the gene's name for `--codons` |
 | `--against <FILE>` | a Newick file, or `-` | `--tanglegram` | required |
 | `--with-sequence <FILE>` | a FASTA or 2bit file, or `-` for a FASTA | `--dynseq`, `--pileup` | required by `--dynseq`; a pileup reads against the figure's `--sequence`, and with neither draws every read agreeing |
 | `--with-tree <FILE>` | a Newick file, or `-` | `--clades`, `--msa`, `--snps`, `--matrix`, `--heatmap`, `--genotypes`, `--domains` | required by `--clades`; for the others the rows stay in the order of their file, and with it they take the order of its tips and the tree is drawn beside them |
@@ -568,12 +563,13 @@ The column comes first, then each value and its colour, joined by commas, and
 the flag again for more values or another column. A colour is `#` and six hex
 digits, and quoting the whole word keeps a shell from reading the `#`. Each
 pair ends at its colour, so a value may hold a colon, or a comma with no colon
-before it, as in `'country=Korea, Rep.:#aa0000'`. A value not named keeps the
-palette. The colours are the figure's: every sheet of it that has the column
-paints those values so, in its strips, in the key and along the branches
-`--color-by` colours by the column, drawn as a strip or not. Two values given
-one colour, or one given the colour the palette deals another, are drawn in
-shapes as well, and a tree names the two and the colour under it.
+before it, as in `'country=Korea, Rep.:#aa0000'`.
+
+A value not named keeps the palette. The colours are the figure's: every sheet
+that has the column paints those values so, in its strips, in the key and along
+the branches `--color-by` colours. Two values given one colour, or one given the
+colour the palette deals another, are drawn in shapes as well, and a tree names
+the two and the colour under it.
 
 A colour that would paint nothing is refused rather than passed over: a
 `--colors` with no `--traits` anywhere, a column no sheet has, a column of
@@ -801,15 +797,12 @@ karyon NC_000962.3 --circular genes.gff3 calls.vcf.gz \
 | `--axis` | the ruler, where it is written; `--no-axis` leaves it out |
 
 - **One whole sequence.** Named, as `NC_000962.3`, it is as long as a FASTA, a
-  BAM's header, a VCF's `##contig` or a GFF3's `##sequence-region` says. A
-  sequence no file gives the length of is refused rather than closed where its
-  last row happens to end, and so is one that two files give different
-  lengths, naming each file and its length, rather than closed at whichever
-  was written first, and so is a gene, which is part of one. A span written
-  from base 1, as `NC_000962.3:1-4,411,532`, is the whole of a sequence that
-  long, refused where any file says it is another length, which is read from
-  the files' headers and indexes alone, and any other span is part of one.
-  Several places are left for a command each.
+  BAM's header, a VCF's `##contig` or a GFF3's `##sequence-region` says. A span
+  written from base 1, as `NC_000962.3:1-4,411,532`, is the whole of a sequence
+  that long.
+- **What is not one is refused**, rather than closed in the wrong place: a
+  sequence no file gives the length of, one that two files give different
+  lengths, a gene, any other span, and several places.
 - **Named in the key and on hover.** Each ring is called after its file, or
   its `--label`, and a ring of annotation after what it holds: `genes`, or the
   one kind it holds, as `repeat_region`, where the annotation says; a BED,
@@ -898,11 +891,11 @@ since a page has nowhere to hover.
 
 The text is set in Liberation Sans and Liberation Sans Bold for words and
 Liberation Mono for coordinates and sequence, rather than in the Inter and
-JetBrains Mono the SVG asks for, and each face the figure uses is embedded in
-the file, as a subset of the letters it draws. Liberation is drawn to the
-widths of Helvetica, Arial and Courier, so every reader draws the same letters
-in the same places, and the font check of a journal's preflight finds every
-font embedded: `pdffonts rpoB.pdf` shows `yes` under `emb` and `sub` for each.
+JetBrains Mono the SVG asks for. Each face the figure uses is embedded in the
+file, as a subset of the letters it draws, so every reader draws the same
+letters in the same places, and a journal's preflight finds every font embedded:
+`pdffonts rpoB.pdf` shows `yes` under `emb` and `sub` for each.
+
 The text stays text, to be searched and copied. A character none of those faces
 has, such as a sample name in Chinese or Arabic, is drawn as a question mark,
 and the command says which on standard error; the figure is still written.
@@ -1040,15 +1033,22 @@ karyon: calls.vcf.gz.tbi is an index, and karyon reads it from beside the file i
 ### Binary formats { #binary-files }
 
 A BAM is read by `--coverage`, which draws the depth of its reads, and by
-`--pileup` and `--split-reads`, which draw the reads. The index beside it says
-which blocks hold the reads over the region, so a figure of one gene reads
-that gene's blocks and no more; without one the file is read from its start.
-It is looked for where samtools looks for it, a `.csi` before a `.bai`:
-`reads.bam.csi`, `reads.csi`, `reads.bam.bai`, then `reads.bai`. `samtools
-index -c` writes the `.csi`, which a sequence longer than 536,870,912 bases
-needs, and a BAM with both is read through the one samtools reads. Depth is counted as `samtools depth -a`
-counts it: every base, with reads that are unmapped, secondary, failing
-quality checks or duplicates left out, and a deletion not counted as covered.
+`--pileup` and `--split-reads`, which draw the reads. Depth is counted as
+`samtools depth -a` counts it: every base, with reads that are unmapped,
+secondary, failing quality checks or duplicates left out, and a deletion not
+counted as covered.
+
+The index beside it says which blocks hold the reads over the region, so a
+figure of one gene reads that gene's blocks and no more. Without one the file is
+read from its start.
+
+- It is looked for where samtools looks for it: `reads.bam.csi`, `reads.csi`,
+  `reads.bam.bai`, then `reads.bai`.
+- `samtools index -c` writes the `.csi`, which a sequence longer than
+  536,870,912 bases needs.
+- An index older than its BAM is read, as samtools reads it, with a line on
+  standard error saying so, since a BAM written again after it may be missing
+  reads.
 
 ```bash
 karyon NC_000962.3:761,000-763,000 --coverage aln.bam --pileup aln.bam -o rpoB.svg
@@ -1069,19 +1069,17 @@ karyon geneA genes.bb --sequence genome.2bit -o geneA.svg
 karyon chr2 signal.bw -o chr2.svg
 ```
 
-Drawn over many bases to a pixel, a bigWig is read from the zoom level of
-which a pixel holds two bins or more, the coarsest such, rather than from its
-values as written: a chromosome 900 pixels wide is a few thousand bins of the
-summary the file keeps for that scale, where its values as written may be
-millions of spans. Each bin is drawn with what `--aggregate` takes of a pixel,
-its most, its least or its mean, and without it with its least and its most,
-the profile and the top of its pale wash, with the bases no value covers counted as
-nought, so the figure is the one the values as written would draw, but for a
-bin that straddles two columns and is drawn in both: a peak may come out a
-column wider than it is. Its scale runs to the most of the values under the
-window, as theirs does, whichever of the three draws the columns. A whole
-chromosome of 4.7 million spans draws that way in a hundredth of a second and
-4 MB. A bigWig written without zoom levels is read as written at any scale.
+Drawn over many bases to a pixel, a bigWig is read from the summary it keeps for
+that scale rather than from its values as written: the coarsest zoom level of
+which a pixel holds two bins or more. A whole chromosome of 4.7 million spans
+draws that way in a hundredth of a second and 4 MB.
+
+Each bin is drawn with what `--aggregate` takes of a pixel, its most, its least
+or its mean, and without it with its least and its most. Bases no value covers
+count as nought, and the scale runs to the most of the values under the window.
+So the figure is the one the values as written would draw, but for a bin that
+straddles two columns and is drawn in both: a peak may come out a column wider
+than it is. A bigWig without zoom levels is read as written at any scale.
 
 kent's tools index only the sequences that hold data, so a bigWig or a bigBed
 written against a whole genome's lengths may name a few of its sequences. Over
@@ -1104,19 +1102,18 @@ from the zoom level of which a pixel of the whole genome holds two bins; after
 `--dynseq` it needs a place.
 
 A BCF is read by `--variants`, `--genotypes` and `--structural` as the VCF
-`bcftools view` prints for it, so each draws from a BCF the figure it draws
-from the same calls as VCF, byte for byte, and a `.bcf` named on its own is its
-calls. The `.csi` that `bcftools index` writes beside it, `calls.bcf.csi` or
-`calls.csi`, says which blocks hold the records over the region, so a figure of
-one gene out of a whole chromosome's calls reads those blocks and no more for
-`--variants` and `--genotypes`; without one, every record is read and those
-over the region kept. `--structural` reads every record with an index or
-without, as it reads a VCF, since an arc is drawn from the lower of its two
-breakends, which lies outside a window the arc crosses. `--variants` and
-`--structural` read each record's site and pass its samples' columns by
-undecoded, which are most of a cohort's file, and `--genotypes` reads each
-sample's `GT` and nothing else of them. A cohort's BCF named on its own says
-how many samples `--genotypes` would draw, from the names its header gives:
+`bcftools view` prints for it, so each draws the same figure from either, byte
+for byte. A `.bcf` named on its own is its calls.
+
+The `.csi` that `bcftools index` writes beside it, `calls.bcf.csi` or
+`calls.csi`, says which blocks hold the records over the region, so
+`--variants` and `--genotypes` read those blocks and no more. Without one, every
+record is read and those over the region kept. `--structural` always reads every
+record, since an arc is drawn from the lower of its two breakends, which may lie
+outside the window the arc crosses.
+
+A cohort's BCF named on its own says how many samples `--genotypes` would draw,
+from the names its header gives:
 
 ```bash
 bcftools index calls.bcf           # writes calls.bcf.csi beside it
@@ -1164,20 +1161,19 @@ karyon chr1:20,000,001-22,000,000 --pairs contacts.hic --resolution 5000 --log -
 karyon: contacts.hic is drawn at 10,000-base bins, the finest of its 11 resolutions that keeps the window to 250 bins; --resolution 5000 draws finer
 ```
 
-Over a chromosome of 248,956,422 bases simulated at 5 kb, 7.6 million cells
-zoomed out by hictk to eleven resolutions in a `.hic` of 49 MB, that window of
-2 Mb reads 0.5 MB of the file, one block, and draws its 11,370 cells in 0.02 s
-and 7 MB; the whole chromosome, `karyon chr1 contacts.hic`, is drawn at 1 Mb
-in 0.04 s and 12 MB, and the window at 5 kb in 0.04 s and 9 MB. The counts are
-the raw ones, as hictk prints them with no `--balance`, and the normalisations
-a file may carry are not read. A `.hic` keeps only the cells that hold a
-count, and a cell it does not list is left as the page rather than drawn in
-the pale end of the key, which is a cell listed at nought; the triangle is as
-deep as the farthest cell listed in the window, so a map of contacts no more
-than 200 kb apart ends 200 kb from the diagonal in a jagged edge. `--axis`
-written before the file lays the ruler along the diagonal. Version 9 is read,
-the version hictk writes; an older file is refused by its version, with the
-two `hictk convert` commands, through a `.mcool`, that write it as version 9.
+Only the blocks over the window are read. On a map of 7.6 million cells at
+eleven resolutions, 49 MB, that window of 2 Mb reads 0.5 MB and draws its 11,370
+cells in 0.02 s, and the whole chromosome is drawn at 1 Mb in 0.04 s.
+
+- **The counts are the raw ones**, as hictk prints them with no `--balance`. The
+  normalisations a file may carry are not read.
+- **A cell it does not list is left as the page**, rather than drawn in the
+  pale end of the key, which is a cell listed at nought. The triangle is as deep
+  as the farthest cell listed, so a map of contacts no more than 200 kb apart
+  ends 200 kb from the diagonal in a jagged edge.
+- **`--axis` before the file** lays the ruler along the diagonal.
+- **Version 9 is read**, the version hictk writes. An older file is refused by its
+  version, with the two `hictk convert` commands that write it as version 9.
 
 The `.cool` and `.mcool` that cooler writes are HDF5 and are not read, for the
 reasons [File formats](formats.md#pairs-of-positions) gives; each comes in as
@@ -1247,13 +1243,14 @@ and exits with status 1. Success exits with 0, and so do `--help` and
 
 A figure drawn with something its reader should know is still drawn and still
 exits with 0, and the something goes to standard error, after `karyon:` too:
-a sequence no file gives the length of, drawn only as far as its rows reach; a
-BAM named on its own over a window of reads, drawn as its depth; an index
-beside a file that was not read, with why and the command that writes it
-again, [as above](#tabix); and bases too narrow for their letters, with the
-`--width` that would letter them. Each is said once, however many panels of a
-figure of several places it is true of, and the `--width` said is the one that
-letters the bases of every panel:
+
+- a sequence no file gives the length of, drawn only as far as its rows reach;
+- a BAM named on its own over a window of reads, drawn as its depth;
+- an index older than its file, or one that was not read, with why and the
+  command that writes it again, [as above](#tabix);
+- bases too narrow for their letters, with the `--width` that would letter them.
+
+Each is said once, however many panels it is true of:
 
 ```text
 $ karyon NC_000962.3:761,100-761,500 aln.bam H37Rv.fa -o reads.svg

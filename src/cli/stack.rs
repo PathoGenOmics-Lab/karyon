@@ -4177,7 +4177,7 @@ fn survey<'a>(
             found.reaches.push(Reach::Read(
                 reached_by(spec.kind, &text, &aliases),
                 called(source),
-                ends_short(spec.kind, &text, &aliases),
+                ends_short(told(spec, &text), &text, &aliases),
             ));
         }
     }
@@ -4266,7 +4266,7 @@ fn located(
                 Ok(text) => (
                     reached_by(spec.kind, &text, &aliases),
                     called(source),
-                    ends_short(spec.kind, &text, &aliases),
+                    ends_short(told(spec, &text), &text, &aliases),
                 ),
                 Err(_) => continue,
             },
@@ -4324,6 +4324,16 @@ fn reached_by(kind: Kind, text: &str, aliases: &[&str]) -> Option<u64> {
             }
         })
         .max()
+}
+
+/// The track a file is drawn as once it has been read: the one its flag or its
+/// name says, or the one [`refine`] tells from what it holds, a `.bed` of
+/// depths being a bedGraph by another name.
+fn told(spec: &TrackSpec, text: &str) -> Kind {
+    if !spec.guessed {
+        return spec.kind;
+    }
+    refine(spec.kind, text).unwrap_or(spec.kind)
 }
 
 /// Whether the rows of a table of windows end in a window cut short of the
@@ -7303,7 +7313,9 @@ fn opened_bam<F: Files + ?Sized>(
 /// index -c` writes the first, for a sequence longer than a BAI has room for,
 /// and samtools reads it before a `.bai` beside it, so a BAM with both is read
 /// through the index samtools reads. Either one, damaged, is refused, as
-/// samtools refuses it.
+/// samtools refuses it, and one older than its BAM is read with a note, as
+/// samtools warns of it: a BAM is too large to read whole for a file that was
+/// only copied, and one written again since draws the wrong depth from it.
 fn bam_window<F: Files + ?Sized>(
     files: &mut F,
     source: &Source,
@@ -7312,20 +7324,34 @@ fn bam_window<F: Files + ?Sized>(
     let Some(file) = opened_bam(files, source)? else {
         return Ok(None);
     };
-    let index = match files.beside(source, ".csi")? {
-        Some(found) => match read::index::parse(&found.bytes).map_err(unreadable)? {
-            index if index.kind() == read::index::Kind::Csi => Some(index),
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{} is not the CSI samtools index -c writes", found.name),
-                ))
+    // `-c` is what has samtools write a `.csi` again rather than a `.bai`.
+    let (found, again) = match files.beside(source, ".csi")? {
+        Some(found) => (Some(found), "-c "),
+        None => (files.beside(source, ".bai")?, ""),
+    };
+    if let Some(index) = found.as_ref().filter(|index| index.older) {
+        let bam = called(source);
+        files.note(&format!(
+            "{} is older than {bam}, and the reads are found through it, so if {bam} was \
+             written again since, some are missing here; samtools index {again}{bam} writes \
+             the index again",
+            index.name
+        ));
+    }
+    let index = match found {
+        Some(found) if !again.is_empty() => {
+            match read::index::parse(&found.bytes).map_err(unreadable)? {
+                index if index.kind() == read::index::Kind::Csi => Some(index),
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("{} is not the CSI samtools index -c writes", found.name),
+                    ))
+                }
             }
-        },
-        None => match files.beside(source, ".bai")? {
-            Some(found) => Some(read::bam::index(&found.bytes).map_err(unreadable)?),
-            None => None,
-        },
+        }
+        Some(found) => Some(read::bam::index(&found.bytes).map_err(unreadable)?),
+        None => None,
     };
     read::bam::window(file, index.as_ref(), region)
         .map(Some)
@@ -14247,6 +14273,12 @@ chr2\t300\t.\tA\tG\t.\t.\t.
             let (_, notes) = drawn_noting(line, &held);
             assert!(notes.is_empty(), "{line}: {notes:?}");
         }
+        // Whatever the file is called: mosdepth's depth in windows is a `.bed`,
+        // and was told it stopped short where a bedGraph of the same rows was
+        // not.
+        let held = [("w.regions.bed", windows.as_str())];
+        let (_, notes) = drawn_noting("NC_1 w.regions.bed", &held);
+        assert!(notes.is_empty(), "{notes:?}");
         // Runs of one depth have no one width, and a short last run is no end.
         let runs = "NC_1\t0\t120\t5\nNC_1\t120\t130\t9\nNC_1\t130\t400\t5\nNC_1\t400\t410\t2\n";
         let (_, notes) = drawn_noting("NC_1 runs.bedgraph", &[("runs.bedgraph", runs)]);
@@ -18661,6 +18693,32 @@ chr1\t700\t.\tG\tA\t.\t.\t.\tGT\t1/1\t0/0\t0/1\t0/0
         );
         fs::remove_file(format!("{}.tbi", paths[1])).unwrap();
         assert_eq!(watched(&line).0, drawn);
+    }
+
+    /// A BAM's index older than the BAM is read, as samtools reads it, and
+    /// said to be older: it was read in silence, and a BAM written again over
+    /// an old index can be drawn with a depth that is not its own. Said once
+    /// for two tracks of one BAM, and not of an index as new as its BAM.
+    #[cfg(unix)]
+    #[test]
+    fn a_bam_index_older_than_its_bam_is_said_to_be() {
+        let dir = Scratch::new("bam-older");
+        let bam = dir.write("tiny.bam", &crate::read::bam::fixture::BAM);
+        let bai = dir.write("tiny.bam.bai", &crate::read::bam::fixture::BAI);
+        let line = format!("chr1:10-35 --coverage {bam} --pileup {bam}");
+        let (drawn, _, notes) = watched(&line);
+        assert!(notes.is_empty(), "{notes:?}");
+        made_older(std::slice::from_ref(&bai));
+        let (again, _, notes) = watched(&line);
+        assert_eq!(again, drawn);
+        assert_eq!(
+            notes,
+            [format!(
+                "{bai} is older than {bam}, and the reads are found through it, so if {bam} was \
+                 written again since, some are missing here; samtools index {bam} writes the \
+                 index again"
+            )]
+        );
     }
 
     /// Dates each index in `paths` to the year 2000, older than the file
