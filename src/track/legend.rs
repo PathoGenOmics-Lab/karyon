@@ -406,6 +406,67 @@ impl Legend {
         rows
     }
 
+    /// Where each step of a scale goes, as a line and how far along it, in the
+    /// `width` a scale is given.
+    ///
+    /// A scale wider than its row has the row to itself and goes on to a
+    /// second line under its first step, or from the left edge where a step
+    /// does not fit there. Drawn on past the edge, a figure the width of a
+    /// journal's column lost the last classes of its colours.
+    fn step_places(
+        &self,
+        label: &str,
+        steps: &[(String, String)],
+        width: f64,
+        font: f64,
+    ) -> Vec<(usize, f64)> {
+        let start = text_width(label, font) + 5.0;
+        let needed = |values: &str| self.swatch + 3.0 + text_width(values, font);
+        let widest = steps
+            .iter()
+            .map(|(_, values)| needed(values))
+            .fold(0.0, f64::max);
+        let indent = if start + widest <= width { start } else { 0.0 };
+        let (mut line, mut x) = (0, start);
+        steps
+            .iter()
+            .map(|(_, values)| {
+                let needed = needed(values);
+                // A hair over, since a row is handed exactly what it adds to.
+                if x > indent && x + needed > width + 1e-6 {
+                    line += 1;
+                    x = indent;
+                }
+                let place = (line, x);
+                x += needed + 5.0;
+                place
+            })
+            .collect()
+    }
+
+    /// Whether a ramp is written on two lines, its name over its colours,
+    /// because the row is too narrow for both. On one it ran past the edge of
+    /// the image, and what the far end of the scale stood for was lost.
+    fn ramp_stands(&self, item: &LegendItem, width: f64, font: f64) -> bool {
+        matches!(item, LegendItem::Ramp { label, .. } if !label.is_empty())
+            && self.item_width(item, font) > width + 1e-6
+    }
+
+    /// How many lines each row takes: one, but for a scale too wide for it.
+    fn lines(&self, row: &[(f64, usize)], width: f64, font: f64) -> usize {
+        row.iter()
+            .map(|&(offset, index)| match &self.items[index] {
+                LegendItem::Steps { label, steps, .. } => self
+                    .step_places(label, steps, width - offset, font)
+                    .last()
+                    .map_or(1, |(line, _)| line + 1),
+                item if self.ramp_stands(item, width - offset, font) => 2,
+                _ => 1,
+            })
+            .max()
+            .unwrap_or(1)
+    }
+
     /// How tall the legend is at this width.
     pub fn height(&self, width: f64, theme: &Theme) -> f64 {
         if self.items.is_empty() {
@@ -413,7 +474,9 @@ impl Legend {
         }
         let font = theme.font_size - 1.0;
         let row = self.swatch.max(font) + 6.0;
-        self.rows(width, font).len() as f64 * row
+        let rows = self.rows(width, font);
+        let lines: usize = rows.iter().map(|row| self.lines(row, width, font)).sum();
+        lines as f64 * row
     }
 
     /// Draws one swatch as `marker`, its left edge at `x` and its middle at
@@ -507,15 +570,19 @@ impl Legend {
         let font = theme.font_size - 1.0;
         let row_height = self.swatch.max(font) + 6.0;
 
-        for (row, entries) in self.rows(width, font).iter().enumerate() {
-            let top = y + row as f64 * row_height;
+        let mut line = 0;
+        for entries in &self.rows(width, font) {
+            let top = y + line as f64 * row_height;
+            let lines = self.lines(entries, width, font);
+            line += lines;
             let middle = top + row_height / 2.0;
             let baseline = middle + font * 0.35;
             // A key drawn in a band keeps the shaded stretches' edges off
             // its words, from its first item to the end of its last.
             if let Some(&(offset, index)) = entries.last() {
                 let reach = offset + self.item_width(&self.items[index], font);
-                svg.keep_clear(x, top, reach, row_height);
+                let reach = if lines > 1 { reach.min(width) } else { reach };
+                svg.keep_clear(x, top, reach, lines as f64 * row_height);
             }
             for (offset, index) in entries {
                 let at = x + offset;
@@ -557,9 +624,28 @@ impl Legend {
                         high,
                         through,
                     } => {
-                        let mut cursor = at;
-                        svg.text(cursor, baseline, label, &theme.muted, font, Anchor::Start);
-                        cursor += text_width(label, font) + 5.0;
+                        let room = width - offset;
+                        let stands = self.ramp_stands(&self.items[*index], room, font);
+                        // A name longer than the row is cut to it, and whole
+                        // in a tooltip, as a key's is.
+                        let shown = if stands {
+                            fit_text(label, room, font)
+                        } else {
+                            label.clone()
+                        };
+                        if shown != *label {
+                            svg.begin_titled(label);
+                        }
+                        svg.text(at, baseline, &shown, &theme.muted, font, Anchor::Start);
+                        if shown != *label {
+                            svg.end_group();
+                        }
+                        let (mut cursor, down) = if stands {
+                            (at, row_height)
+                        } else {
+                            (at + text_width(label, font) + 5.0, 0.0)
+                        };
+                        let (middle, baseline) = (middle + down, baseline + down);
                         svg.text(cursor, baseline, low, &theme.muted, font, Anchor::Start);
                         cursor += text_width(low, font) + 3.0;
                         let top = middle - self.swatch / 2.0;
@@ -597,17 +683,24 @@ impl Legend {
                         marker,
                     } => {
                         svg.text(at, baseline, label, &theme.muted, font, Anchor::Start);
-                        let mut cursor = at + text_width(label, font) + 5.0;
+                        let places = self.step_places(label, steps, width - offset, font);
                         // Each step its own tooltip, as a key is, with its
                         // colour named: the name is the scale's, and the
                         // values are the step's.
-                        for (color, values) in steps {
+                        for ((color, values), (line, along)) in steps.iter().zip(places) {
+                            let down = line as f64 * row_height;
+                            let left = at + along;
                             svg.begin_titled(&format!("{label} {values}, colour {color}"));
-                            self.mark(svg, *marker, (cursor, middle), color, theme);
-                            cursor += self.swatch + 3.0;
-                            svg.text(cursor, baseline, values, &theme.muted, font, Anchor::Start);
+                            self.mark(svg, *marker, (left, middle + down), color, theme);
+                            svg.text(
+                                left + self.swatch + 3.0,
+                                baseline + down,
+                                values,
+                                &theme.muted,
+                                font,
+                                Anchor::Start,
+                            );
                             svg.end_group();
-                            cursor += text_width(values, font) + 5.0;
                         }
                     }
                 }
@@ -859,6 +952,90 @@ mod tests {
             + text_width("≥ 0.5", font);
         assert!((steps.widest(font) - wide).abs() < 1e-9);
         assert_eq!(steps.rows(wide, font).len(), 1);
+    }
+
+    /// A scale of more classes than its row holds goes on to another line, at
+    /// every width a figure can be, and the legend is as tall as its lines.
+    #[test]
+    fn a_scale_too_wide_for_its_row_goes_on_to_another_line() {
+        let theme = Theme::light();
+        let font = theme.font_size - 1.0;
+        let names = [
+            "< 0.2",
+            "0.2\u{2013}0.4",
+            "0.4\u{2013}0.6",
+            "0.6\u{2013}0.8",
+            "\u{2265} 0.8",
+        ];
+        let legend = Legend::new()
+            .steps(
+                "r\u{b2} with rs1",
+                names.map(|name| ("#357ebd", name)),
+                Marker::Dot,
+            )
+            .key("after it", "#000000");
+        let one = Legend::new()
+            .key("after it", "#000000")
+            .height(900.0, &theme);
+        for width in [90.0, 140.0, 200.0, 260.0, 336.0, 900.0] {
+            let height = legend.height(width, &theme);
+            let mut svg = SvgWriter::new();
+            legend.draw(&mut svg, 0.0, 0.0, width, &theme);
+            let body = svg.finish(900.0, height, "#ffffff", "Arial");
+            let mut lowest = 0.0f64;
+            for name in names.iter().chain([&"after it"]) {
+                let end = body
+                    .find(&format!(">{}</text>", escape(name)))
+                    .unwrap_or_else(|| panic!("no {name} at {width}"));
+                let tag = &body[body[..end].rfind("<text").unwrap()..end];
+                let number = |key: &str| -> f64 {
+                    let at = tag.find(key).unwrap() + key.len();
+                    tag[at..at + tag[at..].find('"').unwrap()].parse().unwrap()
+                };
+                assert!(
+                    number(" x=\"") + text_width(name, font) <= width + 0.01,
+                    "{name} runs past {width}: {tag}"
+                );
+                lowest = lowest.max(number(" y=\""));
+            }
+            assert!(lowest < height && lowest > height - one, "{width}");
+        }
+        assert_eq!(legend.height(900.0, &theme), one);
+        assert!(legend.height(200.0, &theme) >= 3.0 * one);
+    }
+
+    /// A ramp its row has no room for is written on two lines, its name over
+    /// its colours, so both ends of the scale are on the figure.
+    #[test]
+    fn a_ramp_too_wide_for_its_row_puts_its_name_above_its_colours() {
+        let theme = Theme::light();
+        let name = "alternate copies among a pixel's calls";
+        let legend = Legend::new().ramp(name, "#ffffff", "#000000", "some", "all");
+        let one = legend.height(900.0, &theme);
+        assert_eq!(legend.height(200.0, &theme), 2.0 * one);
+        for (width, cut) in [(900.0, false), (240.0, false), (130.0, true)] {
+            let mut svg = SvgWriter::new();
+            legend.draw(&mut svg, 0.0, 0.0, width, &theme);
+            let body = svg.finish(900.0, 40.0, "#ffffff", "Arial");
+            let end = body.find(">all</text>").unwrap();
+            let tag = &body[body[..end].rfind("<text").unwrap()..end];
+            let x: f64 = tag[tag.find(" x=\"").unwrap() + 4..]
+                .split('"')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(
+                x + text_width("all", theme.font_size - 1.0) <= width,
+                "{tag}"
+            );
+            // Cut only where it has to be, and then whole in a tooltip.
+            assert_eq!(
+                body.contains("<title>alternate copies"),
+                cut,
+                "{width}: {body}"
+            );
+        }
     }
 
     /// A ring is keyed as a ring: an edge in the colour round a disc of the

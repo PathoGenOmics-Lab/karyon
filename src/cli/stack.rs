@@ -1519,6 +1519,33 @@ fn note_widened(invocation: &Invocation, drawn: f64, files: &mut dyn Files) {
     }
 }
 
+/// The least width a figure's data is drawn across before the reader is told
+/// that what stands beside it has taken the rest, in pixels.
+const CRAMPED: f64 = 90.0;
+
+/// Says where the names, the tree and the strips beside the rows leave the
+/// data hardly any width, and the width that gives it some: forty samples'
+/// genotypes beside a tree and four strips, at the width of a journal's
+/// column, were drawn in 18 pixels of it, and nothing said so.
+fn note_cramped(invocation: &Invocation, figure: &Figure, files: &mut dyn Files) {
+    if !figure.measures_coordinates() {
+        return;
+    }
+    let data = figure.px_per_bp() * figure.region().len() as f64;
+    // A figure too narrow for its own margins has been said to be.
+    let drawn = figure.dimensions().0;
+    if data >= CRAMPED || invocation.width.is_some_and(|asked| drawn > asked + 0.5) {
+        return;
+    }
+    let wanted = ((drawn - data + 3.0 * CRAMPED) / 10.0).ceil() * 10.0;
+    files.note(&format!(
+        "what is drawn beside the tracks leaves them {} of the figure's {} pixels; \
+         --width {wanted} gives them room",
+        data.round(),
+        drawn.round(),
+    ));
+}
+
 /// Says how wide a figure would have to be for its bases to be letters, where
 /// they are blocks of colour too narrow for them and a figure that wide is one
 /// worth drawing.
@@ -2546,6 +2573,7 @@ fn build_one(
         figure = figure.push(crate::track::legend::LegendTrack::new(legend.clone()));
     }
     note_widened(invocation, figure.dimensions().0, files);
+    note_cramped(invocation, &figure, files);
     Ok((
         Built {
             figure,
@@ -13359,6 +13387,52 @@ chr2\t300\t.\tA\tG\t.\t.\t.
                 ],
                 "{line}"
             );
+        }
+    }
+
+    /// A figure whose names and strips leave its data a sliver says how much,
+    /// and the width it names gives the data room.
+    #[test]
+    fn data_left_no_width_is_said_with_a_width_that_gives_it_room() {
+        let held = [
+            ("d.bg", "chr1\t0\t100\t5\n"),
+            (
+                "m.tsv",
+                "chrom\tstart\tend\ta_long_sample_name\tanother_long_name\nchr1\t0\t50\t2\t3\nchr1\t50\t100\t4\t1\n",
+            ),
+        ];
+        let line = "chr1:1-100 --heatmap m.tsv --label a_long_label_for_it --width";
+        let (drawn, notes) = drawn_noting(&format!("{line} 240"), &held);
+        drawn.unwrap();
+        let [note] = &notes[..] else {
+            panic!("{notes:?}")
+        };
+        let (left, wider) = note.split_once("; --width ").unwrap();
+        assert!(
+            left.starts_with("what is drawn beside the tracks leaves them ")
+                && left.ends_with(" of the figure's 240 pixels"),
+            "{note}"
+        );
+        let width = wider.strip_suffix(" gives them room").unwrap();
+        let args: Vec<String> = format!("{line} {width}")
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let Request::Draw(invocation) = parse(&args).unwrap() else {
+            unreachable!("a figure")
+        };
+        let mut files = Held::new();
+        for (name, text) in held {
+            files.insert(name, text);
+        }
+        let built =
+            build_figure(&invocation, &mut files, |_, _| None, Theme::light(), None).unwrap();
+        let data = built.figure.px_per_bp() * built.figure.region().len() as f64;
+        assert!(data > 2.0 * CRAMPED, "{note}: {data}");
+        assert_eq!(files.notes, [""; 0]);
+        // Said of no figure that has room, nor of one with nothing beside it.
+        for line in [format!("{line} 900"), "chr1:1-100 d.bg --width 240".into()] {
+            assert_eq!(drawn_noting(&line, &held).1, [""; 0], "{line}");
         }
     }
 

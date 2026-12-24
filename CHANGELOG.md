@@ -709,6 +709,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A figure whose names, tree and strips leave its data hardly any width is drawn
+  with a note saying how much is left, and a `--width` that gives it room.
 - The playground opens a reader's own files. Picked or dropped on the tool, they
   are looked over by the program, which writes a command that draws them, a
   track to a file, and are read in the page and sent nowhere. The place and the
@@ -1872,6 +1874,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A scale of colours too wide for a narrow figure goes on to a second line. At
+  the width of a journal's column the key of r² lost its two highest classes off
+  the right edge, and the ramp of a heatmap or of genotypes its far end.
 - A BAM whose index is older than it is drawn with a note saying so and the
   `samtools index` that writes the index again. It was drawn in silence, and a
   BAM written again over an old index can be drawn without all its reads.

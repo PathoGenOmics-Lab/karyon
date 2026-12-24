@@ -28,7 +28,8 @@ pixel is three quarters of a point, so a millimetre is 3.78 pixels.
 
 The labels are about 8 points at any width, inside what journals ask for. A
 narrow figure has less room for data beside its labels, so shorten the names of
-the rows with `--label`.
+the rows with `--label`. Where a tree and its strips leave the data hardly any,
+karyon says so and names a width that does.
 
 ## Choose the format
 
