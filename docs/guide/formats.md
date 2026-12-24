@@ -1468,7 +1468,8 @@ g2  1100  2200  N1    0  +
 | Read by | `--loci`, with `--links`; `read::locus::loci` |
 | Columns | as [BED](#bed) or [GFF3](#gff3), told apart the same way, except that column 1 names the genome |
 | Coordinates | as BED or GFF3 |
-| Skipped | column 1 names a genome and filters nothing; only the window filters |
+| Genes | a gene of a GFF3 or a GTF is drawn once, put together from its gene, transcript, exon and CDS rows as [`--features`](#gff3) does; a gene under an operon is drawn, and the operon is not |
+| Skipped | the sequence after a `##FASTA` line; column 1 names a genome and filters nothing; only the window filters |
 | Refused | whatever BED or GFF3 refuses |
 
 Every genome in the file is a row, in the order first seen, so the file is what
@@ -1482,7 +1483,10 @@ Every row is drawn against the one window as written, so give each genome's
 genes coordinates in a shared frame, such as positions within the
 neighbourhood; genes in whole-genome coordinates fall outside a small window.
 The gene names are what the [homology table](#the-homology-table) joins on, so
-each has to name one gene.
+each name it uses has to be one gene. A GFF3 or GTF gene answers to the name it
+is drawn under and to the `Name`, `gene`, `locus_tag`, `ID`, `gene_name`,
+`gene_id`, `transcript_name` and `transcript_id` of any of its rows, so a search
+run over the proteins an annotator wrote joins by the names in their headers.
 
 ### The homology table { #the-homology-table }
 
@@ -1500,7 +1504,7 @@ dnaN  N1  91.0  1100  99  0  1  1100  1  1100  0.0  1800
 | Ignored | columns 4 to 12 of BLAST tabular |
 | Coordinates | none: a homology names two genes, and where they are is in the loci file |
 | Skipped | rows naming a gene no locus has; two genes in one genome; genomes not next to each other in the stack; repeats of a pair already seen |
-| Refused | a row that is not 2, 3, or 12 or more columns; an identity outside 0 to 100 (0 to 1 for a fraction); an identity column that could be either unit; a gene name that more than one gene answers to |
+| Refused | a row that is not 2, 3, or 12 or more columns; an identity outside 0 to 100 (0 to 1 for a fraction); an identity column that could be either unit; a row naming a gene by a name that more than one gene answers to |
 
 An empty identity, `.`, `NA`, `na`, `N/A` and `*` mean none was reported. Left
 to itself, a file with any identity above 1 is read as percentages, and one

@@ -140,7 +140,10 @@ pub fn transcripts(
 pub fn coding(text: &str, region: &Region, format: Option<Format>) -> Result<Vec<Cds>, ReadError> {
     Ok(models(text, region, format, Level::Coding)?
         .into_iter()
-        .map(|(feature, rows)| Cds { feature, rows })
+        .map(|model| Cds {
+            feature: model.feature,
+            rows: model.rows,
+        })
         .collect())
 }
 
@@ -267,22 +270,49 @@ pub(crate) fn pieced(text: &str, sequence: &str) -> bool {
 }
 
 /// Whether a gene is drawn once or each of its transcripts is, or each
-/// transcript is read for what it codes.
+/// transcript is read for what it codes, or each gene is one of a
+/// neighbourhood.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Level {
     Gene,
     Transcript,
     Coding,
+    /// As [`Level::Gene`], except that a gene under an operon is the gene it
+    /// is and not a part of the operon, since what is compared is genes.
+    Neighbourhood,
 }
 
-/// The models over `region` at `level`, each with the rows its CDS is
-/// written in, which only [`Level::Coding`] reads and the others leave empty.
+/// A row of an annotation in its columns, with the line it is on.
+pub(crate) type Columns<'a> = (usize, Vec<&'a str>);
+
+/// One feature put back together from the rows an annotation writes it in.
+struct Model {
+    feature: Feature,
+    /// The rows its CDS is written in, which only [`Level::Coding`] reads and
+    /// the others leave empty.
+    rows: Vec<CdsRow>,
+    /// Every row that went into it, by its place among the rows read, which
+    /// only [`Level::Neighbourhood`] asks for and the others leave empty.
+    members: Vec<usize>,
+}
+
+impl From<Feature> for Model {
+    fn from(feature: Feature) -> Self {
+        Model {
+            feature,
+            rows: Vec::new(),
+            members: Vec::new(),
+        }
+    }
+}
+
+/// The models over `region` at `level`.
 fn models(
     text: &str,
     region: &Region,
     format: Option<Format>,
     level: Level,
-) -> Result<Vec<(Feature, Vec<CdsRow>)>, ReadError> {
+) -> Result<Vec<Model>, ReadError> {
     let flavour = flavour(text, format);
     // The sequence is checked before the rest of the line is understood, so
     // that a whole genome annotation costs one comparison per row it does not
@@ -307,9 +337,13 @@ fn models(
                         partial: false,
                     })
                     .collect();
-                keep((feature, rows), region, &mut features);
+                let model = Model {
+                    rows,
+                    ..Model::from(feature)
+                };
+                keep(model, region, &mut features);
             } else {
-                keep((bed(&cols, at)?, Vec::new()), region, &mut features);
+                keep(bed(&cols, at)?.into(), region, &mut features);
             }
         }
         return Ok(features);
@@ -321,7 +355,7 @@ fn models(
     // beside its own CDS. So the levels are put back together: the exons and
     // the CDS of a transcript become its structure, and the transcripts of a
     // gene become the gene, or each a feature of its own.
-    let rows: Vec<(usize, Vec<&str>)> = rows.collect();
+    let rows: Vec<Columns<'_>> = rows.collect();
     for model in assemble(&rows, level)? {
         keep(model, region, &mut features);
     }
@@ -329,8 +363,38 @@ fn models(
 }
 
 /// The features of [`models`], without the rows of their CDS.
-fn drawn(models: Vec<(Feature, Vec<CdsRow>)>) -> Vec<Feature> {
-    models.into_iter().map(|(feature, _)| feature).collect()
+fn drawn(models: Vec<Model>) -> Vec<Feature> {
+    models.into_iter().map(|model| model.feature).collect()
+}
+
+/// The genes of one genome's GFF3 or GTF rows, each once, with every name a
+/// row of it goes by: what a homology may call the gene.
+///
+/// A row that is no gene and belongs to none, a repeat or a CDS written on its
+/// own, stands as it does for [`features`]. The names are the ones [`named`]
+/// looks a gene up by, so a search run over proteins, whose names are those of
+/// the CDS rows, finds the gene it means.
+///
+/// # Errors
+///
+/// What [`features`] refuses.
+pub(crate) fn neighbourhood(
+    rows: &[Columns<'_>],
+) -> Result<Vec<(Feature, Vec<String>)>, ReadError> {
+    let models = assemble(rows, Level::Neighbourhood)?;
+    Ok(models
+        .into_iter()
+        .map(|model| {
+            let mut names: Vec<String> = model
+                .members
+                .iter()
+                .flat_map(|&row| calls(rows[row].1.get(8).copied().unwrap_or_default()))
+                .collect();
+            names.sort_unstable();
+            names.dedup();
+            (model.feature, names)
+        })
+        .collect())
 }
 
 /// What a row is to the transcript it belongs to, for the rows that are
@@ -392,6 +456,9 @@ struct Node<'a> {
     /// each with whether it is a `start_codon` or a `stop_codon` row, which a
     /// CDS row may hold already.
     rows: Vec<(bool, CdsRow)>,
+    /// Every row it is made of, its own and its pieces', for
+    /// [`Level::Neighbourhood`].
+    members: Vec<usize>,
     /// What is under it that is not a piece: the transcripts of a gene.
     children: Vec<Key<'a>>,
     /// What it is under.
@@ -411,6 +478,7 @@ impl<'a> Node<'a> {
             first,
             parts: Vec::new(),
             rows: Vec::new(),
+            members: Vec::new(),
             children: Vec::new(),
             parents: Vec::new(),
             reach: None,
@@ -542,10 +610,7 @@ fn one_piece(mut feature: Feature) -> Feature {
 /// [`Level::Transcript`] each transcript is. Anything deeper than a transcript
 /// that is not a part, a polypeptide or an intron row, is under it and not
 /// drawn, as it was not before. A row under nothing is drawn as it stands.
-fn assemble(
-    rows: &[(usize, Vec<&str>)],
-    level: Level,
-) -> Result<Vec<(Feature, Vec<CdsRow>)>, ReadError> {
+fn assemble(rows: &[Columns<'_>], level: Level) -> Result<Vec<Model>, ReadError> {
     let mut nodes: BTreeMap<Key<'_>, Node<'_>> = BTreeMap::new();
     for (index, (at, cols)) in rows.iter().enumerate() {
         // Read before anything else, so a broken row stops the file on its
@@ -573,6 +638,9 @@ fn assemble(
             for owner in owners {
                 let node = nodes.entry(owner).or_insert_with(|| Node::new(index));
                 node.parts.push((part, feature.start, feature.end));
+                if level == Level::Neighbourhood {
+                    node.members.push(index);
+                }
                 if part == Part::Coding && level == Level::Coding {
                     let codon = !kind.eq_ignore_ascii_case("cds");
                     node.rows.push((codon, CdsRow::of(cols, &feature)));
@@ -613,6 +681,9 @@ fn assemble(
         let node = nodes.entry(key).or_insert_with(|| Node::new(index));
         node.first = node.first.min(index);
         node.kind = kind;
+        if level == Level::Neighbourhood {
+            node.members.push(index);
+        }
         match (level, part(kind), &mut node.row) {
             // A CDS row under nothing is a coding sequence of its own, which
             // only a reader of what codes has to say, and GFF3 writes one in
@@ -630,6 +701,12 @@ fn assemble(
                     }
                     None => *row = Some(feature),
                 }
+            }
+            // Rows of one feature written in pieces are one gene here too: the
+            // last of them alone would be a gene cut short beside the others.
+            (Level::Neighbourhood, _, Some(row)) => {
+                row.start = row.start.min(feature.start);
+                row.end = row.end.max(feature.end);
             }
             (_, _, row) => *row = Some(feature),
         }
@@ -678,9 +755,21 @@ fn assemble(
         }
     }
 
+    // A cluster of genes, as an operon over the genes it holds, is not one of
+    // them: beside the genes of a neighbourhood it would be one more.
+    let cluster = |node: &Node<'_>| {
+        node.children
+            .iter()
+            .any(|child| gene_level(nodes[child].kind))
+    };
     let mut tops: Vec<(usize, Key<'_>)> = nodes
         .iter()
-        .filter(|(_, node)| node.parents.is_empty())
+        .filter(|(_, node)| match level {
+            Level::Neighbourhood => {
+                (node.parents.is_empty() || gene_level(node.kind)) && !cluster(node)
+            }
+            _ => node.parents.is_empty(),
+        })
         .map(|(key, node)| (node.first, *key))
         .collect();
     tops.sort_unstable();
@@ -705,9 +794,14 @@ fn assemble(
             .iter()
             .any(|(_, child)| gene_level(nodes[child].kind))
         {
-            out.push((feature, Vec::new()));
+            out.push(feature.into());
             continue;
         }
+        let members = if level == Level::Neighbourhood {
+            members(&nodes, key)
+        } else {
+            Vec::new()
+        };
         let mut transcripts: Vec<(Feature, Shape)> = Vec::new();
         if !top.parts.is_empty() {
             let shape = structure(top, (feature.start, feature.end));
@@ -720,11 +814,14 @@ fn assemble(
             transcripts.push((own, shape));
         }
         if transcripts.is_empty() {
-            out.push((feature, Vec::new()));
+            out.push(Model {
+                members,
+                ..Model::from(feature)
+            });
             continue;
         }
         match level {
-            Level::Gene => {
+            Level::Gene | Level::Neighbourhood => {
                 let count = transcripts.len();
                 let mut exons = Vec::new();
                 let mut coding = Vec::new();
@@ -740,7 +837,10 @@ fn assemble(
                 if count > 1 {
                     gene = gene.transcripts(count);
                 }
-                out.push((one_piece(gene), Vec::new()));
+                out.push(Model {
+                    members,
+                    ..Model::from(one_piece(gene))
+                });
             }
             Level::Transcript | Level::Coding => {
                 let gene = feature.name.clone();
@@ -753,15 +853,35 @@ fn assemble(
                         transcript = transcript.gene(gene);
                     }
                     out.push(if level == Level::Coding {
-                        (transcript, shape.rows)
+                        Model {
+                            rows: shape.rows,
+                            ..Model::from(transcript)
+                        }
                     } else {
-                        (one_piece(transcript), Vec::new())
+                        one_piece(transcript).into()
                     });
                 }
             }
         }
     }
     Ok(out)
+}
+
+/// Every row under a node, its own first, at whatever depth: a CDS row is
+/// under its transcript, which is under its gene.
+fn members(nodes: &BTreeMap<Key<'_>, Node<'_>>, top: Key<'_>) -> Vec<usize> {
+    let mut found = Vec::new();
+    // Two rows naming each other as parents are under each other for ever, so
+    // a node is gone into once.
+    let mut seen = std::collections::BTreeSet::new();
+    let mut next = vec![top];
+    while let Some(key) = next.pop() {
+        if seen.insert(key) {
+            found.extend_from_slice(&nodes[&key].members);
+            next.extend_from_slice(&nodes[&key].children);
+        }
+    }
+    found
 }
 
 /// How far the gene models over a window reach either side of it: the window
@@ -892,8 +1012,8 @@ pub fn parentless(text: &str, region: Option<&Region>) -> bool {
 /// A feature the window does not touch is not drawn, and it would still take a
 /// row in the track's layout, which is what decides how tall the track is. So
 /// it is dropped here rather than carried.
-fn keep(model: (Feature, Vec<CdsRow>), region: &Region, into: &mut Vec<(Feature, Vec<CdsRow>)>) {
-    if model.0.end <= region.start() || model.0.start >= region.end() {
+fn keep(model: Model, region: &Region, into: &mut Vec<Model>) {
+    if model.feature.end <= region.start() || model.feature.start >= region.end() {
         return;
     }
     into.push(model);
@@ -1007,6 +1127,20 @@ pub fn named(text: &str, name: &str) -> Named {
     }
 }
 
+/// Every name a GFF3 or GTF row goes by, from its ninth column.
+fn calls(attributes: &str) -> Vec<String> {
+    let mut calls: Vec<String> = ["Name", "gene", "locus_tag", "ID"]
+        .into_iter()
+        .filter_map(|key| attribute(attributes, key))
+        .collect();
+    calls.extend(
+        ["gene_name", "gene_id", "transcript_name", "transcript_id"]
+            .into_iter()
+            .filter_map(|key| gtf_attribute(attributes, key).map(str::to_string)),
+    );
+    calls
+}
+
 /// Where an annotation names each of several genes, found in one pass.
 #[derive(Debug, Default)]
 pub(crate) struct NamedEach {
@@ -1041,16 +1175,7 @@ pub(crate) fn named_each(text: &str, wanted: &[&str]) -> NamedEach {
                     .unwrap_or_default(),
             ),
             Flavour::Gff3 => {
-                let attributes = cols.get(8).copied().unwrap_or_default();
-                let mut calls: Vec<String> = ["Name", "gene", "locus_tag", "ID"]
-                    .into_iter()
-                    .filter_map(|key| attribute(attributes, key))
-                    .collect();
-                calls.extend(
-                    ["gene_name", "gene_id", "transcript_name", "transcript_id"]
-                        .into_iter()
-                        .filter_map(|key| gtf_attribute(attributes, key).map(str::to_string)),
-                );
+                let calls = calls(cols.get(8).copied().unwrap_or_default());
                 (
                     cols.get(3)
                         .and_then(|v| v.trim().parse::<u64>().ok())

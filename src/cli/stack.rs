@@ -9454,11 +9454,7 @@ fn built(
 
             let links = "links";
             let (text, link_path) = fetch(links, source, files)?;
-            let joined = wrap(
-                links,
-                &link_path,
-                read::locus::links(&text, &found.loci, spec.identity),
-            )?;
+            let joined = wrap(links, &link_path, found.links(&text, spec.identity))?;
             if joined.records == 0 {
                 return Err(BuildError::Empty {
                     track: links,

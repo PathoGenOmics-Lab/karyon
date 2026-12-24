@@ -3121,6 +3121,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The names round a circular or unrooted tree are centred on their own tips.
   Each was dropped a third of a letter down the page whichever way it was
   turned, which moved those at the top and the bottom of the circle to one side.
+- `--loci` draws a gene of a GFF3 or a GTF once. Every row was a gene of its
+  own, so the gene and its CDS were two arrows, the second outlined as matching
+  nothing in every genome, and the gene, transcript, exon and CDS of a GTF were
+  four genes of one name, which the homologies were then refused for. The rows
+  are now put together as `--features` puts them, within each genome, and the
+  contigs Prokka and Bakta write after their rows are passed over instead of
+  refused. A gene under an operon is still a gene of its own.
+- A homology may name a gene of `--loci` by any name its rows give it, such as
+  the locus tag or the ID of its CDS, which is what a protein file is headed by.
+  `read::locus::Loci::links` joins this way; `read::locus::links` still takes
+  loci built by hand and joins by the name each gene is drawn under. A name two
+  genes share is refused only where a homology uses it, and the row is named.
 
 ### Changed
 
