@@ -1553,6 +1553,19 @@ impl TreeTrack {
         }
     }
 
+    /// How far the point on a coloured tip reaches from the end of its branch:
+    /// its own room, or to the corner of a square where the values are shapes
+    /// as well, which is 1.41 times as far.
+    fn tip_reach(&self, theme: &Theme) -> f64 {
+        let shaped = self.tip_paint(theme).is_some_and(|paint| paint.shaped);
+        self.tip_room(theme)
+            * if shaped {
+                std::f64::consts::SQRT_2
+            } else {
+                1.0
+            }
+    }
+
     /// How the tips are painted in `theme`, where they are coloured.
     fn tip_paint(&self, theme: &Theme) -> Option<TipPaint<'_>> {
         let key = self.tip_key()?;

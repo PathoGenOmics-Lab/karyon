@@ -2767,6 +2767,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   numbers on the page for a measurement that was never made.
 - A copy number track built by hand with no ploidy is refused rather than given
   a diploid ladder whose rule came from nowhere.
+- The strips round an unrooted tree lie outside its branches. The rings went
+  round the node the drawing is walked from rather than the middle of the band,
+  and the tree was fitted by half the longer side of its box, so a tip towards
+  a corner ran out through them. The tree is now fitted by the circle round it,
+  on the rings' own centre, and its branches end sooner where the mark on a
+  coloured tip, a square's corner included, would reach the first ring.
 
 ### Changed
 
