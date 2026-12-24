@@ -13,6 +13,7 @@ import re
 
 PRE = re.compile(r"(<pre\b.*?</pre>)", re.S)
 BASH = re.compile(r'(<div class="language-bash[^"]*">.*?</pre>)', re.S)
+SAID = re.compile(r'(<div class="language-text[^"]*)(">(?:(?!</pre>).)*?karyon: )', re.S)
 CODE = re.compile(r"(<code[^>]*>)([^<]*)(</code>)")
 TEXT = re.compile(r">([^<]+)<")
 
@@ -32,6 +33,8 @@ def on_page_content(html, **_):
     html = "".join(
         part if part.startswith("<pre") else inline(part) for part in PRE.split(html)
     )
+    # What karyon answers is one long line, and is read rather than copied.
+    html = SAID.sub(r"\1 k-said\2", html)
     return BASH.sub(
         lambda block: TEXT.sub(
             lambda text: ">" + re.sub(r"\S*-\S+", whole, text[1]) + "<", block[1]

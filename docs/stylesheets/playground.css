@@ -790,6 +790,16 @@ body:not([data-md-color-scheme="slate"]) .pg-panel {
 
   .pg-control {
     flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .pg-control input[type="text"] {
+    box-sizing: border-box;
+  }
+
+  .pg-foot .pg-region {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 
   .pg-control-says {

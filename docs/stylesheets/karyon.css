@@ -843,7 +843,8 @@ body {
 
 /* A command is read whole: one wider than the page goes on to a second line,
    where it used to go on behind the copy button. */
-.md-typeset .language-bash pre > code {
+.md-typeset .language-bash pre > code,
+.md-typeset .k-said pre > code {
   white-space: pre-wrap;
   padding-right: 3rem;
 }

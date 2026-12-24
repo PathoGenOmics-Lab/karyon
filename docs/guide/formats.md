@@ -28,20 +28,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-The `karyon` command does the same, and adds opening the path. A file
-compressed with gzip or bgzip is read as the text inside it, and one
-compressed with bgzip with the `.tbi` or `.csi` of `tabix` beside it is read a
-window at a time through it, its header and the rows over the window, for the
-formats whose table below says so. A BAM is read by `--coverage`, `--pileup`
-and `--split-reads` a window at a time through its `.csi` or its `.bai`, as
-[Compressed and binary files](cli.md#binary-formats) shows, and a
-[BCF](#bcf) by `--variants`, `--genotypes` and `--structural` through its
-`.csi`, as the VCF it stands for. Three of UCSC's binary formats are read a
-window at a time through the index each holds: [bigWig](#bigwig),
-[bigBed](#bigbed) and [2bit](#2bit), and so is Juicer's [`.hic`](#hic), one
-resolution of it. The readers of all of them take anything that reads and
-seeks rather than a string. CRAM, and cooler's `.cool` and `.mcool`, come in
-through the tool that writes them as text.
+The `karyon` command does the same, and adds opening the path:
+
+- **Gzip and bgzip** files are read as the text inside them.
+- **A bgzipped file with its `.tbi` or `.csi`** from `tabix` beside it is read
+  a window at a time, for the formats whose table below says so.
+- **A BAM** is read a window at a time through its `.csi` or its `.bai`, as
+  [Compressed and binary files](cli.md#binary-formats) shows, and a
+  [BCF](#bcf) through its `.csi`, as the VCF it stands for.
+- **[bigWig](#bigwig), [bigBed](#bigbed), [2bit](#2bit) and Juicer's
+  [`.hic`](#hic)** are read a window at a time through the index each holds.
+- **CRAM, and cooler's `.cool` and `.mcool`**, come in through the tool that
+  writes them as text.
+
+The readers of the binary formats take anything that reads and seeks, rather
+than a string.
 
 ## Formats at a glance
 
@@ -147,18 +148,23 @@ otherwise.
 
 ### How long a sequence is { #how-long-a-sequence-is }
 
-A sequence named as the place is drawn whole, as long as one of the figure's
-files says it is: a FASTA record's length; a BAM's header, or a SAM's `@SQ`
-`LN`; a VCF's or BCF's `##contig=<ID=NC_000962.3,length=4411532>`; a GFF3's
-`##sequence-region NC_000962.3 1 4411532` among its opening lines; the index of
-a bigWig, a bigBed or a 2bit; a `.hic`'s header; or a PAF's query length. With none of them a
-figure along the sequence ends where its rows reach, and says so. A row reaches
-its own end: a BED's third column, a GFF3's fifth, the last base a VCF's `REF`
-spells or its `END`, the second place of a pair on the same sequence, and the
-position of `samtools depth`, whose third column is a depth. A circle,
-`--circular`, is refused instead, since it closes where the sequence ends and a
-ring closed early puts every position round it at the wrong angle; write the
-span from base 1, as `NC_000962.3:1-4,411,532`, to give the length yourself.
+A sequence named as the place is drawn whole when one of the figure's files
+says how long it is:
+
+- a FASTA record's length, or the index of a bigWig, a bigBed or a 2bit
+- a BAM's header, or a SAM's `@SQ` `LN`
+- a VCF's or BCF's `##contig=<ID=NC_000962.3,length=4411532>`
+- a GFF3's `##sequence-region NC_000962.3 1 4411532` among its opening lines
+- a `.hic`'s header, or a PAF's query length
+
+With none of them, a figure along the sequence ends where its rows reach, and
+says so. A row reaches its own end: a BED's third column, a GFF3's fifth, the
+last base a VCF's `REF` spells or its `END`, and the second place of a pair.
+
+A circle, `--circular`, is refused instead: it closes where the sequence ends,
+and closed early it would put every position at the wrong angle. Write the span
+from base 1, as `NC_000962.3:1-4,411,532`, to give the length yourself.
+
 Where two files give different lengths, a figure along the sequence takes the
 first one's, and a circle is refused, naming each file and the length it says.
 
@@ -309,22 +315,18 @@ bedGraph it was written from does.
 
 `--coverage` reads it at the scale it is drawn at. Where a pixel holds two bins
 or more of a zoom level, the coarsest such level is read instead of the values
-as written, and each bin is painted over its bases with what `--aggregate`
-takes of a pixel: its highest value, its lowest, or its sum spread over its
-bases, and without it both its lowest and its highest, the profile and the top
-of the pale wash over it, with the bases no value covers counted as 0 in each. A chromosome of
-249 Mb written as 4.7 million spans, a 38 MB bigWig, is then 5,139 bins of
-51,200 bases, and draws 900 pixels wide in 0.01 s and 4 MB, where its bedGraph
-takes 0.95 s and 216 MB. The figure is the one the values as written draw, but
-for a bin that straddles two columns and lends its highest value to both, so a
-peak may be drawn a column wider than it is, as in UCSC's browser: over that
-chromosome 154 of 792 columns came out higher and none lower. The scale is
-theirs too, up to the highest value under the window, whether the bins are
-drawn by their highest value, their lowest or their mean. A window of
-10 kb of it reads 189 spans as written and draws byte for byte what the
-bedGraph draws. A file written without zoom levels is read as written at any
-scale.
-`--windows` and `--dynseq` always read the values as written.
+as written, so a chromosome of 249 Mb draws in 0.01 s where its bedGraph takes
+0.95 s.
+
+- Each bin is painted over its bases with what `--aggregate` takes of a pixel:
+  its highest value, its lowest, or its mean over its bases. Without it, both
+  the lowest and the highest are drawn, the profile and the top of the pale
+  wash over it. Bases no value covers count as 0.
+- A bin that straddles two columns lends its highest value to both, so a peak
+  may be drawn a column wider than it is, as in UCSC's browser.
+- A window small enough to read the values as written draws exactly what the
+  bedGraph draws, and so does a file written without zoom levels, at any scale.
+- `--windows` and `--dynseq` always read the values as written.
 
 With no place, `--coverage` draws a bigWig across the whole genome, each
 sequence it names as long as its index says, read from the zoom level of which
@@ -578,41 +580,36 @@ NC_045512.2  21990  .   TTTA  T    500   PASS    DP=40
   `MLEAF` and `AF_ESP` are not taken for it. One number on a multi-allelic row
   is shared, and a row with none, or an allele whose `AF` is `.`, is drawn at
   1.0: a call with no fraction is still a call.
-- **Category** is what an annotator wrote: the `ANN` entry naming this allele
-  (from snpEff, or from VEP run with `--vcf_info_field ANN`), or else the
-  first; or the first `BCSQ` consequence (from bcftools csq), without the `*`
-  of an uncertain one, and for a call whose `BCSQ` only points to the site its
-  consequence is written at, `@113` for the second change of a codon, the
-  consequence at 113 that names this call's site among its changes, read from
-  that row wherever the window starts; or the `CSQ` VEP writes unless told
-  otherwise, its fields found by the names its header's `Format:
-  Allele|Consequence|...` gives them, or in VEP's own order, the allele first
-  and the consequence second, where no header line says. VEP writes an entry per transcript in no
-  order of damage, so of the entries naming this allele, as the row spells it
-  or as VEP spells an indel's once the base its alleles share is off, `T` for
-  `C>CT` and `-` for `CA>C`, the most damaging is read, as the first of
-  snpEff's sorted `ANN` is; consequences joined with `&` are kept whole, as
-  they are from `ANN`. With none of them, it is
-  the shape of REF against ALT: `substitution`, `insertion` or `deletion` by
-  length, `breakend` for square brackets, and `deletion` for `*`. A symbolic
-  allele is named by its tag: `<DEL>` is `deletion`, `<INS:ME:ALU>` is
-  `insertion`, and `<DUP>` is `dup`.
-- **Colour** goes to the categories of the whole file from the most damaging
-  down, in
-  Ensembl's ranking of the Sequence Ontology consequences (`stop_gained`
-  before `missense_variant` before `synonymous_variant`, a bcftools word such
-  as `missense` ranked as its `_variant`, snpEff's `a&b` as the worse of the
-  two, and a term of snpEff's own as the consequence it is a kind of:
-  `conservative_inframe_deletion` as `inframe_deletion`, `intergenic_region`
-  as `intergenic_variant`), then `substitution`, `insertion`, `deletion` and
-  `breakend`, then any other word alphabetically. Every call of the file is
-  ranked, on every sequence, so a consequence keeps its colour at every zoom
-  of the file, a zoom holding nothing more damaging included, and is one
-  colour across the panels of several places; the key names the ones in
-  view. A bgzipped VCF or a BCF read a window at a time through its index is
-  read to its end for this where it is no larger than 8 MB; a larger one
-  ranks the calls in view, those of every panel together. With `--color`
-  the four shapes are dealt to the consequences in view.
+- **Category** is what an annotator wrote, the first of these a row has:
+    - `ANN`, from snpEff, or from VEP run with `--vcf_info_field ANN`: the
+      entry naming this allele, or else the first.
+    - `BCSQ`, from bcftools csq: the first consequence, without the `*` of an
+      uncertain one. A call that only points to another site, as `@113`, takes
+      the consequence written there, wherever the window starts.
+    - `CSQ`, from VEP: its fields are found by the names the header's
+      `Format: Allele|Consequence|...` gives them, or in VEP's own order. VEP
+      writes an entry per transcript in no order of damage, so the most
+      damaging of those naming this allele is read.
+    - None of them: the shape of REF against ALT, `substitution`, `insertion`
+      or `deletion` by length, `breakend` for square brackets, and `deletion`
+      for `*`. A symbolic allele is named by its tag: `<DEL>` is `deletion`,
+      `<INS:ME:ALU>` is `insertion`, and `<DUP>` is `dup`.
+
+    Consequences joined with `&` are kept whole.
+- **Colour** goes to the categories from the most damaging down, in Ensembl's
+  ranking of the Sequence Ontology consequences: `stop_gained` before
+  `missense_variant` before `synonymous_variant`. Then come `substitution`,
+  `insertion`, `deletion` and `breakend`, then any other word alphabetically.
+    - A bcftools word such as `missense` is ranked as its `_variant`, `a&b` as
+      the worse of the two, and a term of snpEff's own as the consequence it is
+      a kind of.
+    - Every call of the file is ranked, on every sequence, so a consequence
+      keeps its colour at every zoom and across the panels of several places.
+      The key names the ones in view.
+    - A file read through its index is read to its end for this where it is no
+      larger than 8 MB. A larger one ranks the calls in view, those of every
+      panel together.
+    - With `--color`, the four shapes are dealt to the consequences in view.
 - **Reach**: a call is kept when what REF spells touches the window, not only
   its first base, since a deletion is written one base to the left of what it
   removes.
@@ -781,24 +778,29 @@ the p-values BOLT-LMM writes, `P_BOLT_LMM` is drawn, the one it recommends, and
 test the tool could not run is written `NA` and left out, and a header that
 names no position or no p-value is refused with the names it does give.
 
-PLINK, PLINK 2 and REGENIE name the test each row is in a `TEST` column, and
-PLINK given covariates writes a row for each of them after each variant's own,
-`AGE` and `PC1` after `ADD`, unless `--glm`, `--linear` or `--logistic` is
-told `hide-covar`. A scan is drawn from `ADD`, the variant's additive test, and the
-command says which tests it left out; drawn whole, every variant was a
-genome-wide hit by its covariates' tests. A table of one test, as `--glm
-dominant` writes, is drawn whole, and one of several none of which is `ADD`, as
-an interaction writes in REGENIE, is refused naming them and how to keep the
-rows of one with `awk`. The
-tools write a chromosome as a number, `1` where a FASTA may say `NC_000962.3`,
-and `--rename 1=NC_000962.3` reads the table by the FASTA's name. A figure on a
-name the table does not use is refused saying what the table names, and where
-its rows lie when it names one sequence: `though the file holds 2 on 1, from
-150 to 4,800`. It offers the `--rename` where one plainly fits, the figure's
-name with a `chr` more or less, or the table's one sequence where neither name
-is a chromosome's number, as `Chromosome` beside `NC_000962.3`. A number is
-never offered for another name, since nothing in it says whose chromosome 1
-it is, and one followed laid another genome's chromosome over the window.
+**Several tests in one table.** PLINK, PLINK 2 and REGENIE name the test of each
+row in a `TEST` column, and PLINK given covariates writes a row for each of them
+too, unless it is told `hide-covar`.
+
+- A scan is drawn from `ADD`, the variant's additive test, and the command says
+  which tests it left out.
+- A table of one test, as `--glm dominant` writes, is drawn whole.
+- One of several tests, none of them `ADD`, is refused, naming them and how to
+  keep the rows of one with `awk`.
+
+**A chromosome under another name.** The tools write a chromosome as a number,
+`1` where a FASTA may say `NC_000962.3`, and `--rename 1=NC_000962.3` reads the
+table by the FASTA's name.
+
+- A figure on a name the table does not use is refused, saying what the table
+  names, and where its rows lie when it names one sequence: `though the file
+  holds 2 on 1, from 150 to 4,800`.
+- The message offers the `--rename` where one plainly fits: the same name with a
+  `chr` more or less, or the table's one sequence where neither name is a
+  number, as `Chromosome` beside `NC_000962.3`.
+- A number is never offered for another name, since nothing in it says whose
+  chromosome 1 it is.
+
 Placed on the table's own name, a figure needs none:
 
 ```bash
@@ -927,20 +929,17 @@ to 1 whatever the strongest pair in the window, and drawn as a triangle. A
 value below 0, as the signed r of PLINK's `--r` is, is drawn as strong as it
 is far from 0, in a hue of its own, and the key runs from -1 to 1.
 
-A contact map in Juicer's `.hic` is read as it is, as [the next
-section](#hic) says. One in cooler's `.cool` or `.mcool` is not, and is
-answered with how to write it as the BEDPE above. A `.cool` is one command,
-`--pairs <(cooler dump --join -r REGION contacts.cool)`. A `.mcool` holds
-several resolutions, which `cooler ls` lists, and one is written as
-`contacts.mcool::/resolutions/10000`; `hictk dump --join --resolution 10000 -r
-REGION contacts.mcool` writes the same rows. Both are HDF5, a file system in a
-file: a superblock, object headers, B-trees, heaps and datasets in chunks
-through filters, each in more than one version, and h5py, which cooler writes
-through, writes either of two families of them by the library version it is
-told to keep to. Reading them is a reader of HDF5 of its own, which the
-crate's promise of no dependencies leaves to be written by hand, and reading
-one family alone would make a file read or not by how its writer was set up,
-so a cooler file comes in through the tool that writes its text.
+A contact map in Juicer's `.hic` is read as it is, as [the next section](#hic)
+says. Cooler's files are not, and come in as the BEDPE above:
+
+- **A `.cool`** is one command, `--pairs <(cooler dump --join -r REGION
+  contacts.cool)`.
+- **A `.mcool`** holds several resolutions, which `cooler ls` lists. Name one as
+  `contacts.mcool::/resolutions/10000` in the same command, or let
+  `hictk dump --join --resolution 10000 -r REGION contacts.mcool` write it.
+
+Both are HDF5, whose reader karyon would have to carry whole to keep its promise
+of no dependencies.
 
 ### .hic { #hic }
 
@@ -960,19 +959,20 @@ coarser resolutions.
 | Not drawn | contacts between two sequences, since a window is on one; the `All` a file of several resolutions opens with, which is every sequence end to end and no sequence of the genome; resolutions in restriction fragments |
 | Refused | a file of another version than 9, naming its version and the two `hictk convert` commands that write the same map as version 9; a sequence the file does not have, naming those it does, where it is the figure's one place; a resolution it does not hold, naming those it does; a file damaged or cut short; the file compressed with gzip, with the `gunzip -k` that gives it back; `--format`; `--resolution` after a file that is not a `.hic`; the file on standard input, since it is read out of order |
 
-A block is a stretch of the diagonal at a distance from it, each band of
-distance twice as wide as the one before, so a window, a triangle on the
-diagonal, reads the stretches under it out to the band of its own width and
-no more. A `.hic` keeps only the cells that hold a count, so a cell it does
-not list is a count of nought, not a pair left unmeasured, and a `.hic` is
-always drawn as a triangle, unless `--style arcs` says otherwise. The figure
-draws the cells the file lists and no others. A cell it does not list is left
-as the page, not painted the pale end of the key, which is the colour of a
-cell listed at nought, and the triangle is as deep as the farthest pair
-listed in the window: a map whose contacts reach 200 kb from the diagonal,
-as one loaded from pairs no further apart does, ends in a jagged edge 200 kb
-down, with the page below it. Counts fall by orders of magnitude away from
-the diagonal, which `--log` spreads.
+Only the blocks under the window's triangle are read, out to the distance its
+own width reaches.
+
+- **What is drawn** is the cells the file lists and no others, as a triangle
+  unless `--style arcs` says otherwise.
+- **A cell it does not list is left as the page**, not painted the pale end of
+  the key, which is the colour of a cell listed at nought. A `.hic` keeps only
+  the cells that hold a count, so such a cell is a count of nought, not a pair
+  left unmeasured.
+- **The triangle is as deep as the farthest pair listed** in the window. A map
+  whose contacts reach 200 kb from the diagonal ends in a jagged edge 200 kb
+  down, with the page below it.
+- **Counts fall by orders of magnitude** away from the diagonal, which `--log`
+  spreads.
 
 Version 9 is read, the version hictk writes. An older file lays its blocks on
 a grid rather than along the diagonal and writes its numbers in other widths,
