@@ -2026,6 +2026,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   colours of their arcs, as a circle of the same calls had: along a sequence
   only a tooltip named them, which a PDF does not carry. `StructuralTrack`
   answers `Track::key` with the classes in view.
+- `--dynseq` draws a soft-masked base, which a reference from UCSC or Ensembl
+  writes in lower case, as the capital it is. The letter is sized by the height
+  of a capital, so an `a` stood a quarter short of its score and a `g` hung
+  below it.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn
