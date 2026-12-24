@@ -11,9 +11,8 @@ hide:
 
 # Playground
 
-Open your own files and get a figure, or write a karyon command and watch what
-it draws, with nothing to install. This page runs the same program as the
-command line, compiled to WebAssembly.
+Press **Open your files**, or drop them on the tool, and get a figure. Nothing
+is installed, and your files never leave your computer.
 { .k-lead }
 
 <div id="karyon-playground" markdown="0">
@@ -27,12 +26,12 @@ command line, compiled to WebAssembly.
 <div class="pg-app" id="pg-app" hidden markdown="0">
   <div class="pg-bar">
     <div class="pg-group">
-      <button class="pg-btn" id="pg-open" type="button" title="Read here in the page and sent nowhere">Open your files</button>
+      <button class="pg-btn pg-primary" id="pg-open" type="button" title="Read here in the page and sent nowhere">Open your files</button>
       <input type="file" id="pg-picked" multiple hidden>
       <button class="pg-btn" id="pg-examples" type="button" aria-haspopup="dialog" aria-expanded="false">Examples</button>
     </div>
     <div class="pg-group">
-      <button class="pg-btn pg-primary" id="pg-draw" type="button">Draw</button>
+      <button class="pg-btn" id="pg-draw" type="button">Draw</button>
       <label class="pg-toggle"><input type="checkbox" id="pg-live"> Interactive</label>
     </div>
     <div class="pg-spacer"></div>

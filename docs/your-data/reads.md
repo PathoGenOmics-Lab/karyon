@@ -51,9 +51,9 @@ The same files, drawn another way:
 - **genes**: each gene once, with its name and its direction.
 - **calls**: each variant at its position, as tall as its allele frequency.
 
-The colour of a call is its consequence, as snpEff, `bcftools csq` or Ensembl
-VEP wrote it. In a VCF with none, it says a substitution from an insertion or a
-deletion.
+The colour of a call is its consequence, which snpEff, `bcftools csq` and
+Ensembl VEP write in the `ANN`, `BCSQ` or `CSQ` field. In a VCF with none, it
+says a substitution from an insertion or a deletion.
 
 ## Files and options
 

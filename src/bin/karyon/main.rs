@@ -1686,8 +1686,8 @@ mod tests {
 
     /// What two readers looked for on the page they started from and found on
     /// another or nowhere. `--shade` was offered on the whole-genome page
-    /// alone; the codons row did not say its CDS comes from the annotation on
-    /// the line, so `genes.gff3` was kept there by guesswork; and a page
+    /// alone; the change that numbers the codons did not say its CDS comes from
+    /// the annotation on the line, so `genes.gff3` was kept there by guesswork; and a page
     /// titled `Many samples in windows` was opened for sample sheets and was a
     /// heatmap with no word of where they are.
     #[test]
@@ -1695,20 +1695,24 @@ mod tests {
         const READS: &str = include_str!("../../../docs/your-data/reads.md");
         const SAMPLES: &str = include_str!("../../../docs/your-data/samples.md");
         const NAV: &str = include_str!("../../../mkdocs.yml");
-        let table = READS
-            .split_once("## Change it")
-            .expect("the reads page has a table of changes")
-            .1;
-        let rows: Vec<&str> = table.lines().filter(|line| line.starts_with('|')).collect();
+        // Each change is its command on one line and what to know of it under.
+        let changes: Vec<&str> = READS
+            .split_once("class=\"k-changes\"")
+            .and_then(|(_, rest)| rest.split_once("</div>"))
+            .expect("the reads page has a list of changes")
+            .0
+            .split("\n- ")
+            .skip(1)
+            .collect();
         assert!(
-            rows.iter().any(|row| names(row, "--shade")),
+            changes.iter().any(|change| names(change, "--shade")),
             "the reads page offers no --shade"
         );
-        let codons = rows
+        let codons = changes
             .iter()
-            .find(|row| names(row, "--codons"))
-            .expect("a row numbers the codons");
-        assert!(codons.contains("is read from `genes.gff3`"), "{codons}");
+            .find(|change| names(change, "--codons"))
+            .expect("a change numbers the codons");
+        assert!(codons.contains("CDS in `genes.gff3`"), "{codons}");
         assert!(
             READS
                 .split_whitespace()

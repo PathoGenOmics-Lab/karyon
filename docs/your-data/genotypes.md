@@ -39,8 +39,8 @@ Each row is a sample, in the order of the tree, and each cell a site at its
 position under the gene.
 
 - **The reference** is a short grey bar.
-- **The other allele** is a full cell, dark on a light page. A heterozygous call
-  is a mid grey.
+- **The other allele** is a cell in the ink of the text: dark on a light page,
+  light on a dark one. A heterozygous call is a mid grey.
 - **No call** is a pale cell.
 
 Point at a cell to read its call. Where sites share a cell, karyon names a

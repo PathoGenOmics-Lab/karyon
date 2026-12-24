@@ -5,7 +5,8 @@ description: Install karyon and draw a figure of reads, variant calls and genes 
 
 # Start here
 
-Three steps, and all you need is a terminal.
+Three steps, and all you need is a terminal. To draw a figure with nothing to
+install, [open your files in the browser](playground.md).
 
 ## 1. Install karyon
 
