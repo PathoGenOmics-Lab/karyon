@@ -858,8 +858,10 @@ and quotes taken off. A table with no header names its samples by their column,
 `column 4` onwards. An empty cell, `.` and `NA` are missing, as in the matrix
 table. `--relative` divides each sample by its own median over the windows
 drawn, so 1× is its usual value, and reads it either side of 1×, a loss in one
-hue and a gain in the other; `--center` reads the values either side of a
-value of its own, as `--center 0` for a log ratio.
+hue and a gain in the other. A sample whose median is 0, as one with no reads
+over most of the windows, has no usual value to be divided by: its row is
+drawn as missing, and the figure names it under the band. `--center` reads the
+values either side of a value of its own, as `--center 0` for a log ratio.
 
 The long form, one sample of one window to a row, is read too: a sequence, a
 start and an end, then the sample and its value.

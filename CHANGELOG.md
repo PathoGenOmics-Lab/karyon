@@ -2035,6 +2035,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of a cell of 0, on the light page and the dark, so a sample that was never
   typed read as one that was, and did not carry the allele.
   `MatrixTrack::missing_color` still sets it.
+- `--heatmap --relative` draws a sample whose median is 0 as missing, and names
+  it under the band. It has no usual depth to be divided by, and was drawn as
+  its raw depths on the key of multiples: its zeros as full losses, a depth of
+  5 as a gain of 5×, and the key ended at `5×`, which paled every gain of the
+  other samples. A table with no other sample is refused, saying so.
+  `MatrixTrack` takes a `footnote`.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn

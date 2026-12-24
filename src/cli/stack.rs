@@ -10274,7 +10274,11 @@ fn heatmap(
     // deeper is not a darker row from end to end and what stands out
     // is what changed along it. Its median over the windows drawn, as
     // the stretches it lost do not move a median the way they move a
-    // mean; a sample with no usual value above nought keeps its own.
+    // mean. A sample with no usual value above nought has nothing to be
+    // read against, and its cells are missing: left as they were, its
+    // depths went on the key of multiples, a raw 5 as a gain of 5×, and
+    // moved the end of the ramp every other sample is read on.
+    let mut unread: Vec<String> = Vec::new();
     if spec.relative {
         for row in &mut rows {
             let mut drawn: Vec<f64> = row
@@ -10291,11 +10295,35 @@ fn heatmap(
             };
             if median > 0.0 {
                 row.values.iter_mut().for_each(|value| *value /= median);
+            } else {
+                row.values.fill(f64::NAN);
+                unread.push(row.name.clone());
             }
+        }
+        let read = |row: &crate::MatrixRow| row.values.iter().any(|value| value.is_finite());
+        if !unread.is_empty() && !rows.iter().any(read) {
+            return Err(BuildError::Absent {
+                track: spec.kind.flag(),
+                path: spec.source.as_ref().map(called).unwrap_or_default(),
+                wanted: "samples with a median above 0",
+                said: "no sample has a median above 0 for --relative to divide by".to_string(),
+            });
         }
     }
     let names: Vec<String> = rows.iter().map(|row| row.name.clone()).collect();
     let mut track = MatrixTrack::windows(windows, rows);
+    if !unread.is_empty() {
+        let held: Vec<(String, usize)> = unread.iter().map(|name| (name.clone(), 0)).collect();
+        let (verb, are) = if unread.len() == 1 {
+            ("has", "is")
+        } else {
+            ("have", "are")
+        };
+        track = track.footnote(format!(
+            "{} {verb} no median above 0 to be read against, and {are} drawn as missing",
+            listed_as(&held, "samples")
+        ));
+    }
     if spec.relative {
         track = track.unit("×");
     }
@@ -14185,6 +14213,39 @@ chr2\t300\t.\tA\tG\t.\t.\t.
             "{error:?}"
         );
         assert!(error.to_string().contains("such as chr1:1-350 around it"));
+    }
+
+    /// A sample with no usual depth, as one that lost the plasmid of a
+    /// window, has nothing for `--relative` to divide by. Its cells are
+    /// missing and the figure says why; left raw, its depth of 5 was a gain
+    /// of 5× and the end of the ramp the others are read on.
+    #[test]
+    fn a_sample_with_no_usual_depth_is_missing_from_a_relative_heatmap() {
+        let depths = "chrom\tstart\tend\tA\tB\nc1\t0\t100\t10\t0\n\
+                      c1\t100\t200\t10\t0\nc1\t200\t300\t20\t0\nc1\t300\t400\t0\t5\n";
+        let alone = "chrom\tstart\tend\tA\nc1\t0\t100\t10\n\
+                     c1\t100\t200\t10\nc1\t200\t300\t20\nc1\t300\t400\t0\n";
+        let none = "chrom\tstart\tend\tB\nc1\t0\t100\t0\nc1\t100\t200\t0\n\
+                    c1\t200\t300\t5\n";
+        let held = [("d.tsv", depths), ("a.tsv", alone), ("b.tsv", none)];
+        let (svg, notes) = drawn_noting("c1:1-400 --heatmap d.tsv --relative", &held);
+        let svg = svg.unwrap();
+        let said = "B has no median above 0 to be read against, and is drawn as missing";
+        assert_eq!(notes, [said]);
+        assert!(svg.contains(&format!(">{said}</text>")), "{svg}");
+        assert!(svg.contains("B, 0 of 4 windows called"), "{svg}");
+        assert!(svg.contains(">missing</text>"), "{svg}");
+        // A is read on the ramp it is read on alone.
+        let by_itself = drawn_from("c1:1-400 --heatmap a.tsv --relative", &held).unwrap();
+        for end in [">0×</text>", ">1×</text>", ">2×</text>"] {
+            assert!(svg.contains(end) && by_itself.contains(end), "{end}: {svg}");
+        }
+        assert!(!svg.contains(">5×</text>"), "{svg}");
+        let refused = drawn_from("c1:1-400 --heatmap b.tsv --relative", &held).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "--heatmap b.tsv: no sample has a median above 0 for --relative to divide by"
+        );
     }
 
     /// A table of windows is a heatmap of its samples, and read against each
