@@ -207,6 +207,7 @@ Structural variant calls as arcs between their two breakpoints, springing from t
 | `.saturating_support(50)` | Read count at which an arc is drawn at full weight | `30` |
 | `.show_footprints(false)` | Shows or hides the bar along the axis under calls that cover sequence | shown |
 | `.show_names(false)` | Shows or hides names over the arcs (`--no-names`) | shown |
+| `.footnote("1 breakend joined to chr2 is not drawn")` | A sentence under the band, which the command line writes where a call in the window has no mark | none |
 
 #### Notes
 
@@ -556,6 +557,7 @@ Pairs of places and a value between them: linkage between variants, contacts bet
 | `.threshold(0.2)` | Draws only the pairs at or above this value (`--threshold`) | every pair |
 | `.log_scale(true)` | Colours on a log scale, `ln(1 + x)` so that nought is the pale end, as a contact map is read; the key says `log(1 + x)` and writes the value half way along (`--log`) | linear |
 | `.color("#d55e00")` | The hue at the top of the ramp (`--color`) | theme accent |
+| `.footnote("1 pair with one place on chr2 is not drawn")` | A sentence under the band, which the command line writes where a pair of the window reaches another sequence | none |
 
 #### Notes
 

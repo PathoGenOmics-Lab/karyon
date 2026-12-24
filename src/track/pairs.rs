@@ -89,6 +89,13 @@ impl Pair {
         }
     }
 
+    /// Whether both places reach into the window from `low` to `high`, which
+    /// is what it takes to draw the pair there.
+    pub(crate) fn touches(&self, (low, high): (u64, u64)) -> bool {
+        let reaches = |(start, end): (u64, u64)| end > start && start < high && end > low;
+        reaches(self.first) && reaches(self.second)
+    }
+
     /// Whether this pair is a single base paired with another, rather than
     /// two stretches.
     fn is_points(&self) -> bool {
@@ -171,6 +178,7 @@ pub struct PairTrack {
     floor: Option<f64>,
     hue: Option<String>,
     log: bool,
+    footnotes: Vec<String>,
 }
 
 impl PairTrack {
@@ -185,7 +193,17 @@ impl PairTrack {
             floor: None,
             hue: None,
             log: false,
+            footnotes: Vec::new(),
         }
+    }
+
+    /// Adds a sentence the figure writes under the band, for what a reader of
+    /// the figure has to know to read the pairs right: how many join a place
+    /// on another sequence and are not among the arcs. See
+    /// [`Track::footnotes`].
+    pub fn footnote(mut self, sentence: impl Into<String>) -> Self {
+        self.footnotes.push(sentence.into());
+        self
     }
 
     /// Colours on a log scale, as a contact map is read: contacts fall by
@@ -251,13 +269,12 @@ impl PairTrack {
 
     /// The pairs that are drawn: a value, above the threshold, and both
     /// places in reach of the window from `low` to `high`.
-    fn drawn(&self, (low, high): (u64, u64)) -> Vec<&Pair> {
-        let touches = |(start, end): (u64, u64)| end > start && start < high && end > low;
+    fn drawn(&self, window: (u64, u64)) -> Vec<&Pair> {
         self.pairs
             .iter()
             .filter(|pair| pair.value.is_finite())
             .filter(|pair| self.floor.map_or(true, |floor| pair.value >= floor))
-            .filter(|pair| touches(pair.first) && touches(pair.second))
+            .filter(|pair| pair.touches(window))
             .collect()
     }
 
@@ -544,6 +561,10 @@ impl Track for PairTrack {
             PairStyle::Triangle => "a triangle of pairs",
             PairStyle::Arcs => "arcs between pairs",
         }
+    }
+
+    fn footnotes(&self, _region: &Region, _px_per_bp: f64, _theme: &Theme) -> Vec<String> {
+        self.footnotes.clone()
     }
 
     fn height(&self, scale: &Scale) -> f64 {

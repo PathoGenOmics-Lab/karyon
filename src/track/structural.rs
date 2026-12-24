@@ -186,6 +186,7 @@ pub struct StructuralTrack {
     saturating_support: u32,
     show_footprints: bool,
     show_names: bool,
+    footnotes: Vec<String>,
 }
 
 impl StructuralTrack {
@@ -201,7 +202,17 @@ impl StructuralTrack {
             saturating_support: 30,
             show_footprints: true,
             show_names: true,
+            footnotes: Vec::new(),
         }
+    }
+
+    /// Adds a sentence the figure writes under the band, for what a reader of
+    /// the figure has to know to read the calls right: how many breakends
+    /// join another sequence and are not among the arcs. See
+    /// [`Track::footnotes`].
+    pub fn footnote(mut self, sentence: impl Into<String>) -> Self {
+        self.footnotes.push(sentence.into());
+        self
     }
 
     /// Sets the text shown in the left gutter.
@@ -411,6 +422,10 @@ fn arch_against(call: &StructuralVariant, widest: f64) -> f64 {
 impl Track for StructuralTrack {
     fn noun(&self) -> &str {
         "structural variants"
+    }
+
+    fn footnotes(&self, _region: &Region, _px_per_bp: f64, _theme: &Theme) -> Vec<String> {
+        self.footnotes.clone()
     }
 
     fn height(&self, _scale: &Scale) -> f64 {

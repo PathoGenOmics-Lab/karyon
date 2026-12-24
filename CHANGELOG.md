@@ -2009,6 +2009,18 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   mark was drawn for it; a sample homozygous for it had an empty row. A call
   whose REF reaches the window but whose own allele changes nothing in it is
   left out of the key as well.
+- A breakend whose mate is on another sequence, a call of a class with no
+  glyph, as `<CNV>`, and a split read or a pair that reaches another sequence
+  are said under the band, as `1 breakend joined to chr2 and 1 CNV call are not
+  drawn`, and on standard error for a circle. They were left out without a
+  word, and where the window held nothing else the command refused with `no
+  structural calls in chr1:1-1000, though the file holds 2` for calls inside
+  it; the refusal now says what the window holds. `StructuralTrack`,
+  `SplitReadTrack` and `PairTrack` take a `footnote`, and
+  `read::structural::Calls` and `read::split::SplitReads` count what they leave
+  out in the window alone and name the sequences it reaches. A panel of several
+  places with no structural call or split read in it says so in its band, as
+  other tracks do, where it refused the whole figure.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn

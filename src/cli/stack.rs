@@ -118,6 +118,26 @@ pub enum BuildError {
         /// The `--rename` that would draw it, where one plainly would.
         rename: Option<Box<(String, String)>>,
     },
+    /// A window that holds records of the kind asked for and none the figure
+    /// has a mark for: breakends whose mates are on another sequence, split
+    /// reads and pairs that reach one, or calls of a class with no glyph.
+    ///
+    /// Separate from [`BuildError::Elsewhere`], which says the window holds
+    /// none: told that of a call inside it, a reader looks for the mistake in
+    /// the region they wrote.
+    Unmarked {
+        /// Which track wanted it.
+        track: &'static str,
+        /// What it was called.
+        path: String,
+        /// What was expected in it.
+        wanted: &'static str,
+        /// The locus that was asked for.
+        region: String,
+        /// What the window holds instead, counted: `2 breakends joined to
+        /// chr2 and 1 CNV call`.
+        holds: String,
+    },
     /// A reference whose bases stop before the region starts, or start after
     /// it ends.
     ///
@@ -790,6 +810,16 @@ impl fmt::Display for BuildError {
                 }
                 Ok(())
             }
+            BuildError::Unmarked {
+                track,
+                path,
+                wanted,
+                region,
+                holds,
+            } => write!(
+                f,
+                "--{track} {path}: no {wanted} to draw in {region}, which holds {holds}"
+            ),
             BuildError::Unplaced { path } => write!(
                 f,
                 "{path}: its name does not say what it holds; put its track before it, as \
@@ -1655,6 +1685,9 @@ fn circle_rings(
                 }
             }
         };
+        for note in &ringed.notes {
+            files.note(note);
+        }
         built.push(ringed);
     }
 
@@ -1777,6 +1810,9 @@ struct Ringed {
     /// Chords across the middle: a breakend join's two ends, each a span,
     /// and its colour.
     chords: Vec<Join>,
+    /// What the ring leaves out of what its file holds, said to whoever drew
+    /// it, since a circle has no room under a ring for a sentence.
+    notes: Vec<String>,
 }
 
 /// A chord across a circle: its two ends, each a span, and its colour.
@@ -1807,6 +1843,7 @@ impl Ringed {
             name: None,
             legend: crate::Legend::new(),
             chords: Vec::new(),
+            notes: Vec::new(),
         }
     }
 }
@@ -1894,6 +1931,7 @@ fn ring_of(
         Kind::Sequence => default_label(spec).map(|stem| format!("{stem} GC skew")),
         _ => default_label(spec),
     });
+    let mut notes: Vec<String> = Vec::new();
     let (above, below) = match &spec.color {
         Some(color) => (color.clone(), color.clone()),
         None => (theme.color(0).to_string(), theme.color(1).to_string()),
@@ -2100,17 +2138,11 @@ fn ring_of(
             if found.records == 0 {
                 return Err(empty("variant calls"));
             }
+            let left_out = unmarked_calls(&found);
             if found.variants.is_empty() {
-                return Err(BuildError::Elsewhere {
-                    track: name,
-                    path: path.clone(),
-                    wanted: "structural calls",
-                    held: found.records,
-                    named: String::new(),
-                    region: region.to_string(),
-                    rename: None,
-                });
+                return Err(no_calls(name, &path, &found, left_out, region));
             }
+            notes.extend(left_out.map(|(count, said)| not_drawn(&said, count)));
             // The colour a band of calls gives each class. A call that covers
             // reference is its footprint on the ring, an insertion one base
             // held open by the ring's floor, and a breakend join on the
@@ -2182,6 +2214,7 @@ fn ring_of(
         name: label,
         legend,
         chords,
+        notes,
     })
 }
 
@@ -2444,11 +2477,19 @@ fn build_one(
                     // panel of the figure with it.
                     (
                         None,
-                        BuildError::Empty { wanted, .. } | BuildError::Absent { wanted, .. },
+                        BuildError::Empty { wanted, .. }
+                        | BuildError::Absent { wanted, .. }
+                        | BuildError::Elsewhere { wanted, .. },
                     ) if tolerant => Box::new(Nothing {
                         label: spec.label.clone().or_else(|| default_label(spec)),
                         said: format!("no {wanted} here"),
                     }),
+                    (None, BuildError::Unmarked { wanted, holds, .. }) if tolerant => {
+                        Box::new(Nothing {
+                            label: spec.label.clone().or_else(|| default_label(spec)),
+                            said: format!("no {wanted} to draw here, only {holds}"),
+                        })
+                    }
                     (None, error) => return Err(explained(error, spec, known, files)),
                 }
             }
@@ -8344,6 +8385,112 @@ fn listed_as(held: &[(String, usize)], things: &str) -> String {
     }
 }
 
+/// [`listed`], for names with no count of their own.
+fn listed_names(names: &[String]) -> String {
+    let held: Vec<(String, usize)> = names.iter().map(|name| (name.clone(), 0)).collect();
+    listed(&held)
+}
+
+/// A count and what it counts: `1 pair`, `2 pairs`.
+fn many(count: usize, thing: &str) -> String {
+    let s = if count == 1 { "" } else { "s" };
+    format!(
+        "{} {thing}{s}",
+        crate::track::axis::group_thousands(count as u64)
+    )
+}
+
+/// What a figure says of the records of its window it has no mark for.
+fn not_drawn(said: &str, count: usize) -> String {
+    format!("{said} {} not drawn", if count == 1 { "is" } else { "are" })
+}
+
+/// The structural records of the window a figure along one sequence has no
+/// mark for, how many and what they are. `None` where it draws them all.
+fn unmarked_calls(found: &read::structural::Calls) -> Option<(usize, String)> {
+    let mut said = Vec::new();
+    let mated = found.half_a_join - found.mateless;
+    if mated > 0 {
+        said.push(format!(
+            "{} joined to {}",
+            many(mated, "breakend"),
+            listed_names(&found.joined)
+        ));
+    }
+    if found.mateless > 0 {
+        said.push(format!("{} with no mate", many(found.mateless, "breakend")));
+    }
+    if found.unclassified > 0 {
+        // The class where they share one, which is what a reader looks up,
+        // and the classes after the count where they do not.
+        said.push(match found.classes.as_slice() {
+            [one] => many(found.unclassified, &format!("{one} call")),
+            several => format!(
+                "{} of other classes, {}",
+                many(found.unclassified, "call"),
+                listed_as(
+                    &several
+                        .iter()
+                        .map(|name| (name.clone(), 0))
+                        .collect::<Vec<_>>(),
+                    "classes"
+                )
+            ),
+        });
+    }
+    (!said.is_empty()).then(|| (found.half_a_join + found.unclassified, joined(&said)))
+}
+
+/// The split reads of the window that are not drawn, how many and why.
+/// `None` where they all are.
+fn unmarked_reads(found: &read::split::SplitReads) -> Option<(usize, String)> {
+    let mut said = Vec::new();
+    if found.elsewhere > 0 {
+        said.push(format!(
+            "{} with a piece on {}",
+            many(found.elsewhere, "split read"),
+            listed_names(&found.visited)
+        ));
+    }
+    if found.ambiguous_order > 0 {
+        said.push(format!(
+            "{} whose alignments disagree on its length",
+            many(found.ambiguous_order, "split read")
+        ));
+    }
+    (!said.is_empty()).then(|| (found.elsewhere + found.ambiguous_order, joined(&said)))
+}
+
+/// Why a VCF with records in it gives a figure of `region` no structural
+/// call: what the window holds that has no mark, or that it holds none.
+fn no_calls(
+    track: &'static str,
+    path: &str,
+    found: &read::structural::Calls,
+    left_out: Option<(usize, String)>,
+    region: &Region,
+) -> BuildError {
+    let (path, wanted, region) = (path.to_string(), "structural calls", region.to_string());
+    match left_out {
+        Some((_, holds)) => BuildError::Unmarked {
+            track,
+            path,
+            wanted,
+            region,
+            holds,
+        },
+        None => BuildError::Elsewhere {
+            track,
+            path,
+            wanted,
+            held: found.records,
+            named: String::new(),
+            region,
+            rename: None,
+        },
+    }
+}
+
 /// Builds one track from its flags and its file.
 ///
 /// A file read through its index whose window a reader refuses is read again
@@ -9200,18 +9347,14 @@ fn built(
             if found.records == 0 {
                 return Err(empty("variant calls"));
             }
+            let left_out = unmarked_calls(&found);
             if found.variants.is_empty() {
-                return Err(BuildError::Elsewhere {
-                    track: name,
-                    path: path.clone(),
-                    wanted: "structural calls",
-                    held: found.records,
-                    named: String::new(),
-                    region: region.to_string(),
-                    rename: None,
-                });
+                return Err(no_calls(name, &path, &found, left_out, region));
             }
             let mut track = StructuralTrack::new(found.variants);
+            if let Some((count, said)) = left_out {
+                track = track.footnote(not_drawn(&said, count));
+            }
             if spec.no_names {
                 track = track.show_names(false);
             }
@@ -9227,18 +9370,31 @@ fn built(
             if found.records == 0 {
                 return Err(empty("alignments"));
             }
+            let left_out = unmarked_reads(&found);
             if found.reads.is_empty() {
-                return Err(BuildError::Elsewhere {
-                    track: name,
-                    path: path.clone(),
-                    wanted: "split reads",
-                    held: found.records,
-                    named: String::new(),
-                    region: region.to_string(),
-                    rename: None,
+                return Err(match left_out {
+                    Some((_, holds)) => BuildError::Unmarked {
+                        track: name,
+                        path: path.clone(),
+                        wanted: "split reads",
+                        region: region.to_string(),
+                        holds,
+                    },
+                    None => BuildError::Elsewhere {
+                        track: name,
+                        path: path.clone(),
+                        wanted: "split reads",
+                        held: found.records,
+                        named: String::new(),
+                        region: region.to_string(),
+                        rename: None,
+                    },
                 });
             }
             let mut track = SplitReadTrack::new(found.reads);
+            if let Some((count, said)) = left_out {
+                track = track.footnote(not_drawn(&said, count));
+            }
             if let Some(px) = spec.row_height {
                 track = track.row_height(px);
             }
@@ -9731,9 +9887,30 @@ fn built(
                     held: None,
                 });
             }
-            let (pairs, measured) = wrap(name, &path, read::pairs::pairs(&text, region))?;
-            if pairs.is_empty() {
-                return Err(empty("pairs"));
+            let found = wrap(name, &path, read::pairs::found(&text, region))?;
+            let left_out = (found.elsewhere > 0).then(|| {
+                let pairs = many(found.elsewhere, "pair");
+                format!("{pairs} with one place on {}", listed_names(&found.joined))
+            });
+            let read::pairs::Found {
+                pairs,
+                measured,
+                elsewhere,
+                ..
+            } = found;
+            let window = (region.start(), region.end());
+            match left_out.clone() {
+                Some(holds) if !pairs.iter().any(|pair| pair.touches(window)) => {
+                    return Err(BuildError::Unmarked {
+                        track: name,
+                        path: path.clone(),
+                        wanted: "pairs",
+                        region: region.to_string(),
+                        holds,
+                    });
+                }
+                _ if pairs.is_empty() => return Err(empty("pairs")),
+                _ => {}
             }
             // A triangle where most of the pairs the places could make were
             // measured, as linkage and contacts are, and arcs where a few were.
@@ -9749,6 +9926,9 @@ fn built(
                 }
             });
             let mut track = PairTrack::new(pairs).style(style);
+            if let Some(said) = left_out {
+                track = track.footnote(not_drawn(&said, elsewhere));
+            }
             // An r² of 0.4 is weak linkage whatever else is in the window, so
             // a correlation is read against one rather than its own largest.
             if correlation {
@@ -15249,6 +15429,88 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         assert!(said.contains("is on 4"), "{said}");
     }
 
+    /// A figure along one sequence has no mark for a breakend whose mate is
+    /// on another, a split read or a pair that reaches one, or a call of a
+    /// class with no glyph. It says under the band how many it left out, and
+    /// where the window holds nothing else the refusal says what it does
+    /// hold, which blamed the region for records inside it. A panel says it
+    /// in the band, and one with no call at all says that.
+    #[test]
+    fn what_joins_another_sequence_is_said_and_not_dropped() {
+        let sam = |name: &str, tag: &str| {
+            format!("{name}\t0\tchr1\t701\t60\t50M50S\t*\t0\t0\t*\t*\tSA:Z:{tag},+,50S50M,60,0;\n")
+        };
+        let (own, other) = (sam("m1", "chr1,300"), sam("m2", "chr2,300"));
+        let both = format!("{own}{other}");
+        let mate = "chr1\t900\tb\tN\tN[chr2:500[\t9\tPASS\tSVTYPE=BND\n";
+        let class = "chr1\t950\tc\tN\t<CNV>\t9\tPASS\tSVTYPE=CNV;END=990\n";
+        let calls = format!("{mate}{class}");
+        let drawn = format!("chr1\t100\td\tN\t<DEL>\t9\tPASS\tSVTYPE=DEL;END=300\n{calls}");
+        let pairs = "chr1\t100\t110\tchr1\t300\t310\tl\t5\nchr2\t300\t310\tchr1\t50\t60\tt\t3\n";
+        let linked = "CHR_A BP_A CHR_B BP_B R2\n1 100 1 300 0.5\n1 100 2 300 0.4\n1 5000 2 9 0.4\n";
+        let held = [
+            ("calls.vcf", calls.as_str()),
+            ("drawn.vcf", drawn.as_str()),
+            ("other.sam", other.as_str()),
+            ("both.sam", both.as_str()),
+            ("trans.bedpe", pairs.split_inclusive('\n').nth(1).unwrap()),
+            ("pairs.bedpe", pairs),
+            ("linked.ld", linked),
+        ];
+        for (line, said) in [
+            (
+                "chr1:1-1000 --structural drawn.vcf",
+                "1 breakend joined to chr2 and 1 CNV call are not drawn",
+            ),
+            (
+                "chr1:1-1000 --split-reads both.sam",
+                "1 split read with a piece on chr2 is not drawn",
+            ),
+            (
+                "chr1:1-1000 --pairs pairs.bedpe",
+                "1 pair with one place on chr2 is not drawn",
+            ),
+            (
+                "1:1-1000 --pairs linked.ld",
+                "1 pair with one place on 2 is not drawn",
+            ),
+        ] {
+            let svg = drawn_from(line, &held).unwrap();
+            assert!(svg.contains(&format!(">{said}</text>")), "{line}: {svg}");
+        }
+        for (line, said) in [
+            (
+                "chr1:1-1000 --structural calls.vcf",
+                "--structural calls.vcf: no structural calls to draw in chr1:1-1000, which \
+                 holds 1 breakend joined to chr2 and 1 CNV call",
+            ),
+            (
+                "chr1:1-1000 --split-reads other.sam",
+                "--split-reads other.sam: no split reads to draw in chr1:1-1000, which holds \
+                 1 split read with a piece on chr2",
+            ),
+            (
+                "chr1:1-1000 --pairs trans.bedpe",
+                "--pairs trans.bedpe: no pairs to draw in chr1:1-1000, which holds 1 pair \
+                 with one place on chr2",
+            ),
+            (
+                "chr1:2000-3000 --structural drawn.vcf",
+                "--structural drawn.vcf: no structural calls in chr1:2000-3000, though the \
+                 file holds 3",
+            ),
+        ] {
+            assert_eq!(drawn_from(line, &held).unwrap_err().to_string(), said);
+        }
+        let svg = drawn_from("chr1:1-1000 chr1:2000-3000 --structural calls.vcf", &held).unwrap();
+        for said in [
+            "no structural calls to draw here, only 1 breakend joined to chr2 and 1 CNV call",
+            "no structural calls here",
+        ] {
+            assert_eq!(svg.matches(&format!(">{said}</text>")).count(), 1, "{svg}");
+        }
+    }
+
     /// Several places are one panel each, the same tracks over each, the
     /// title over them all and the key once under them. A track with nothing
     /// in one place is a band there that says so, where it refused the whole
@@ -20634,7 +20896,7 @@ chr1\t.\tCDS\t1201\t1300\t.\t+\t2\tID=c1;Name=abcA
 
     /// A deletion is an arc on its ring, and a breakend join on the sequence
     /// a chord across the middle; a join to another sequence has nowhere to
-    /// go on a circle of one.
+    /// go on a circle of one, which is said to whoever drew it.
     #[test]
     fn a_breakend_join_is_a_chord_and_a_deletion_is_an_arc() {
         let calls = "##fileformat=VCFv4.2\n##contig=<ID=chrC,length=100000>\n\
@@ -20645,6 +20907,11 @@ chr1\t.\tCDS\t1201\t1300\t.\t+\t2\tID=c1;Name=abcA
                      chrC\t80000\tbnd3\tN\tN[chrD:100[\t60\tPASS\tSVTYPE=BND\n";
         let svg = circle("chrC --circular --structural sv.vcf", &[("sv.vcf", calls)]).unwrap();
         assert_eq!(svg.matches("<title>link, source").count(), 1, "{svg}");
+        let mut held = Held::new();
+        held.insert("sv.vcf", calls);
+        let line = invocation("chrC --circular --structural sv.vcf");
+        build_files(&line, &mut held, |_, _| None).unwrap();
+        assert_eq!(held.notes, ["1 breakend joined to chrD is not drawn"]);
         // The mate's position, 70,000, is the last base of the join, as the
         // file writes it, not the base after it.
         assert!(

@@ -29,6 +29,7 @@
 
 use std::fmt::Write as _;
 
+use crate::region::Region;
 use crate::scale::Scale;
 use crate::svg::{num, text_width, Anchor};
 use crate::theme::{mix, Theme};
@@ -224,6 +225,7 @@ pub struct SplitReadTrack {
     show_names: bool,
     ramp: bool,
     color: Option<String>,
+    footnotes: Vec<String>,
 }
 
 impl SplitReadTrack {
@@ -238,7 +240,17 @@ impl SplitReadTrack {
             show_names: true,
             ramp: true,
             color: None,
+            footnotes: Vec::new(),
         }
+    }
+
+    /// Adds a sentence the figure writes under the band, for what a reader of
+    /// the figure has to know to read the molecules right: how many others
+    /// have a piece on another sequence and are not among the rows. See
+    /// [`Track::footnotes`].
+    pub fn footnote(mut self, sentence: impl Into<String>) -> Self {
+        self.footnotes.push(sentence.into());
+        self
     }
 
     /// Sets the text shown in the left gutter.
@@ -365,6 +377,10 @@ impl SplitReadTrack {
 impl Track for SplitReadTrack {
     fn noun(&self) -> &str {
         "reads aligned in pieces"
+    }
+
+    fn footnotes(&self, _region: &Region, _px_per_bp: f64, _theme: &Theme) -> Vec<String> {
+        self.footnotes.clone()
     }
 
     fn height(&self, _scale: &Scale) -> f64 {
@@ -630,7 +646,6 @@ fn row_rect(track: &SplitReadTrack, band: crate::track::Rect, row: usize) -> cra
 mod tests {
     use super::*;
     use crate::figure::Figure;
-    use crate::region::Region;
 
     fn scale(start: u64, end: u64) -> Scale {
         Scale::new(&Region::new("chr", start, end).unwrap(), 0.0, 900.0)

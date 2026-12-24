@@ -132,6 +132,7 @@ One row per molecule and one bar per alignment, with connectors saying in what o
 | `.show_names(false)` | Shows or hides read names (`--no-names`) | shown |
 | `.read_ramp(false)` | Whether colour ramps along the read from its 5' end | on |
 | `.color("#0072b2")` | Base colour the ramp is built from | from the theme |
+| `.footnote("1 split read with a piece on chr2 is not drawn")` | A sentence under the band, which the command line writes where a molecule of the window reaches another sequence | none |
 
 #### Notes
 
