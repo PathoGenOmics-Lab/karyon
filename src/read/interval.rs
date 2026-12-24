@@ -452,6 +452,10 @@ struct Node<'a> {
     first: usize,
     /// The pieces under it: exons, coding stretches, untranslated ones.
     parts: Vec<(Part, u64, u64)>,
+    /// Where each of its own rows lies. GFF3 writes a feature in pieces as
+    /// rows under one `ID=`, a CDS over its exons or an alignment over its
+    /// blocks, and most features are one.
+    pieces: Vec<(u64, u64)>,
     /// Its coding pieces as their rows write them, for [`Level::Coding`],
     /// each with whether it is a `start_codon` or a `stop_codon` row, which a
     /// CDS row may hold already.
@@ -477,6 +481,7 @@ impl<'a> Node<'a> {
             kind: "",
             first,
             parts: Vec::new(),
+            pieces: Vec::new(),
             rows: Vec::new(),
             members: Vec::new(),
             children: Vec::new(),
@@ -543,8 +548,16 @@ fn structure(node: &Node<'_>, span: (u64, u64)) -> Shape {
             .map(|&(_, start, end)| (start, end))
             .collect()
     };
-    let coding = of(&[Part::Coding]);
+    let mut coding = of(&[Part::Coding]);
     let mut exons = of(&[Part::Exon]);
+    // Nothing under it, and rows of its own: those are its exons, and what
+    // codes where they are a CDS's.
+    if node.parts.is_empty() && node.pieces.len() > 1 {
+        exons.clone_from(&node.pieces);
+        if part(node.kind) == Some(Part::Coding) {
+            coding.clone_from(&node.pieces);
+        }
+    }
     if exons.is_empty() {
         let mut pieces = of(&[Part::Coding, Part::Untranslated]);
         pieces.sort_unstable();
@@ -676,9 +689,23 @@ fn assemble(rows: &[Columns<'_>], level: Level) -> Result<Vec<Model>, ReadError>
             continue;
         }
 
-        let key =
+        let mut key =
             declared_as(cols).map_or(Key::Row(index), |(space, name)| Key::Named(space, name));
+        // One name on two rows that cannot be pieces of one feature, being of
+        // two kinds or strands with room between them, is two features.
+        if matches!(level, Level::Gene | Level::Transcript) {
+            let apart = nodes.get(&key).is_some_and(|node| {
+                node.row.as_ref().is_some_and(|row| {
+                    (row.strand != feature.strand || node.kind != kind)
+                        && (feature.start >= row.end || feature.end <= row.start)
+                })
+            });
+            if apart {
+                key = Key::Row(index);
+            }
+        }
         let node = nodes.entry(key).or_insert_with(|| Node::new(index));
+        let same_kind = node.kind == kind;
         node.first = node.first.min(index);
         node.kind = kind;
         if level == Level::Neighbourhood {
@@ -702,13 +729,19 @@ fn assemble(rows: &[Columns<'_>], level: Level) -> Result<Vec<Model>, ReadError>
                     None => *row = Some(feature),
                 }
             }
-            // Rows of one feature written in pieces are one gene here too: the
-            // last of them alone would be a gene cut short beside the others.
-            (Level::Neighbourhood, _, Some(row)) => {
+            // Rows of one feature written in pieces are one feature: the last
+            // of them alone was drawn, a gene cut short with nothing said.
+            (_, _, Some(row)) => {
+                if same_kind {
+                    node.pieces.push((feature.start, feature.end));
+                }
                 row.start = row.start.min(feature.start);
                 row.end = row.end.max(feature.end);
             }
-            (_, _, row) => *row = Some(feature),
+            (_, _, row) => {
+                node.pieces.push((feature.start, feature.end));
+                *row = Some(feature);
+            }
         }
         node.names.clear();
         node.reach = None;
@@ -803,7 +836,7 @@ fn assemble(rows: &[Columns<'_>], level: Level) -> Result<Vec<Model>, ReadError>
             Vec::new()
         };
         let mut transcripts: Vec<(Feature, Shape)> = Vec::new();
-        if !top.parts.is_empty() {
+        if !top.parts.is_empty() || (children.is_empty() && top.pieces.len() > 1) {
             let shape = structure(top, (feature.start, feature.end));
             transcripts.push((feature.clone(), shape));
         }
@@ -2486,6 +2519,51 @@ chr1\t.\tCDS\tten\t900\t.\t+\t0\tID=c1;Parent=g1
         assert_eq!(read[0].feature.exons, [(1_000, 1_500), (8_000, 9_000)]);
         assert_eq!(read[0].feature.gene.as_deref(), Some("alpha"));
         assert_eq!(read[0].rows.len(), 2);
+    }
+
+    /// A feature of several rows under one `ID=`, as GFF3 writes one in
+    /// pieces, is drawn with all of them: the last row alone was, and the
+    /// rest of the gene was missing with nothing said. Two features given one
+    /// name by mistake are two.
+    #[test]
+    fn a_feature_written_in_pieces_under_one_id_is_drawn_whole() {
+        let window = Region::new("chr1", 0, 1_000).unwrap();
+        let read = |rows: &[(&str, u64, u64, char)]| {
+            let mut gff = String::from("##gff-version 3\n");
+            for (kind, start, end, strand) in rows {
+                gff += &format!("chr1\t.\t{kind}\t{start}\t{end}\t.\t{strand}\t.\tID=c;Name=n\n");
+            }
+            features(&gff, &window, None).unwrap()
+        };
+        let split = read(&[("CDS", 500, 800, '+'), ("CDS", 101, 300, '+')]);
+        assert_eq!(split.len(), 1);
+        assert_eq!((split[0].start, split[0].end), (100, 800));
+        assert_eq!(split[0].exons, [(100, 300), (499, 800)]);
+        assert_eq!(split[0].coding, split[0].exons);
+        let blocks = read(&[("match", 101, 300, '-'), ("match", 500, 800, '-')]);
+        assert_eq!(blocks[0].exons, [(100, 300), (499, 800)]);
+        assert!(blocks[0].coding.is_empty(), "an alignment codes nothing");
+        // Pieces that meet, a row said twice, and a gene over its own CDS are
+        // each one piece.
+        for (rows, span) in [
+            ([("CDS", 101, 300, '+'), ("CDS", 300, 800, '+')], (100, 800)),
+            ([("CDS", 101, 300, '+'), ("CDS", 101, 300, '+')], (100, 300)),
+            (
+                [("gene", 101, 300, '+'), ("CDS", 121, 280, '+')],
+                (100, 300),
+            ),
+        ] {
+            let one = read(&rows);
+            assert_eq!(one.len(), 1, "{rows:?}");
+            assert_eq!((one[0].start, one[0].end), span, "{rows:?}");
+            assert!(one[0].exons.is_empty(), "{rows:?}: {:?}", one[0].exons);
+        }
+        for rows in [
+            [("repeat", 101, 300, '+'), ("repeat", 500, 800, '-')],
+            [("gene", 101, 300, '+'), ("tRNA", 500, 800, '+')],
+        ] {
+            assert_eq!(read(&rows).len(), 2, "{rows:?}");
+        }
     }
 
     /// A BED row's thick span is what codes, even from end to end, and a BED

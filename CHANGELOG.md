@@ -1874,6 +1874,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A GFF3 feature written in several rows under one `ID=`, a CDS in pieces with no
+  gene over it or an alignment in blocks, is drawn with all of them. Its last
+  row alone was drawn, with nothing said of the others.
 - A place written out in a note under a narrow band goes on to a second line,
   where it ran past the edge of the image.
 - The scale bar of a tree of close isolates says how long it is. It was written

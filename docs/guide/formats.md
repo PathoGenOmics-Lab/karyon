@@ -492,7 +492,9 @@ Attribute values are percent-decoded, so
 the gene, its transcripts, their exons and the CDS, and a row whose `Parent=`
 or `Derives_from=` names a row in the file is left out, so the gene stands for
 all of them. A part whose whole is not in the file, a file cut down to CDS rows
-for instance, is drawn. A `region`, `chromosome`, `scaffold`, `supercontig`,
+for instance, is drawn. Rows under one `ID=`, as a CDS in pieces or an alignment
+in blocks is written, are one feature with a line between its pieces. A
+`region`, `chromosome`, `scaffold`, `supercontig`,
 `databank_entry` or `source` row that starts at base 1 describes the sequence
 rather than something on it, as NCBI's first row for each sequence does, and is
 left out too. To draw one level on purpose, filter first:
