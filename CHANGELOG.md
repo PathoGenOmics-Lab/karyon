@@ -1997,6 +1997,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the band, so the whole of the arch was cut off: a figure of one molecule
   showed its two segments and nothing between them. The band is a few pixels
   taller where the first molecule has a junction that runs forward.
+- A depth of nought all across the window, as a deleted region has or a BAM
+  with no read there, is drawn as one: the profile along the foot of its band,
+  with the `0` it stands at beside it. Such a band held nothing but the rule
+  under it, as a band where nothing was measured does, so a sample that had
+  lost the region looked like a track that had failed to draw.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn
