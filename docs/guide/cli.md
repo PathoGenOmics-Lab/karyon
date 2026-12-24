@@ -56,7 +56,9 @@ Four rules cover every command:
     itself at the top right, the key is drawn once after them all, `--title`
     goes over the whole figure, and a track with nothing in one place says so
     there, as `no variants here`, where a figure of that place alone is
-    refused.
+    refused. A place on a sequence no file of the figure names is refused among
+    several too, since its name is almost always written wrong, and so are
+    several places with nothing in any of them.
 2. **Each file, or each track flag and its file, starts a track.** A file
    named on its own is the kind of track its name says, as the table below
    has it; a flag in front chooses the kind, as `--pileup reads.bam`. Tracks
@@ -1086,7 +1088,8 @@ chromosome of 4.7 million spans draws that way in a hundredth of a second and
 kent's tools index only the sequences that hold data, so a bigWig or a bigBed
 written against a whole genome's lengths may name a few of its sequences. Over
 several places, one on a sequence the file does not name says it has nothing
-there, as the text the file was written from would; drawn alone, that place is
+there, as the text the file was written from would, where another file of the
+figure names the sequence; drawn alone, or with no file that does, that place is
 refused naming the sequences the file does have.
 
 A bigBed keeps the columns its header says are BED's own: all twelve of a

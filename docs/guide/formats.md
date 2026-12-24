@@ -305,7 +305,8 @@ UCSC's `bedGraphToBigWig` and `wigToBigWig` write it, and so does deepTools'
 kent indexes only the sequences that hold data, so a bigWig written against a
 genome's lengths names those and no others. Over several places, one on a
 sequence it does not name holds none of its values and says so there, as the
-bedGraph it was written from does.
+bedGraph it was written from does, where another file of the figure names the
+sequence; where none does, the place is refused.
 
 `--coverage` reads it at the scale it is drawn at. Where a pixel holds two bins
 or more of a zoom level, the coarsest such level is read instead of the values
@@ -457,8 +458,8 @@ sequences costs no more: placed by a name in one of 20.9 MB naming 200,000
 sequences, a figure is drawn in 0.9 s, where it took 16 s.
 
 Like a bigWig, a bigBed names only the sequences that hold rows, and over
-several places, one on a sequence it does not name says it has no features
-there, as the BED it was written from does.
+several places, one on a sequence it does not name and another file of the
+figure does says it has no features there, as the BED it was written from does.
 
 ### GFF3 { #gff3 }
 

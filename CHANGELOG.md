@@ -3153,6 +3153,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `TanglegramTrack` names the tips only one of its trees has. Names were written
   with the ties, so a tip with nothing to join was a branch with no name, under
   a count that said how many there were and not which.
+- Among several places, one on a sequence no file of the figure names is
+  refused, and so are several places with nothing in any of them. A mistyped
+  sequence drew a panel saying there were no features and no variants there, and
+  exited 0, where the same place on its own was refused naming the sequence the
+  file is on. A place with nothing in it on a sequence some file does name, by
+  its rows or by a length in its header, is still a panel that says so.
 
 ### Changed
 
