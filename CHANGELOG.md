@@ -1992,6 +1992,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   alert a surveillance panel names and the median a circle's key gives are
   written the same way. A number that needed two decimals or fewer is the one
   it was.
+- The line joining the first molecule of a split-read track to its next segment
+  is drawn. It arches over its row, and the first row sat at the very top of
+  the band, so the whole of the arch was cut off: a figure of one molecule
+  showed its two segments and nothing between them. The band is a few pixels
+  taller where the first molecule has a junction that runs forward.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn
