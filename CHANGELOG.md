@@ -3143,6 +3143,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A pileup coloured by strand draws reads thinner than their own edge. With a
   thick hairline in the theme, or a read height of one pixel at a larger scale,
   the two bounds the corners are held between crossed and the program stopped.
+- `Rings` and `Panels` take a setting that is not finite as `Figure` does. An
+  origin gap that was not a number stopped the program at the first gene, and an
+  infinite diameter, margin or gap wrote an image nothing by nothing.
+  `Figure::track_gap` does the same.
 
 ### Changed
 

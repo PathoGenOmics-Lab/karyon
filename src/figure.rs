@@ -326,9 +326,10 @@ impl Figure {
         self
     }
 
-    /// Sets the vertical gap between tracks.
+    /// Sets the vertical gap between tracks. One that is negative or not
+    /// finite is taken as zero, as a margin is.
     pub fn track_gap(mut self, gap: f64) -> Self {
-        self.track_gap = gap.max(0.0);
+        self.track_gap = crate::svg::finite_within(gap, 0.0, f64::MAX, 0.0);
         self
     }
 

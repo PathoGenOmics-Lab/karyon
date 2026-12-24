@@ -56,7 +56,7 @@ use std::path::Path;
 use crate::pdf::Pdf;
 use crate::rings::Drawing;
 use crate::style::RenderProfile;
-use crate::svg::{escape, num, text_width, Anchor, SvgWriter};
+use crate::svg::{escape, finite_within, num, text_width, Anchor, SvgWriter};
 use crate::theme::Theme;
 
 /// What a panel is rendered with in place of the prefix its ids will carry.
@@ -159,9 +159,12 @@ impl Panels {
         }
     }
 
-    /// Sets the vertical gap between panels.
+    /// Sets the vertical gap between panels. One that is negative or not
+    /// finite is taken as zero, as every length of the sheet is: they are added
+    /// into its size, and a sheet whose size is not a number is written out
+    /// empty.
     pub fn gap(mut self, gap: f64) -> Self {
-        self.gap = gap.max(0.0);
+        self.gap = finite_within(gap, 0.0, f64::MAX, 0.0);
         self
     }
 
@@ -191,13 +194,13 @@ impl Panels {
 
     /// Sets the horizontal gap between columns.
     pub fn column_gap(mut self, gap: f64) -> Self {
-        self.column_gap = gap.max(0.0);
+        self.column_gap = finite_within(gap, 0.0, f64::MAX, 0.0);
         self
     }
 
     /// Sets the whitespace around the whole sheet.
     pub fn margin(mut self, margin: f64) -> Self {
-        self.margin = margin.max(0.0);
+        self.margin = finite_within(margin, 0.0, f64::MAX, 0.0);
         self
     }
 
@@ -971,6 +974,21 @@ mod tests {
             (two - one - panel - 18.0).abs() < 1e-9,
             "one gap between two"
         );
+    }
+
+    #[test]
+    fn a_length_that_is_not_finite_is_none_rather_than_an_empty_sheet() {
+        let two = || Panels::new().push_bare(&figure()).push_bare(&figure());
+        let none = two()
+            .margin(0.0)
+            .gap(0.0)
+            .column_gap(0.0)
+            .columns(2)
+            .to_svg();
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            let sheet = two().margin(bad).gap(bad).column_gap(bad).columns(2);
+            assert_eq!(sheet.to_svg(), none, "{bad}");
+        }
     }
 
     #[test]
