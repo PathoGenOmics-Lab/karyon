@@ -3133,6 +3133,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `read::locus::Loci::links` joins this way; `read::locus::links` still takes
   loci built by hand and joins by the name each gene is drawn under. A name two
   genes share is refused only where a homology uses it, and the row is named.
+- `LocusTrack` makes room for the names under its last row. A gene too short to
+  hold its name has it written underneath, and nothing was kept under the last
+  genome for that, so its names were cut off and only the genomes above it had
+  any.
 
 ### Changed
 
