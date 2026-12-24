@@ -5711,6 +5711,59 @@ mod tests {
         );
     }
 
+    /// The playground knows which flags describe the figure rather than a
+    /// track, since those stay where a file is drawn by another track and the
+    /// track's own options go.
+    #[test]
+    fn the_playground_knows_which_flags_are_the_figure_s() {
+        const SHIM: &str = include_str!("../../docs/assets/karyon-wasm.js");
+        let listed = SHIM
+            .split_once("var FIGURE = [")
+            .expect("the playground has no FIGURE list")
+            .1
+            .split_once("];")
+            .expect("the FIGURE list does not end")
+            .0;
+        let mut figure: Vec<&str> = listed
+            .split('"')
+            .filter(|piece| piece.starts_with('-'))
+            .collect();
+        // Asked of the parser: written before any track, an option of a track
+        // is refused for having none, once its value is one it takes, and an
+        // option of the figure never is.
+        let values = [
+            "1",
+            "max",
+            "#112233",
+            "bedgraph",
+            "area",
+            "circle",
+            "circular",
+            "labels",
+            "2.5",
+            "fraction",
+            "cladogram",
+        ];
+        let mut parser: Vec<&str> = FLAGS
+            .iter()
+            .copied()
+            .filter(|flag| !matches!(*flag, "--help" | "--version"))
+            .filter(|flag| !Kind::ALL.iter().any(|kind| kind.dashed() == *flag))
+            .filter(|flag| {
+                !values.iter().any(|value| {
+                    let line = args(&format!("chr1:1-10 {flag} {value} --coverage x.bg"));
+                    matches!(parse_line(&line), Err(ArgError::NoTrackYet(_)))
+                })
+            })
+            .collect();
+        figure.sort_unstable();
+        parser.sort_unstable();
+        assert_eq!(
+            figure, parser,
+            "the playground's FIGURE and the parser disagree"
+        );
+    }
+
     /// The playground's examples between them use every track flag, as its
     /// page says they do. A track added without an example is a failing test
     /// here rather than a sentence on the page that has stopped being true,

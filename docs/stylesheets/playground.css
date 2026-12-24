@@ -138,6 +138,63 @@
   white-space: nowrap;
 }
 
+.pg-group-name {
+  font-size: 0.68rem;
+  color: var(--md-default-fg-color--light);
+}
+
+/* Three ways to save one figure are one control in three parts. */
+.pg-group[role="group"] {
+  gap: 0;
+}
+
+.pg-group[role="group"] .pg-group-name {
+  margin-right: 0.35rem;
+}
+
+.pg-group[role="group"] .pg-btn {
+  border-radius: 0;
+  margin-left: -1px;
+  padding-inline: 0.55rem;
+}
+
+.pg-group[role="group"] .pg-btn:first-of-type {
+  border-radius: 0.2rem 0 0 0.2rem;
+}
+
+.pg-group[role="group"] .pg-btn:last-of-type {
+  border-radius: 0 0.2rem 0.2rem 0;
+}
+
+.pg-group[role="group"] .pg-btn:hover:not(:disabled) {
+  z-index: 1;
+}
+
+/* ------------------------------------------------------------- dropping */
+
+/* Said over the tool while files are held over it, and gone once they are
+   let go, so a reader sees that this is where they go. */
+.pg-app {
+  position: relative;
+}
+
+.pg-app.pg-dropping::after {
+  content: "Drop your files here. They stay in this page.";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--md-primary-fg-color);
+  background: color-mix(in srgb, var(--md-default-bg-color) 88%, transparent);
+  color: var(--md-default-fg-color);
+  font-size: 1rem;
+  font-weight: 700;
+  /* The events go to what is under it, or the overlay would be one more
+     element the pointer enters and leaves. */
+  pointer-events: none;
+}
+
 /* ------------------------------------------------------------------ panes */
 
 .pg-panes {
@@ -181,6 +238,27 @@
   letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--md-default-fg-color--light);
+}
+
+.pg-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.pg-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--md-typeset-a-color);
+  font-family: inherit;
+  font-size: 0.64rem;
+  cursor: pointer;
+}
+
+.pg-link:hover {
+  text-decoration: underline;
 }
 
 .pg-code {
@@ -319,6 +397,32 @@
   pointer-events: none;
 }
 
+/* Nothing to draw yet: a sentence saying what to do about it. */
+.pg-blank {
+  display: grid;
+  place-items: center;
+  flex: 1 1 auto;
+  text-align: center;
+  font-size: 0.76rem;
+  color: var(--md-default-fg-color--light);
+}
+
+/* What a terminal prints beside the figure, under it. */
+.pg-said {
+  flex: 0 0 auto;
+  max-height: 6rem;
+  overflow: auto;
+  padding: 0.4rem 0.7rem;
+  border-top: 1px solid var(--md-default-fg-color--lightest);
+}
+
+.pg-said p {
+  margin: 0;
+  font-size: 0.66rem;
+  line-height: 1.5;
+  color: var(--md-default-fg-color--light);
+}
+
 /* A refusal is text and reads as text, not as a figure that failed to appear. */
 /* `--md-typeset-del-color` is `#f5503d26`: a colour with fifteen per cent
    alpha, which Material uses as the *background* wash behind a `<del>`. Used
@@ -335,6 +439,10 @@
 
 .pg-foot {
   flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.2rem 1rem;
   /* The status line stays at the foot of the pane, whatever the figure left. */
   margin-top: auto;
   padding: 0.35rem 0.7rem;
@@ -604,6 +712,18 @@ body:not([data-md-color-scheme="slate"]) .pg-panel {
 .pg-control input[type="range"] {
   width: 10rem;
   accent-color: var(--md-primary-fg-color);
+}
+
+.pg-control input[type="text"] {
+  width: 15rem;
+  max-width: 100%;
+  font-family: var(--md-code-font-family), monospace;
+  font-size: 0.66rem;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.2rem;
+  background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color);
 }
 
 .pg-control select {

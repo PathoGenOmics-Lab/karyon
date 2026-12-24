@@ -8,6 +8,11 @@ description = "The wasm bridge the documentation site's playground runs on."
 [lib]
 crate-type = ["cdylib"]
 
+[[example]]
+name = "karyon_pdf"
+crate-type = ["cdylib"]
+test = true
+
 [dependencies]
 karyon = { path = ".." }
 

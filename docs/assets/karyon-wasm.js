@@ -19,10 +19,6 @@ self.karyon = self.karyon || (function () {
   // written down. The site is served from a sub-path on GitHub Pages and from
   // the root on a laptop, and a page under a folder resolves a bare relative
   // path against the folder rather than against the site.
-  // Worked out from where this script itself was loaded from, rather than
-  // written down. The site is served from a sub-path on GitHub Pages and from
-  // the root on a laptop, and a page under a folder resolves a bare relative
-  // path against the folder rather than against the site.
   //
   // Two homes, because this also runs inside a worker, where there is no
   // document to ask: a worker knows its own URL instead, and the wasm sits
@@ -33,9 +29,13 @@ self.karyon = self.karyon || (function () {
   } else if (typeof self !== "undefined" && self.location) {
     here = self.location.href;
   }
-  var WASM = here
-    ? here.replace(/[^/]*$/, "karyon_playground.wasm")
-    : "karyon_playground.wasm";
+  function sibling(name) {
+    return here ? here.replace(/[^/]*$/, name) : name;
+  }
+  var WASM = sibling("karyon_playground.wasm");
+  // The PDF writer, a module of its own that is fetched when a PDF is asked
+  // for: it carries the faces a PDF embeds, which nothing else here needs.
+  var PDF = sibling("karyon_pdf.wasm");
 
   // The example files the pages print commands over, which the site publishes
   // beside its assets folder, under data/.
@@ -55,9 +55,8 @@ self.karyon = self.karyon || (function () {
   // wheel that stops working partway round.
   var MAX_SPAN = 268435455;
 
-  function load() {
-    if (arriving) return arriving;
-    arriving = fetch(WASM)
+  function module(url) {
+    return fetch(url)
       .then(function (response) {
         if (!response.ok) throw new Error(response.status + " fetching the program");
         return response.arrayBuffer();
@@ -66,8 +65,20 @@ self.karyon = self.karyon || (function () {
       // to arrive as application/wasm and fails outright when a host serves it
       // as something else.
       .then(function (bytes) { return WebAssembly.instantiate(bytes, {}); })
-      .then(function (built) { wasm = built.instance.exports; return wasm; });
+      .then(function (built) { return built.instance.exports; });
+  }
+
+  function load() {
+    if (arriving) return arriving;
+    arriving = module(WASM).then(function (exports) { return adopt(exports); });
     return arriving;
+  }
+
+  // The program, handed over rather than fetched, which is how a test that
+  // reads it from disk runs the same bridge a page does.
+  function adopt(exports) {
+    wasm = exports;
+    return wasm;
   }
 
   function ready() {
@@ -122,6 +133,30 @@ self.karyon = self.karyon || (function () {
 
   var LOCUS = /^(.+):([\d,]+)-([\d,]+)$/;
 
+  // The flag a word is, whether or not its value is written onto it with an
+  // `=`, as `--width=720` and `-o=fig.svg` may be, or nothing for a word that
+  // is no flag. A page that knew only the two-word form took `--width=720` for
+  // a flag it had never heard of, wrote a second `--width` after it, and the
+  // program refused the pair.
+  function flagIn(word) {
+    var m = /^(--[a-z][a-z-]*|-o)(?:=|$)/.exec(word);
+    return m ? m[1] : null;
+  }
+
+  // Whether a flag's value is on the word itself.
+  function holdsValue(word) {
+    var flag = flagIn(word);
+    return flag !== null && word.length > flag.length;
+  }
+
+  // Where a flag is written, in either form, from `from` up to `to`.
+  function whereIs(argv, flag, from, to) {
+    for (var i = from || 0; i < (to === undefined ? argv.length : to); i++) {
+      if (flagIn(argv[i]) === flag) return i;
+    }
+    return -1;
+  }
+
   // The flags that stand on their own. Every other flag takes the word
   // after it, and that word is not the region however much it looks like one:
   // `--label 'chr1:5-9'` written before the locus was read as the locus, and a
@@ -161,6 +196,13 @@ self.karyon = self.karyon || (function () {
     "--selection", "--squiggle", "--axis", "--codons",
   ];
 
+  // The flags that describe the figure, and sit anywhere on the line. A test
+  // in src/cli/args.rs holds this list to the parser's, as it does the others.
+  var FIGURE = ["--background", "--circular", "--colors", "--no-axis",
+                "--no-legend", "--no-region-label", "--output",
+                "--panel-columns", "--rename", "--same-scale", "--shade",
+                "--theme", "--title", "--width", "-o"];
+
   /// Where the words describing one track begin and end.
   ///
   /// `after` names the track a modifier belongs to, and the modifier can only
@@ -177,11 +219,11 @@ self.karyon = self.karyon || (function () {
   /// value would be the same mistake this function exists to stop.
   function segment(argv, after) {
     if (!after) return null;
-    var from = argv.indexOf(after);
+    var from = whereIs(argv, after);
     if (from < 0) return [0, 0];
     var to = argv.length;
     for (var i = from + 1; i < argv.length; i++) {
-      if (TRACKS.indexOf(argv[i]) >= 0) {
+      if (TRACKS.indexOf(flagIn(argv[i])) >= 0) {
         to = i;
         break;
       }
@@ -195,7 +237,7 @@ self.karyon = self.karyon || (function () {
     for (var i = 0; i < argv.length; i++) {
       var word = argv[i].word;
       if (word.charAt(0) === "-" && word !== "-") {
-        if (ALONE.indexOf(word) < 0) i++;
+        if (ALONE.indexOf(word) < 0 && !holdsValue(word)) i++;
         continue;
       }
       var m = LOCUS.exec(word);
@@ -293,17 +335,17 @@ self.karyon = self.karyon || (function () {
   function flagOf(text, flag, after) {
     var argv = words(text);
     var span = segment(argv, after) || [0, argv.length];
-    for (var i = span[0]; i < span[1]; i++) {
-      if (argv[i] === flag) return i + 1 < argv.length ? argv[i + 1] : "";
-    }
-    return null;
+    var at = whereIs(argv, flag, span[0], span[1]);
+    if (at < 0) return null;
+    if (holdsValue(argv[at])) return argv[at].slice(flag.length + 1);
+    return at + 1 < argv.length ? argv[at + 1] : "";
   }
 
   /// Whether the track `after` names carries this flag.
   function hasFlag(text, flag, after) {
     var argv = words(text);
     var span = segment(argv, after) || [0, argv.length];
-    return argv.slice(span[0], span[1]).indexOf(flag) >= 0;
+    return whereIs(argv, flag, span[0], span[1]) >= 0;
   }
 
   /// Sets, replaces or removes a flag and its value.
@@ -321,8 +363,8 @@ self.karyon = self.karyon || (function () {
     // `--style area` on the way to setting a variants track's `--style tick`,
     // and left both controls reading the same word back.
     var span = segment(argv, after) || [0, argv.length];
-    var at = argv.indexOf(flag, span[0]);
-    if (at >= 0 && at < span[1]) argv.splice(at, alone ? 1 : 2);
+    var at = whereIs(argv, flag, span[0], span[1]);
+    if (at >= 0) argv.splice(at, alone || holdsValue(argv[at]) ? 1 : 2);
     if (value === null || value === false) return join(argv);
 
     var piece = alone || value === true ? [flag] : [flag, String(value)];
@@ -331,21 +373,126 @@ self.karyon = self.karyon || (function () {
     // detail: appended to the end, `--aggregate` landed on whichever track
     // happened to be last and the program refused it, correctly, as meaning
     // nothing to a variants track.
-    var anchor = after ? argv.indexOf(after) : -1;
+    var anchor = after ? whereIs(argv, after) : -1;
     if (anchor < 0) return join(argv.concat(piece));
 
-    var into = anchor + (ALONE.indexOf(after) >= 0 ? 1 : 2);
+    var into = anchor + (ALONE.indexOf(after) >= 0 || holdsValue(argv[anchor]) ? 1 : 2);
     argv.splice.apply(argv, [into, 0].concat(piece));
     return join(argv);
   }
 
-  /// Puts a command back together, quoting only what has to be quoted.
+  /// Puts a command back together, quoting what a shell would read as
+  /// something else: a space, and a `#`, a `*` or a `$` among others. The
+  /// command is copied from here into a terminal, where `--color #8b0000`
+  /// with its quotes gone is a flag and a comment.
   function join(argv) {
-    return argv
-      .map(function (word) {
-        return /\s/.test(word) ? "'" + word + "'" : word;
-      })
-      .join(" ");
+    return argv.map(quoted).join(" ");
+  }
+
+  function quoted(word) {
+    if (word !== "" && !/[\s'"\\#$&;|<>()*?!`~[\]{}]/.test(word)) return word;
+    if (word.indexOf("'") < 0) return "'" + word + "'";
+    if (!/["$`\\]/.test(word)) return '"' + word + '"';
+    // Both kinds of quote in one word: each `'` is written between two
+    // stretches quoted the other way, which `words` reads back as one word.
+    return word.split("'").map(function (part) { return part && "'" + part + "'"; }).join('"\'"');
+  }
+
+  // ------------------------------------------------------------ the place
+  //
+  // A command's words that are no flag and no flag's value: its places, and
+  // the files it names on their own. Only the page knows which words are
+  // files, so it says.
+
+  function loose(text) {
+    var argv = pieces(text);
+    var out = [];
+    for (var i = 0; i < argv.length; i++) {
+      var word = argv[i].word;
+      if (word.charAt(0) === "-" && word !== "-") {
+        if (ALONE.indexOf(word) < 0 && !holdsValue(word)) i++;
+        continue;
+      }
+      out.push(argv[i]);
+    }
+    return out;
+  }
+
+  // The places a command names, as it writes them.
+  function places(text, names) {
+    return loose(text)
+      .map(function (piece) { return piece.word; })
+      .filter(function (word) { return names.indexOf(word) < 0; });
+  }
+
+  // Writes a place in place of the first one a command names, before every
+  // other word where it names none, and takes it out where the place is "".
+  function setPlace(text, place, names) {
+    var first = loose(text).filter(function (piece) {
+      return names.indexOf(piece.word) < 0;
+    })[0];
+    var word = place ? quoted(place) : "";
+    if (!first) return word ? word + (text ? " " + text : "") : text;
+    var rest = text.slice(first.to);
+    return text.slice(0, first.from) + word + (word ? rest : rest.replace(/^\s+/, ""));
+  }
+
+  // The words that make one file's track: the flag that opens it, or none
+  // where the file is named on its own, the file, and the options after it.
+  // `[from, to, flag]`, or null for a file the command does not draw.
+  function trackOf(argv, name) {
+    for (var i = 0; i < argv.length; i++) {
+      var word = argv[i];
+      var flag = flagIn(word);
+      if (flag === null) {
+        if (word === name) return [i, endOf(argv, i + 1), ""];
+        continue;
+      }
+      var value = holdsValue(word) ? word.slice(flag.length + 1) : argv[i + 1];
+      var opens = TRACKS.indexOf(flag) >= 0;
+      if (opens && value === name) return [i, endOf(argv, i + (holdsValue(word) ? 1 : 2)), flag];
+      if (ALONE.indexOf(flag) < 0 && !holdsValue(word)) i++;
+    }
+    return null;
+  }
+
+  // Where the options of a track end: at the next track, or the next word
+  // that is no flag, which is a file named on its own.
+  function endOf(argv, from) {
+    var i = from;
+    while (i < argv.length) {
+      var flag = flagIn(argv[i]);
+      if (flag === null || TRACKS.indexOf(flag) >= 0) return i;
+      i += ALONE.indexOf(flag) >= 0 || holdsValue(argv[i]) ? 1 : 2;
+    }
+    return argv.length;
+  }
+
+  // The flag a file is drawn by: "" where it is named on its own, and null
+  // where the command does not draw it.
+  function drawnBy(text, name) {
+    var found = trackOf(words(text), name);
+    return found ? found[2] : null;
+  }
+
+  // Draws a file by another track, or not at all where `flag` is null. The
+  // options written for the old track go with it, since they were its own;
+  // a figure option among them is kept.
+  function setDrawnBy(text, name, flag) {
+    var argv = words(text);
+    var found = trackOf(argv, name);
+    var piece = flag === null ? [] : flag ? [flag, name] : [name];
+    if (!found) return join(argv.concat(piece));
+    var kept = [];
+    for (var i = found[0]; i < found[1]; i++) {
+      var word = flagIn(argv[i]);
+      if (word === null || TRACKS.indexOf(word) >= 0) continue;
+      var many = ALONE.indexOf(word) >= 0 || holdsValue(argv[i]) ? 1 : 2;
+      if (FIGURE.indexOf(word) >= 0) kept = kept.concat(argv.slice(i, i + many));
+      i += many - 1;
+    }
+    argv.splice.apply(argv, [found[0], found[1] - found[0]].concat(piece, kept));
+    return join(argv);
   }
 
   // Material writes the palette onto `body`, and a figure drawn light on a dark
@@ -402,10 +549,10 @@ self.karyon = self.karyon || (function () {
     // `Figure::width` raises a width that would leave no plotting area to the
     // smallest one that does, so the only value worth refusing is a pane that
     // has not been laid out yet.
-    if (argv.indexOf("--width") < 0 && room > 0) {
+    if (whereIs(argv, "--width") < 0 && room > 0) {
       argv = argv.concat(["--width", String(Math.round(room))]);
     }
-    if (argv.indexOf("--theme") < 0 && dark()) {
+    if (whereIs(argv, "--theme") < 0 && dark()) {
       argv = argv.concat(["--theme", "dark"]);
     }
 
@@ -441,6 +588,60 @@ self.karyon = self.karyon || (function () {
     var body = decoder.decode(new Uint8Array(wasm.memory.buffer, outPtr + 5, len));
     wasm.dealloc(outPtr, 5 + len);
     return { ok: ok, body: body, ms: performance.now() - started };
+  }
+
+  // What a terminal would have printed beside the figure the last call drew, a
+  // line at a time: that a BAM is drawn as its depth, that the bases are too
+  // narrow for their letters and how wide a figure letters them.
+  function notes() {
+    if (!wasm || !wasm.notes) return [];
+    var answer = call("notes", new Uint8Array(0));
+    var said = decoder.decode(answer.bytes);
+    return said ? said.split("\n") : [];
+  }
+
+  // Looks over the files a reader opened. Answers `{ok, files, sequences,
+  // genes, command}`: each file's `role` (named where its name says its track,
+  // track where it needs its flag, sheet, index or unknown), the `flag` that
+  // draws it and the `others` that could, each sequence's name and
+  // length, the genes the annotation names, and the words of a command line
+  // that draws the files together, none where nothing in them can be drawn.
+  function opened(list) {
+    if (!wasm) return { ok: false, body: "the program has not arrived" };
+    var answer = call("opened", pack([], list));
+    var told = decoder.decode(answer.bytes);
+    if (!answer.ok) return { ok: false, body: told };
+    var out = { ok: true, files: [], sequences: [], genes: [], command: [] };
+    told.split("\n").forEach(function (line) {
+      var words = line.split("\t");
+      if (words[0] === "file") {
+        out.files.push({ name: words[1], role: words[2], flag: words[3], others: words.slice(4) });
+      } else if (words[0] === "sequence") {
+        out.sequences.push({ name: words[1], length: Number(words[2]) });
+      } else if (words[0] === "gene") {
+        out.genes.push(words[1]);
+      } else if (words[0] === "word") {
+        out.command.push(words[1]);
+      }
+    });
+    return out;
+  }
+
+  var printer = null;
+
+  // The PDF of a figure this page drew, as the command line writes one with
+  // `-o figure.pdf`: a promise of its bytes.
+  function pdf(svg) {
+    if (!printer) {
+      printer = module(PDF);
+      // One that did not arrive is asked for again next time.
+      printer.catch(function () { printer = null; });
+    }
+    return printer.then(function (exports) {
+      var answer = callIn(exports, "pdf", encoder.encode(svg));
+      if (!answer.ok) throw new Error(decoder.decode(answer.bytes));
+      return answer.bytes;
+    });
   }
 
   // Calls `then` whenever the reader changes the site's light or dark setting,
@@ -613,26 +814,30 @@ self.karyon = self.karyon || (function () {
   // rest is. Answers `{ok, bytes, ms}`, the bytes copied out of the program's
   // memory before it is freed.
   function call(exported, input) {
+    return callIn(wasm, exported, input);
+  }
+
+  function callIn(module, exported, input) {
     var started = performance.now();
-    var into = wasm.alloc(Math.max(input.length, 1));
-    new Uint8Array(wasm.memory.buffer, into, input.length).set(input);
+    var into = module.alloc(Math.max(input.length, 1));
+    new Uint8Array(module.memory.buffer, into, input.length).set(input);
     var out;
     try {
-      out = wasm[exported](into, input.length);
+      out = module[exported](into, input.length);
     } catch (error) {
-      wasm.dealloc(into, Math.max(input.length, 1));
+      module.dealloc(into, Math.max(input.length, 1));
       return {
         ok: false,
         bytes: encoder.encode("the program stopped (" + error.message + ")"),
         ms: performance.now() - started,
       };
     }
-    wasm.dealloc(into, Math.max(input.length, 1));
-    var view = new DataView(wasm.memory.buffer);
+    module.dealloc(into, Math.max(input.length, 1));
+    var view = new DataView(module.memory.buffer);
     var ok = view.getUint8(out) === 1;
     var len = view.getUint32(out + 1, true);
-    var bytes = new Uint8Array(wasm.memory.buffer.slice(out + 5, out + 5 + len));
-    wasm.dealloc(out, 5 + len);
+    var bytes = new Uint8Array(module.memory.buffer.slice(out + 5, out + 5 + len));
+    module.dealloc(out, 5 + len);
     return { ok: ok, bytes: bytes, ms: performance.now() - started };
   }
 
@@ -762,6 +967,10 @@ self.karyon = self.karyon || (function () {
 
   return {
     load: load,
+    adopt: adopt,
+    opened: opened,
+    notes: notes,
+    pdf: pdf,
     figure: figure,
     figureRegion: figureRegion,
     command: command,
@@ -782,6 +991,10 @@ self.karyon = self.karyon || (function () {
     flagOf: flagOf,
     hasFlag: hasFlag,
     setFlag: setFlag,
+    places: places,
+    setPlace: setPlace,
+    drawnBy: drawnBy,
+    setDrawnBy: setDrawnBy,
     join: join,
     dark: dark,
     onScheme: onScheme,
