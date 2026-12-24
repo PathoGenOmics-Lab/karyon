@@ -217,7 +217,8 @@ pub struct MarkStyle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum AxisFormat {
-    /// Compact values with automatic SI-like `k` and `M` suffixes.
+    /// Compact values with automatic SI-like `k` and `M` suffixes, and as many
+    /// decimals as it takes to tell one tick from the next.
     #[default]
     Auto,
     /// Fixed number of decimal places.
@@ -228,13 +229,23 @@ pub enum AxisFormat {
 
 impl AxisFormat {
     /// Formats one finite value for an axis.
+    ///
+    /// A value on its own, as a threshold's label is: [`AxisFormat::Auto`]
+    /// keeps three figures of it, and two decimals at the least. The ticks of
+    /// one axis are written together, by [`QuantitativeAxis::labels`], with
+    /// the decimals the step between them needs.
     #[must_use]
     pub fn format(self, value: f64) -> String {
+        self.format_among(value, Precision::of(&[value]))
+    }
+
+    /// One value written with the precision of the ticks it is among.
+    fn format_among(self, value: f64, precision: Precision) -> String {
         if !value.is_finite() {
             return "0".to_string();
         }
         match self {
-            AxisFormat::Auto => compact_number(value),
+            AxisFormat::Auto => compact_number(value, precision),
             AxisFormat::Fixed(places) => format!("{value:.places$}", places = places as usize),
             AxisFormat::Percent(places) => {
                 format!("{:.places$}%", value * 100.0, places = places as usize)
@@ -243,14 +254,15 @@ impl AxisFormat {
     }
 }
 
-fn compact_number(value: f64) -> String {
-    let (number, suffix) = if value.abs() >= 1_000_000.0 {
-        (value / 1_000_000.0, "M")
+fn compact_number(value: f64, precision: Precision) -> String {
+    let (thousands, suffix) = if value.abs() >= 1_000_000.0 {
+        (2, "M")
     } else if value.abs() >= 1_000.0 {
-        (value / 1_000.0, "k")
+        (1, "k")
     } else {
-        (value, "")
+        return precision.write(value);
     };
+    let number = value / 1_000f64.powi(thousands);
     // Past the millions the suffixes run out, and a number too large to hold
     // every integer is written in exponent form rather than cast to one: the
     // cast saturates, so the largest double used to come out as the largest
@@ -258,13 +270,95 @@ fn compact_number(value: f64) -> String {
     if number.abs() >= 1e15 {
         return format!("{value:e}");
     }
-    let rounded = (number * 100.0).round() / 100.0;
-    let text = if rounded == rounded.trunc() {
-        format!("{}", rounded as i64)
-    } else {
-        format!("{rounded:.2}").trim_end_matches('0').to_string()
-    };
-    format!("{text}{suffix}")
+    format!("{}{suffix}", precision.over(thousands).write(number))
+}
+
+/// The magnitude under which a scale is written in exponent form: past the
+/// fourth decimal a number is mostly the noughts before it.
+const PLAIN_FLOOR: f64 = 1e-4;
+
+/// How exactly the numbers of one scale, or the two ends of one key, are
+/// written.
+///
+/// Worked out from the numbers together, since what each needs is to be told
+/// from its neighbours. Two decimals for every scale wrote a nucleotide
+/// diversity of 0, 0.002 and 0.004 as 0, 0 and 0, and a tick at 0.025 as
+/// 0.03, a value it does not stand at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Precision {
+    /// Decimal places kept, the noughts at the end of them dropped: under two
+    /// where the step is coarse, which only a number of thousands makes use of.
+    places: i32,
+    /// Whether every number is so small that it is written in exponent form.
+    exponent: bool,
+}
+
+impl Precision {
+    /// The precision `values` are written with: three figures of the smallest
+    /// step between two of them, or of a value on its own, and two decimals at
+    /// the least.
+    pub(crate) fn of(values: &[f64]) -> Self {
+        let mut sorted: Vec<f64> = values.iter().copied().filter(|v| v.is_finite()).collect();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let largest = sorted.iter().fold(0.0f64, |most, v| most.max(v.abs()));
+        let step = sorted
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .filter(|gap| *gap > largest * 1e-12)
+            .fold(f64::INFINITY, f64::min);
+        let step = if step.is_finite() { step } else { largest };
+        let places = if step > 0.0 {
+            2.0 - step.log10().floor()
+        } else {
+            2.0
+        };
+        Precision {
+            places: places as i32,
+            exponent: largest > 0.0 && largest < PLAIN_FLOOR,
+        }
+    }
+
+    /// The same precision with at least `places` decimals kept.
+    pub(crate) fn at_least(self, places: i32) -> Self {
+        Precision {
+            places: self.places.max(places),
+            ..self
+        }
+    }
+
+    /// The same precision for numbers divided by a thousand `thousands` times.
+    fn over(self, thousands: i32) -> Self {
+        Precision {
+            places: self.places + 3 * thousands,
+            ..self
+        }
+    }
+
+    /// One number, written this exactly.
+    pub(crate) fn write(self, value: f64) -> String {
+        if !value.is_finite() || value == 0.0 {
+            return "0".to_string();
+        }
+        if self.exponent {
+            let figures = self.places + value.abs().log10().floor() as i32;
+            let written = format!("{value:.places$e}", places = figures.clamp(0, 15) as usize);
+            let (mantissa, exponent) = written.split_once('e').unwrap_or((&written, "0"));
+            let mantissa = if mantissa.contains('.') {
+                mantissa.trim_end_matches('0').trim_end_matches('.')
+            } else {
+                mantissa
+            };
+            return format!("{mantissa}e{exponent}");
+        }
+        crate::svg::text_rounded(value, self.places.clamp(2, 12) as u32)
+    }
+}
+
+/// `values`, the numbers of one scale or the ends of one key, as they are
+/// written on it: plain, and each as exactly as [`Precision::of`] has it.
+pub(crate) fn scale_numbers<const N: usize>(values: [f64; N]) -> [String; N] {
+    let precision = Precision::of(&values);
+    values.map(|value| precision.write(value))
 }
 
 /// A labelled line drawn across a quantitative track.
@@ -382,8 +476,13 @@ impl QuantitativeAxis {
     /// beside a band a few lines tall, and it is most of why a narrow value
     /// axis reads as clutter. It goes on the highest tick, which is the one
     /// the eye reaches first and the one a reader asks "of what" about.
+    ///
+    /// The numbers are written as exactly as the step between them needs, so
+    /// ticks at 0.025 and 0.05 say so, and a scale that stops at 0.004 does
+    /// not read nought all the way up.
     #[must_use]
     pub fn labels(&self, values: &[f64]) -> Vec<String> {
+        let precision = Precision::of(values);
         let top = values
             .iter()
             .copied()
@@ -392,10 +491,11 @@ impl QuantitativeAxis {
         values
             .iter()
             .map(|&value| {
+                let number = self.format.format_among(value, precision);
                 if value == top {
-                    self.label(value)
+                    format!("{number}{}", self.unit)
                 } else {
-                    self.format.format(value)
+                    number
                 }
             })
             .collect()
@@ -744,6 +844,74 @@ mod tests {
         assert_eq!(AxisFormat::Auto.format(-1e300), "-1e300");
         assert_eq!(AxisFormat::Fixed(2).format(1.0), "1.00");
         assert_eq!(AxisFormat::Percent(1).format(0.125), "12.5%");
+    }
+
+    /// Every tick says the value it stands at. Two decimals for all of them
+    /// wrote windows of nucleotide diversity of 0.001 to 0.004 on a scale of
+    /// `0`, `0` and `0`, and a tick at 0.025 as `0.03`.
+    #[test]
+    fn a_tick_is_written_with_the_decimals_its_step_needs() {
+        let axis = QuantitativeAxis::new();
+        let scale = |top: f64| {
+            let (low, high) = axis.nice(0.0, top);
+            axis.labels(&axis.values(low, high))
+        };
+        assert_eq!(scale(0.07), ["0", "0.025", "0.05", "0.075"]);
+        assert_eq!(scale(0.009), ["0", "0.005", "0.01"]);
+        assert_eq!(scale(0.002), ["0", "0.001", "0.002"]);
+        assert_eq!(axis.labels(&[-0.004, 0.0, 0.004]), ["-0.004", "0", "0.004"]);
+        // Whatever the range, the labels read back as the ticks they name.
+        for exponent in -9..9 {
+            for top in [1.3, 2.4, 3.7, 6.9, 9.6] {
+                let top = top * 10f64.powi(exponent);
+                let (low, high) = axis.nice(0.0, top);
+                let ticks = axis.values(low, high);
+                for (tick, label) in ticks.iter().zip(axis.labels(&ticks)) {
+                    let (number, unit) = match label.strip_suffix('M') {
+                        Some(number) => (number, 1e6),
+                        None => match label.strip_suffix('k') {
+                            Some(number) => (number, 1e3),
+                            None => (label.as_str(), 1.0),
+                        },
+                    };
+                    let read = number.parse::<f64>().unwrap() * unit;
+                    assert!(
+                        (read - tick).abs() <= tick * 1e-9,
+                        "{tick} is written {label}"
+                    );
+                }
+            }
+        }
+        // Past the fourth decimal in exponent form, and a step finer than the
+        // suffix it is written with keeps what the suffix took off it.
+        assert_eq!(axis.labels(&[0.0, 2.5e-5, 5e-5]), ["0", "2.5e-5", "5e-5"]);
+        assert_eq!(
+            axis.labels(&[1_000_000.0, 1_002_500.0, 1_005_000.0]),
+            ["1M", "1.0025M", "1.005M"]
+        );
+        // A pinned end is written as it was pinned.
+        assert_eq!(
+            axis.labels(&[0.0, 0.002, 0.00345]),
+            ["0", "0.002", "0.00345"]
+        );
+    }
+
+    /// The ends of a key are written as exactly as they are far apart: a
+    /// heatmap of Fst up to 0.004 had a key from `0` to `0`.
+    #[test]
+    fn the_ends_of_a_key_are_told_apart() {
+        assert_eq!(scale_numbers([0.0, 0.004]), ["0", "0.004"]);
+        assert_eq!(scale_numbers([0.0, 302.64]), ["0", "302.64"]);
+        assert_eq!(
+            scale_numbers([-0.012, 0.0, 0.012]),
+            ["-0.012", "0", "0.012"]
+        );
+        assert_eq!(scale_numbers([0.0]), ["0"]);
+        assert_eq!(scale_numbers([1.0 / 3.0]), ["0.333"]);
+        // An effect of two decimals or fewer reads as it always did.
+        assert_eq!(AxisFormat::Auto.format(7.301_03), "7.3");
+        assert_eq!(AxisFormat::Auto.format(1_234.567), "1.23k");
+        assert_eq!(AxisFormat::Auto.format(0.0125), "0.0125");
     }
 
     #[test]

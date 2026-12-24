@@ -1931,7 +1931,7 @@ fn ring_of(
             let ring = crate::SignalRing::new(painted.binned(ARCS))
                 .baseline_at_median()
                 .colors(above.clone(), below.clone());
-            let median = crate::svg::text_rounded(ring.baseline_value(), 2);
+            let [median] = crate::style::scale_numbers([ring.baseline_value()]);
             legend = legend
                 .key(format!("above its median, {median}"), above)
                 .key("below it", below);
@@ -4383,12 +4383,12 @@ fn one_interval(path: &str, rates: &[(u64, u64, f64)], region: &Region) -> Optio
     };
     (*start <= region.start() && *end >= region.end()).then(|| {
         use crate::track::axis::group_thousands;
+        let [rate] = crate::style::scale_numbers([*rate]);
         format!(
             "{path}: the window lies inside one interval of the map, {} to {}, so its one \
-             rate, {} cM/Mb, is drawn flat across it",
+             rate, {rate} cM/Mb, is drawn flat across it",
             group_thousands(start.saturating_add(1)),
-            group_thousands(*end),
-            crate::svg::text_rounded(*rate, 2)
+            group_thousands(*end)
         )
     })
 }

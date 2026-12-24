@@ -1981,6 +1981,17 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of linkage was cut at its last `BP_A`. `--circular`'s refusal names the
   reach it means, and `samtools depth`'s third column, a depth, is no longer
   taken for a position.
+- The numbers of a scale and of a key say the values they stand at, with the
+  decimals the step between them needs. Every one was rounded to two, so
+  windows of nucleotide diversity up to 0.004 were read against `0`, `0` and
+  `0`, ticks at 0.025 and 0.075 were labelled `0.03` and `0.08`, a scale of 0,
+  0.005 and 0.01 said `0.01` twice, and a heatmap of Fst had a key from `0` to
+  `0`. They read `-0.004`, `0` and `0.004`, `0.025` and `0.075`, and `0` to
+  `0.004` now, and a scale under 0.0001 is written `5e-5`. The key of a matrix,
+  of pairs and of a column of traits, the cap of a selection track's ω, the
+  alert a surveillance panel names and the median a circle's key gives are
+  written the same way. A number that needed two decimals or fewer is the one
+  it was.
 - A figure over a continuous time is titled and described in its own units,
   `year:2015.25-2015.5`, in its SVG's title and description and its PDF's
   `/Title` and `/Subject`, as its ruler counts the times. The time is drawn

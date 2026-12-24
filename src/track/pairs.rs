@@ -31,6 +31,7 @@
 
 use crate::region::Region;
 use crate::scale::Scale;
+use crate::style::scale_numbers;
 use crate::svg::text_rounded;
 use crate::theme::{mix, Theme};
 use crate::track::{arc_path, DrawContext, Track};
@@ -575,9 +576,9 @@ impl Track for PairTrack {
         let low = mix(theme.surface(), &hue, ZERO_TINT);
         // A ceiling set below a pair in view is written `0.5+`, and `≤-0.5`
         // below nought: the pairs past it are its colour, with a dot.
+        let [reached] = scale_numbers([top]);
         let high = format!(
-            "{}{}",
-            text_rounded(top, 2),
+            "{reached}{}",
             if self.runs_past(&drawn, false) {
                 "+"
             } else {
@@ -594,13 +595,12 @@ impl Track for PairTrack {
                 low,
                 hue,
                 format!(
-                    "{}{}",
+                    "{}-{reached}",
                     if self.runs_past(&drawn, true) {
                         "≤"
                     } else {
                         ""
-                    },
-                    text_rounded(-top, 2)
+                    }
                 ),
                 "0",
                 high,
@@ -621,7 +621,7 @@ impl Track for PairTrack {
         // halves of the strip, it would run past the figure's edge, so it
         // keeps its two ends, as a straight ramp does.
         let middle = (1.0 + top).sqrt() - 1.0;
-        let middle_text = text_rounded(middle, 2);
+        let [middle_text] = scale_numbers([middle]);
         let title = format!("{named}, log(1 + x)");
         let ends = legend
             .clone()
@@ -837,8 +837,8 @@ mod tests {
     /// A log key keeps its two ends where its middle would carry it past
     /// the plot: in a figure 300 pixels wide the key with `16.43` between
     /// its halves wrote `302.64` at 284 pixels, past the plot's edge, where
-    /// the key of two ends fitted. And a middle that rounds to nought, or
-    /// to the top, is not written, since it would say a second `0`.
+    /// the key of two ends fitted. And a middle that comes out as nought is
+    /// not written, since it would say a second `0`.
     #[test]
     fn a_log_key_keeps_its_ends_where_its_middle_has_no_room() {
         let theme = Theme::light();
@@ -869,15 +869,22 @@ mod tests {
         };
         assert_eq!(middle(300.0), None);
         assert_eq!(middle(900.0).as_deref(), Some("16.43"));
-        // Half way along a top of 0.004 is 0.002, which is written 0.
-        let faint = PairTrack::new(vec![Pair::new(100, 400, 0.004)])
-            .label("contacts")
-            .log_scale(true);
-        let key = faint.key(&region(), 1.0, &theme).unwrap();
-        let crate::LegendItem::Ramp { high, through, .. } = &key.items()[0] else {
-            panic!("not a ramp: {key:?}");
+        // Half way along a top of 0.004 is 0.002, and both are written: two
+        // decimals called the top itself 0. Half way along a top one can no
+        // longer be told from one and a bit is nought.
+        let ends = |top: f64| {
+            let faint = PairTrack::new(vec![Pair::new(100, 400, top)])
+                .label("contacts")
+                .log_scale(true);
+            let key = faint.key(&region(), 1.0, &theme).unwrap();
+            let crate::LegendItem::Ramp { high, through, .. } = &key.items()[0] else {
+                panic!("not a ramp: {key:?}");
+            };
+            let middle = through.as_ref().map(|(_, middle)| middle.clone());
+            (high.clone(), middle)
         };
-        assert_eq!((high.as_str(), through), ("0", &None), "{key:?}");
+        assert_eq!(ends(0.004), ("0.004".into(), Some("0.002".into())));
+        assert_eq!(ends(1e-17), ("1e-17".into(), None));
     }
 
     /// PLINK's `--r` writes r with its sign, and on a ramp from nought a

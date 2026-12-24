@@ -31,7 +31,8 @@
 
 use crate::region::Region;
 use crate::scale::Scale;
-use crate::svg::{text_rounded, text_width, Anchor};
+use crate::style::scale_numbers;
+use crate::svg::{text_width, Anchor};
 use crate::theme::{contrast_ink, mix, Theme};
 use crate::track::axis::group_thousands;
 use crate::track::traits::Traits;
@@ -572,7 +573,9 @@ impl Track for MatrixTrack {
     ) -> Option<crate::track::legend::Legend> {
         if let CellScale::Diverging { center, spread } = &self.scale {
             let (below, above) = self.reach(*center, *spread);
-            let written = |value: f64| format!("{}{}", text_rounded(value, 2), self.unit);
+            let ends = [center - below, *center, center + above];
+            let [low_end, middle, high_end] =
+                scale_numbers(ends).map(|number| format!("{number}{}", self.unit));
             // An end the data runs past says so, as `≤-3` below and `3+`
             // above.
             let low = if self.runs_past(region, true) {
@@ -590,9 +593,9 @@ impl Track for MatrixTrack {
                 theme.color(0),
                 Self::centre_color(theme),
                 theme.color(1),
-                format!("{low}{}", written(center - below)),
-                written(*center),
-                format!("{}{high}", written(center + above)),
+                format!("{low}{low_end}"),
+                middle,
+                format!("{high_end}{high}"),
             ));
         }
         let CellScale::Sequential { max, hue } = &self.scale else {
@@ -610,12 +613,13 @@ impl Track for MatrixTrack {
         } else {
             ""
         };
+        let [foot, top] = scale_numbers([0.0, ceiling]);
         Some(crate::track::legend::Legend::new().ramp(
             self.label.clone().unwrap_or_else(|| "value".to_string()),
             mix(theme.surface(), &hue, ZERO_TINT),
             hue,
-            format!("0{}", self.unit),
-            format!("{}{}{past}", text_rounded(ceiling, 2), self.unit),
+            format!("{foot}{}", self.unit),
+            format!("{top}{}{past}", self.unit),
         ))
     }
 
