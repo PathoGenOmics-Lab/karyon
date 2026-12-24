@@ -93,6 +93,8 @@ pub struct SvgWriter {
     /// What [`SvgWriter::keep_clear`] was handed, as left, top, width and
     /// height.
     clear: Vec<(f64, f64, f64, f64)>,
+    /// The factor of the scaled group being written, or nought outside one.
+    scaled: f64,
 }
 
 /// How a run of text is set, beyond its ink, size and anchor.
@@ -124,7 +126,11 @@ impl SvgWriter {
     /// out.
     pub fn keep_clear(&mut self, x: f64, y: f64, w: f64, h: f64) {
         if finite(&[x, y, w, h]) && w > 0.0 && h > 0.0 {
-            self.clear.push((x, y, w, h));
+            // Kept in the document's own pixels, which is where whatever is
+            // laid over the tracks is drawn.
+            let factor = if self.scaled > 0.0 { self.scaled } else { 1.0 };
+            self.clear
+                .push((x * factor, y * factor, w * factor, h * factor));
         }
     }
 
@@ -718,6 +724,31 @@ impl SvgWriter {
         );
         let _ = write!(self.body, r#"<g clip-path="url(#{id})">"#);
         self.open_groups += 1;
+    }
+
+    /// Opens a group everything in which is drawn `factor` times as large,
+    /// from the top left corner of the document, closed by
+    /// [`SvgWriter::end_scaled`]. A factor of one writes nothing, so a figure
+    /// at the plain scale is the document it would be without the group.
+    pub(crate) fn begin_scaled(&mut self, factor: f64) {
+        self.scaled = factor;
+        if factor != 1.0 {
+            // Six decimals rather than the three of a length: this one is
+            // multiplied by a coordinate, and the last of three decimals is
+            // half a pixel at the far end of a wide figure.
+            let written = format!("{factor:.6}");
+            let written = written.trim_end_matches('0').trim_end_matches('.');
+            let _ = write!(self.body, r#"<g transform="scale({written})">"#);
+            self.open_groups += 1;
+        }
+    }
+
+    /// Closes the group [`SvgWriter::begin_scaled`] opened.
+    pub(crate) fn end_scaled(&mut self) {
+        if self.scaled != 1.0 {
+            self.end_group();
+        }
+        self.scaled = 0.0;
     }
 
     /// Opens a group carrying a tooltip, closed by [`SvgWriter::end_group`].

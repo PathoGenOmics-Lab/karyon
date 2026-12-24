@@ -512,10 +512,15 @@ impl Track for LocusTrack {
         "one locus in several genomes"
     }
 
-    fn height(&self, _scale: &Scale) -> f64 {
+    fn height(&self, scale: &Scale) -> f64 {
+        self.height_in(scale, &Theme::default())
+    }
+
+    fn height_in(&self, scale: &Scale, theme: &Theme) -> f64 {
         let rows = self.loci.len().max(1) as f64;
         rows * self.gene_height
             + (rows - 1.0).max(0.0) * self.link_height
+            + self.names_room(scale, theme)
             + self.traits.heading_height()
     }
 
@@ -700,7 +705,75 @@ impl Track for LocusTrack {
     }
 }
 
+/// Where a gene is drawn: its two ends, how much of it is the head and how
+/// much the shaft, and whether the head overhangs it.
+struct Arrow {
+    x0: f64,
+    x1: f64,
+    head: f64,
+    body: f64,
+    barbed: bool,
+}
+
 impl LocusTrack {
+    /// The proportions of a gene at this scale.
+    fn arrow(&self, gene: &Feature, scale: &Scale) -> Arrow {
+        let x0 = scale.x(gene.start);
+        let x1 = scale.x(gene.end).max(x0 + self.min_gene_width);
+        let height = self.gene_height;
+        // A head is a third of the gene, capped at a little over its height.
+        // Fixed to the height alone it is a nick on the end of a long gene,
+        // which reads as a bar rather than as an arrow; unbounded it swallows
+        // a short gene and says nothing about which way that one points.
+        let head = ((x1 - x0) * 0.32).min(height * 1.15).min(x1 - x0).max(0.0);
+        let body = (x1 - x0 - head).max(0.0);
+        Arrow {
+            x0,
+            x1,
+            head,
+            body,
+            // A head that overhangs needs a shaft long enough to be seen as
+            // one. Below that the arrow is all head, and a two pixel gene with
+            // a one pixel shaft is a smudge with a notch in it.
+            barbed: self.shape == GeneShape::Arrow && body >= height * 0.4,
+        }
+    }
+
+    /// The size a gene's name is written at, and whether it fits inside the
+    /// gene or goes under it.
+    fn name_fit(&self, name: &str, gene: &Feature, scale: &Scale, theme: &Theme) -> (f64, bool) {
+        let arrow = self.arrow(gene, scale);
+        let room = if arrow.barbed {
+            self.gene_height * SHAFT
+        } else {
+            self.gene_height
+        };
+        let size = (room * 0.72).min(theme.font_size);
+        (size, text_width(name, size) < arrow.body.max(1.0) - 4.0)
+    }
+
+    /// What the names written under the last row take.
+    ///
+    /// The other rows have the ribbons under them, and their names go there.
+    /// Nothing is under the last one, so its names were written below the band
+    /// and cut off with everything else out there: the last genome of every
+    /// comparison of short genes had none.
+    fn names_room(&self, scale: &Scale, theme: &Theme) -> f64 {
+        let Some(last) = self.loci.last().filter(|_| self.show_gene_names) else {
+            return 0.0;
+        };
+        let (from, to) = scale.bounds();
+        last.genes
+            .iter()
+            .filter(|gene| gene.end > from && gene.start < to)
+            .filter_map(|gene| {
+                let (size, inside) = self.name_fit(gene.name.as_deref()?, gene, scale, theme);
+                // The line and what hangs below it.
+                (!inside && self.link_height >= size + 4.0).then_some(size * 1.3)
+            })
+            .fold(0.0, f64::max)
+    }
+
     /// One gene, as an arrow pointing the way it is transcribed.
     fn draw_gene(
         &self,
@@ -711,8 +784,13 @@ impl LocusTrack {
         title: &str,
         label_right: f64,
     ) -> f64 {
-        let x0 = ctx.scale.x(gene.start);
-        let x1 = ctx.scale.x(gene.end).max(x0 + self.min_gene_width);
+        let Arrow {
+            x0,
+            x1,
+            head,
+            body,
+            barbed,
+        } = self.arrow(gene, ctx.scale);
         let height = self.gene_height;
         let color = gene.color.clone().unwrap_or_else(|| {
             if gene.strand == Strand::Reverse {
@@ -726,21 +804,11 @@ impl LocusTrack {
             }
         });
 
-        // A head is a third of the gene, capped at a little over its height.
-        // Fixed to the height alone it is a nick on the end of a long gene,
-        // which reads as a bar rather than as an arrow; unbounded it swallows
-        // a short gene and says nothing about which way that one points.
-        let head = ((x1 - x0) * 0.32).min(height * 1.15).min(x1 - x0).max(0.0);
-        let body = (x1 - x0 - head).max(0.0);
         let mid = top + height / 2.0;
         let bottom = top + height;
         // Half the shaft, which the head overhangs on both sides. A gene too
         // short to have a shaft is drawn as the head alone.
         let shaft = height * SHAFT / 2.0;
-        // A head that overhangs needs a shaft long enough to be seen as one.
-        // Below that the arrow is all head, and a two pixel gene with a one
-        // pixel shaft is a smudge with a notch in it.
-        let barbed = self.shape == GeneShape::Arrow && body >= height * 0.4;
         let points: Vec<(f64, f64)> = match (barbed, gene.strand) {
             (true, Strand::Reverse) => vec![
                 (x1, mid - shaft),
@@ -813,9 +881,8 @@ impl LocusTrack {
         let mut next_label_right = label_right;
         if self.show_gene_names {
             if let Some(name) = &gene.name {
-                let room = if barbed { height * SHAFT } else { height };
-                let size = (room * 0.72).min(ctx.theme.font_size);
-                if text_width(name, size) < body.max(1.0) - 4.0 {
+                let (size, inside) = self.name_fit(name, gene, ctx.scale, ctx.theme);
+                if inside {
                     ctx.svg.text(
                         (x0 + x1) / 2.0,
                         mid + size * 0.35,
@@ -879,6 +946,60 @@ mod tests {
         let track = LocusTrack::new(loci());
         assert_eq!(track.shade(None), track.shade(Some(0.0)));
         assert!(track.shade(None) < track.shade(Some(1.0)));
+    }
+
+    /// Short genes, whose names go under them. Under the last row there was no
+    /// room for any, so the last genome was drawn with none of its names.
+    #[test]
+    fn the_last_locus_has_room_for_the_names_under_its_genes() {
+        let genes: Vec<Feature> = (0..8)
+            .map(|at| Feature::new(at * 1_000 + 200, at * 1_000 + 600).name(format!("espG{at}")))
+            .collect();
+        let region = Region::new("ESX-1", 0, 8_000).unwrap();
+        for font_size in [9.0, 11.0, 16.0] {
+            let theme = Theme {
+                font_size,
+                ..Theme::light()
+            };
+            let track = LocusTrack::new(vec![
+                Locus::new("H37Rv", genes.clone()),
+                Locus::new("BCG", genes.clone()),
+            ]);
+            let svg = Figure::new(region.clone())
+                .theme(theme)
+                .push(track)
+                .to_svg();
+            let number = |text: &str, key: &str| -> f64 {
+                let value = text.split(&format!(" {key}=\"")).nth(1).unwrap();
+                value.split('"').next().unwrap().parse().unwrap()
+            };
+            let clip = svg.split("<clipPath").nth(1).unwrap();
+            let bottom = number(clip, "y") + number(clip, "height");
+            for name in 0..8 {
+                let written: Vec<(f64, f64)> = svg
+                    .split("<text")
+                    .filter(|text| text.contains(&format!(">espG{name}</text>")))
+                    .map(|text| (number(text, "y"), number(text, "font-size")))
+                    .collect();
+                assert_eq!(written.len(), 2, "espG{name} is not on both rows");
+                for (y, size) in written {
+                    assert!(
+                        y + size * 0.25 <= bottom,
+                        "espG{name} is written at {y}, in a band that ends at {bottom}"
+                    );
+                }
+            }
+        }
+        // Names inside the genes, or none at all, need no room of their own.
+        let plain = 2.0 * 22.0 + 34.0;
+        let short = LocusTrack::new(vec![
+            Locus::new("H37Rv", genes.clone()),
+            Locus::new("BCG", genes),
+        ]);
+        let narrow = Scale::new(&region, 0.0, 700.0);
+        assert!(short.height(&narrow) > plain);
+        assert_eq!(short.show_gene_names(false).height(&narrow), plain);
+        assert_eq!(LocusTrack::new(loci()).height(&scale()), plain);
     }
 
     /// The figure has to say it without anyone pointing at it. A pale fill on

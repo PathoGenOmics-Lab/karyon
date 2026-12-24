@@ -8,9 +8,12 @@
 use std::fs;
 
 use karyon::{
-    AxisTrack, CigarOp, CoverageStyle, CoverageTrack, Feature, FeatureTrack, Figure, LogoColumn,
-    LogoScore, LogoTrack, PileupTrack, Read, ReadColoring, Region, SequenceTrack, Strand, Theme,
-    Variant, VariantStyle, VariantTrack,
+    AxisTrack, BisulfiteTrack, CigarOp, CladeBlock, CladeTrack, CoverageStyle, CoverageTrack,
+    Density, DomainArchitecture, DomainFeature, DomainTrack, Feature, FeatureTrack, Figure, Legend,
+    LegendTrack, LogoColumn, LogoScore, LogoTrack, Molecule, MsaSequence, MsaTrack, OrfTrack,
+    PileupTrack, Read, ReadColoring, Region, RenderProfile, SequenceTrack, Strand, TanglegramTrack,
+    Theme, Track, TranscriptionUnit, TranscriptionUnitTrack, Tree, TreeTrack, Variant,
+    VariantStyle, VariantTrack,
 };
 
 fn demo_figure() -> Figure {
@@ -482,4 +485,107 @@ fn the_example_files_draw_the_same_figures_as_windows_writes_them() {
         "only {} text files were written the Windows way: {converted:?}",
         converted.len()
     );
+}
+
+/// The tracks drawn as one row under another, each with enough rows, or
+/// enough names to pack, that losing one shows.
+fn tracks_of_rows() -> Vec<(&'static str, Box<dyn Track>)> {
+    let tree =
+        || Tree::parse("(((A:1,B:1):1,(C:1,D:1):1):1,((E:1,F:1):1,(G:1,H:1):1):1);").unwrap();
+    let other = Tree::parse("(((A:1,C:1):1,(B:1,D:1):1):1,((E:1,G:1):1,(F:1,H:1):1):1);").unwrap();
+    let genes: Vec<Feature> = (0..9u64)
+        .map(|i| Feature::new(i * 110, i * 110 + 100).name(format!("gene{i:02}abc")))
+        .collect();
+    let rows: Vec<MsaSequence> = (0..8)
+        .map(|i| MsaSequence::new(format!("seq{i}"), b"ACGTACGTAC".to_vec()))
+        .collect();
+    let molecules: Vec<Molecule> = (0..10)
+        .map(|i| Molecule::new(format!("read_{i}"), vec![Some(i % 2 == 0), Some(true)]))
+        .collect();
+    let proteins: Vec<DomainArchitecture> = (0..5)
+        .map(|i| {
+            DomainArchitecture::new(format!("P{i}"), 900)
+                .feature(DomainFeature::new(10, 300).label("kinase"))
+        })
+        .collect();
+    let bases: Vec<u8> = b"ATGAAACCCGGGTTTTAAATGCCC".repeat(42);
+    let key = (0..14).fold(Legend::new(), |key, i| {
+        key.key(format!("consequence {i}"), "#0072b2")
+    });
+    vec![
+        ("features", Box::new(FeatureTrack::new(genes))),
+        ("key", Box::new(LegendTrack::new(key))),
+        ("alignment", Box::new(MsaTrack::new(rows))),
+        ("tree", Box::new(TreeTrack::new(tree()))),
+        ("tanglegram", Box::new(TanglegramTrack::new(tree(), other))),
+        (
+            "clades",
+            Box::new(CladeTrack::new(
+                tree(),
+                vec![CladeBlock::new(500, 900, ["G", "H"]).name("lost")],
+            )),
+        ),
+        (
+            "transcripts",
+            Box::new(TranscriptionUnitTrack::new(vec![
+                TranscriptionUnit::new(100, 400, Strand::Forward).name("operonA"),
+                TranscriptionUnit::new(900, 420, Strand::Reverse).name("operonB"),
+            ])),
+        ),
+        (
+            "molecules",
+            Box::new(BisulfiteTrack::new(vec![100u64, 300], molecules)),
+        ),
+        ("frames", Box::new(OrfTrack::new(0, bases))),
+        ("domains", Box::new(DomainTrack::new(proteins))),
+    ]
+}
+
+#[test]
+fn a_figure_of_any_density_and_size_keeps_every_row_in_its_band() {
+    type Setting = (&'static str, fn(Figure) -> Figure);
+    let settings: [Setting; 7] = [
+        ("compact density", |f| f.density(Density::Compact)),
+        ("spacious density", |f| f.density(Density::Spacious)),
+        ("compact", |f| f.profile(RenderProfile::Compact)),
+        ("web", |f| f.profile(RenderProfile::Web)),
+        ("presentation", |f| f.profile(RenderProfile::Presentation)),
+        ("half", |f| f.visual_scale(0.5)),
+        ("double", |f| f.visual_scale(2.0)),
+    ];
+    let number = |tag: &str, name: &str| -> f64 {
+        tag.split(&format!(" {name}=\""))
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| panic!("no {name} in {tag}"))
+    };
+    for (setting, set) in settings {
+        for (name, track) in tracks_of_rows() {
+            // Nothing but the track writes in this figure, so every line of
+            // text in it is a name or a number of the track's.
+            let svg = set(Figure::new(Region::new("chr1", 0, 1_000).unwrap()))
+                .show_region_label(false)
+                .push_boxed(track)
+                .to_svg();
+            let clip = svg.split("<clipPath ").nth(1).unwrap();
+            let bottom = number(clip, "y") + number(clip, "height");
+            let factor: f64 = svg
+                .split("<g transform=\"scale(")
+                .nth(1)
+                .and_then(|rest| rest.split(')').next())
+                .map_or(1.0, |factor| factor.parse().unwrap());
+            let cut: Vec<&str> = svg
+                .split("<text ")
+                .skip(1)
+                .filter(|tag| number(tag, "y") * factor > bottom)
+                .filter_map(|tag| tag.split(['>', '<']).nth(1))
+                .collect();
+            assert!(
+                cut.is_empty(),
+                "{name}, {setting}: {cut:?} are under the band, which ends at {bottom}"
+            );
+            assert!(svg.contains("<text "), "{name}, {setting}: nothing named");
+        }
+    }
 }

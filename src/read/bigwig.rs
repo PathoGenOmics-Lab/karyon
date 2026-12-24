@@ -105,6 +105,9 @@ pub struct Signal {
     /// A bin that runs past the window lends its most to it, as it does to
     /// both columns it straddles.
     pub most: Option<f64>,
+    /// How long the file says the sequence is: no span reaches past it, and a
+    /// base there is no value of nought, since there is no base.
+    pub length: u64,
 }
 
 /// The sequences a bigWig names, each with its length, in the order of its
@@ -147,7 +150,13 @@ pub fn window<R: Read + Seek>(
         start: clamp(region.start()),
         end: clamp(region.end()),
     };
-    read_over(&mut file, over, bases_per_pixel, aggregate)
+    read_over(
+        &mut file,
+        over,
+        u64::from(named.length),
+        bases_per_pixel,
+        aggregate,
+    )
 }
 
 /// Every sequence a bigWig names, each with the length its index gives it
@@ -194,17 +203,19 @@ pub fn genome<R: Read + Seek>(
             start: 0,
             end: named.length,
         };
-        let signal = read_over(&mut file, over, bases_per_pixel, aggregate)?;
-        read.push((named.name, u64::from(named.length), signal));
+        let length = u64::from(named.length);
+        let signal = read_over(&mut file, over, length, bases_per_pixel, aggregate)?;
+        read.push((named.name, length, signal));
     }
     Ok(read)
 }
 
-/// The values over `over` of a bigWig whose header is read, as [`window`]
-/// gives them.
+/// The values over `over`, on a sequence of `length` bases, of a bigWig whose
+/// header is read, as [`window`] gives them.
 fn read_over<R: Read + Seek>(
     file: &mut Bbi<R>,
     over: Over,
+    length: u64,
     bases_per_pixel: f64,
     aggregate: Aggregate,
 ) -> Result<Signal, ReadError> {
@@ -238,6 +249,7 @@ fn read_over<R: Read + Seek>(
         spans,
         zoom: zoom.map(|zoom| zoom.reduction),
         most,
+        length,
     })
 }
 

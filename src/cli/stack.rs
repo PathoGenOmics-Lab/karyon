@@ -1372,7 +1372,10 @@ pub fn build_files(
 ///
 /// # Errors
 ///
-/// The first place that would not draw, as [`build`] says it.
+/// The first place that would not draw, as [`build`] says it. A track with
+/// nothing in one place of several is a band there that says so, but a place on
+/// a sequence no file names is refused as it is on its own, and so are several
+/// places with nothing in any of them.
 pub fn build_sheet(
     invocation: &Invocation,
     files: &mut dyn Files,
@@ -1410,7 +1413,10 @@ pub fn build_sheet(
     // The calls of every panel deal their colours in one order, which is
     // known once every panel has read its own.
     let consequences = RefCell::new(Consequences::default());
-    let (legend, names, figures, letters) = loop {
+    let (legend, names, figures, letters, empty, held) = loop {
+        // The panels nothing was drawn in, and the sequences of the others.
+        let mut empty: Vec<Bare> = Vec::new();
+        let mut held: Vec<String> = Vec::new();
         let mut legend = crate::track::legend::Legend::new();
         let mut names = Vec::with_capacity(places.len());
         let mut figures = Vec::with_capacity(places.len());
@@ -1436,7 +1442,7 @@ pub fn build_sheet(
                     names.push(name.clone());
                 }
             }
-            let (built, wanted) = build_one(
+            let panel = build_one(
                 &one,
                 &mut kept,
                 &mut parsed,
@@ -1445,12 +1451,16 @@ pub fn build_sheet(
                 Some(&mut shading),
                 Some(&consequences),
             )?;
-            letters = letters.max(wanted);
-            gather(&mut legend, &built.legend);
-            figures.push(built.figure);
+            letters = letters.max(panel.letters);
+            gather(&mut legend, &panel.built.legend);
+            figures.push(panel.built.figure);
+            match panel.bare {
+                Some(bare) => empty.push(bare),
+                None => held.push(panel.sequence),
+            }
         }
         if !consequences.borrow_mut().settle() {
-            break (legend, names, figures, letters);
+            break (legend, names, figures, letters, empty, held);
         }
         // Drawn again in the one order, with the shades looked for afresh
         // and the genes they name kept.
@@ -1458,6 +1468,21 @@ pub fn build_sheet(
         shading = Shading::new(invocation);
         shading.genes = genes;
     };
+    // A place with nothing in it is a finding where some file knows the
+    // sequence, and a name written wrong where none does: `chrX` against files
+    // on `NC_000962.3` said there were no features and no calls there.
+    let whole = held.is_empty();
+    for bare in empty {
+        let sequence = bare.region.seq();
+        let known = !whole
+            && (bare.gene
+                || held.iter().any(|held| held == sequence)
+                || on_file(sequence, invocation, &mut kept));
+        if !known {
+            let spec = &invocation.tracks[bare.track];
+            return Err(explained(bare.error, spec, Some(&bare.region), &mut kept));
+        }
+    }
     settle_shades(invocation, &shading.fates, &mut kept)?;
     note_letters(&mut kept, letters);
     // One scale across the panels as well as down each: the depth over rpoB
@@ -1531,9 +1556,9 @@ pub fn build_figure(
     if invocation.circular {
         return Err(BuildError::Uncircled(CircleRefusal::NotAFigure));
     }
-    let (built, letters) = build_one(invocation, files, parsed, theme, window, None, None)?;
-    note_letters(files, letters);
-    Ok(built)
+    let one = build_one(invocation, files, parsed, theme, window, None, None)?;
+    note_letters(files, one.letters);
+    Ok(one.built)
 }
 
 /// Says where a figure comes out wider than `--width` asked, which it does
@@ -1770,7 +1795,7 @@ fn whole_sequence(invocation: &Invocation, files: &mut dyn Files) -> Result<Regi
             let surveyed = survey(name, invocation, files, Asked::Place)?;
             agreed(name, &surveyed)?;
             let placed = located(name, invocation, files, surveyed)
-                .map_err(|error| one_position_instead(name, invocation, files, error))?;
+                .map_err(|error| a_span_instead(name, invocation, files, error))?;
             if let Some(gene) = placed.gene {
                 return Err(BuildError::Uncircled(CircleRefusal::Gene {
                     name: gene,
@@ -1914,6 +1939,7 @@ fn ring_of(
         most: _,
         least: _,
         absent,
+        length,
     } = slurped;
     // A file named on its own may hold another kind than its name says, as
     // a figure along it finds, and that kind may have no ring.
@@ -1988,7 +2014,8 @@ fn ring_of(
             if spans == 0 {
                 return Err(empty("values"));
             }
-            let painted = painted.aggregate(spec.aggregate.unwrap_or(Aggregate::Max));
+            let painted =
+                ended(painted, region, length).aggregate(spec.aggregate.unwrap_or(Aggregate::Max));
             // Read either side of its median, so a stretch lost dips inside
             // the line and one carried twice stands outside it: against
             // nought every arc of a sequenced genome stands outside, and a
@@ -2253,15 +2280,36 @@ fn named_ring(ring: crate::FeatureRing, label: Option<&str>) -> crate::FeatureRi
     }
 }
 
+/// What [`build_one`] draws, and what the sheet it may be a panel of needs to
+/// know of it.
+struct One {
+    built: Built,
+    /// The width it would letter its bases at, where it draws a reference as
+    /// blocks too narrow for their letters, for the caller to say once: a
+    /// sheet says the widest any of its panels needs.
+    letters: Option<u64>,
+    /// The sequence it is drawn over.
+    sequence: String,
+    /// Where none of its tracks had anything in its place.
+    bare: Option<Bare>,
+}
+
+/// A panel nothing was drawn in.
+struct Bare {
+    region: Region,
+    /// Whether a gene of an annotation placed it, which names its sequence.
+    gene: bool,
+    /// The first of its tracks with nothing there, by its place in the command
+    /// line, and what a figure of this place alone is refused with.
+    track: usize,
+    error: BuildError,
+}
+
 /// The same, for a panel of a sheet of several places where `sheet` is
 /// given: a track with nothing in the place is drawn as a band that says so
 /// rather than refusing the figure, and what became of each shade is put in
 /// `sheet` for the sheet to settle once every panel has had it, beside where
 /// each gene to shade is, which the first panel looks up for them all.
-///
-/// Beside the figure, the width it would letter its bases at, where it draws
-/// a reference as blocks too narrow for their letters, for the caller to say
-/// once: a sheet says the widest any of its panels needs.
 fn build_one(
     invocation: &Invocation,
     files: &mut dyn Files,
@@ -2270,12 +2318,17 @@ fn build_one(
     window: Option<&Region>,
     sheet: Option<&mut Shading>,
     consequences: Option<&RefCell<Consequences>>,
-) -> Result<(Built, Option<u64>), BuildError> {
+) -> Result<One, BuildError> {
     let tolerant = sheet.is_some();
     let mut kept = KeptStdin { files, stdin: None };
     let files: &mut dyn Files = &mut kept;
     if invocation.genome_wide() && window.is_none() {
-        return build_genome(invocation, files, theme).map(|built| (built, None));
+        return build_genome(invocation, files, theme).map(|built| One {
+            built,
+            letters: None,
+            sequence: String::new(),
+            bare: None,
+        });
     }
     // A figure of phylogenies and variable-site panels names no region, and
     // none of its tracks asks the window anything. The figure still wants
@@ -2420,7 +2473,11 @@ fn build_one(
             )
         })
     });
-    for spec in &invocation.tracks {
+    // Whether any track read over the place had something in it, and the first
+    // that had not.
+    let mut drew = false;
+    let mut lacking = None;
+    for (index, spec) in invocation.tracks.iter().enumerate() {
         // The ruler is the one track that reads nothing, and the one the plot
         // has to be told about so it does not append a second.
         if spec.kind == Kind::Axis {
@@ -2470,6 +2527,7 @@ fn build_one(
             consequences,
             lettering: &lettering,
         };
+        let mut lacks = None;
         let built = match track(spec, &context, files, &mut parsed, &mut legend) {
             Ok(built) => built,
             // A file that calls the figure's sequence by a name --rename
@@ -2502,25 +2560,35 @@ fn build_one(
                     // One place of several with nothing on it is a finding,
                     // a gene with no calls, and refused it took every other
                     // panel of the figure with it.
-                    (
-                        None,
-                        BuildError::Empty { wanted, .. }
-                        | BuildError::Absent { wanted, .. }
-                        | BuildError::Elsewhere { wanted, .. },
-                    ) if tolerant => Box::new(Nothing {
-                        label: spec.label.clone().or_else(|| default_label(spec)),
-                        said: format!("no {wanted} here"),
-                    }),
-                    (None, BuildError::Unmarked { wanted, holds, .. }) if tolerant => {
+                    (None, error) => {
+                        let said = match &error {
+                            BuildError::Empty { wanted, .. }
+                            | BuildError::Absent { wanted, .. }
+                            | BuildError::Elsewhere { wanted, .. } => {
+                                Some(format!("no {wanted} here"))
+                            }
+                            BuildError::Unmarked { wanted, holds, .. } => {
+                                Some(format!("no {wanted} to draw here, only {holds}"))
+                            }
+                            _ => None,
+                        };
+                        let Some(said) = said.filter(|_| tolerant) else {
+                            return Err(explained(error, spec, known, files));
+                        };
+                        lacks = Some(error);
                         Box::new(Nothing {
                             label: spec.label.clone().or_else(|| default_label(spec)),
-                            said: format!("no {wanted} to draw here, only {holds}"),
+                            said,
                         })
                     }
-                    (None, error) => return Err(explained(error, spec, known, files)),
                 }
             }
         };
+        match lacks {
+            Some(error) => lacking = lacking.or(Some((index, error))),
+            // A tree is drawn whatever the place, so it says nothing of it.
+            None => drew |= !spec.kind.takes_no_place(),
+        }
         plot = plot.add_boxed(built);
     }
     // After the ruler, which closing the plot puts in, so the key is not taken
@@ -2615,14 +2683,21 @@ fn build_one(
     }
     note_widened(invocation, figure.dimensions().0, files);
     note_cramped(invocation, &figure, files);
-    Ok((
-        Built {
+    Ok(One {
+        built: Built {
             figure,
             along,
             legend,
         },
         letters,
-    ))
+        sequence: region.seq().to_string(),
+        bare: lacking.filter(|_| !drew).map(|(track, error)| Bare {
+            region: region.clone(),
+            gene: gene.is_some(),
+            track,
+            error,
+        }),
+    })
 }
 
 /// A track of one place of several that has nothing there: the band it would
@@ -2793,7 +2868,7 @@ fn build_genome(
             let mut one = invocation.clone();
             one.region = Some(whole);
             return build_one(&one, files, |_, _| None, theme, None, None, None)
-                .map(|(built, _)| built);
+                .map(|one| one.built);
         }
     }
     lengths.sort_by(|a, b| chromosome_order(&a.0, &b.0));
@@ -3470,6 +3545,16 @@ fn one_sample(spec: &TrackSpec, path: &str, text: &str) -> Result<(), BuildError
     Ok(())
 }
 
+/// A signal over `region` with nothing past the end of a sequence of `length`
+/// bases, where its file says how long it is: a depth of nought there was a
+/// stretch the reads missed.
+fn ended(mut painted: CoverageTrack, region: &Region, length: Option<u64>) -> CoverageTrack {
+    if let Some(length) = length {
+        painted.paint(length, region.end(), f64::NAN);
+    }
+    painted
+}
+
 /// A coverage track as the options after it ask: how a column of many bases
 /// is summed up, its style, its scale and its colour. `most` lifts the scale
 /// to the most of the values a bigWig's zoom level summarises.
@@ -4021,12 +4106,14 @@ fn called_by<'a>(invocation: &'a Invocation, name: &'a str) -> Vec<&'a str> {
 fn place(name: &str, invocation: &Invocation, files: &mut dyn Files) -> Result<Placed, BuildError> {
     let surveyed = survey(name, invocation, files, Asked::Place)?;
     located(name, invocation, files, surveyed)
-        .map_err(|error| one_position_instead(name, invocation, files, error))
+        .map_err(|error| a_span_instead(name, invocation, files, error))
 }
 
-/// A word written as one position, `chr1:18,350`, that no file names, as the
-/// parser answered it before any file was read: a figure is drawn over a
-/// span, and here is one around the position, on a sequence a file names.
+/// A word that is a sequence a file names, a colon and no span, and that no
+/// file names itself, answered as a locus written wrong: `chr1:761k-763k`,
+/// `chr1:761000..763000` and `chr1:` were offered a `--rename` that made them
+/// the name of the sequence. One written as one position, `chr1:18,350`, is
+/// answered with a span around it, which is what a figure is drawn over.
 ///
 /// A word some file names is the place it names, so a sequence called so is
 /// drawn whole, as GRCh38's HLA contigs are called `HLA-A*01:01:01:01`:
@@ -4034,29 +4121,47 @@ fn place(name: &str, invocation: &Invocation, files: &mut dyn Files) -> Result<P
 /// sequence no file has. Where no file names the sequence before the colon
 /// either, the span would be no place to draw, and the refusal is `error` as
 /// it came, which names the sequences the files do have; so is any other
-/// refusal, and one of a word that is no position.
-fn one_position_instead(
+/// refusal, and one of a word with no colon in it.
+fn a_span_instead(
     name: &str,
     invocation: &Invocation,
     files: &mut dyn Files,
     error: BuildError,
 ) -> BuildError {
-    let (BuildError::Nowhere { .. }, Some((sequence, position))) =
-        (&error, crate::cli::args::one_position(name))
-    else {
-        return error;
-    };
-    let named = survey(sequence, invocation, files, Asked::Place)
-        .and_then(|surveyed| located(sequence, invocation, files, surveyed))
-        .is_ok_and(|placed| placed.gene.is_none());
-    if !named {
+    use crate::cli::args::{one_position, ArgError};
+    if !matches!(error, BuildError::Nowhere { .. }) {
         return error;
     }
-    BuildError::Placeless(crate::cli::args::ArgError::OnePosition {
-        given: name.to_string(),
-        sequence: sequence.to_string(),
-        position,
-    })
+    if let Some((sequence, position)) = one_position(name) {
+        if on_file(sequence, invocation, files) {
+            return BuildError::Placeless(ArgError::OnePosition {
+                given: name.to_string(),
+                sequence: sequence.to_string(),
+                position,
+            });
+        }
+    }
+    // At every colon, since a name may hold some and so may what follows it,
+    // as the strand in `chr1:761,000-763,000:+` does.
+    let sequence = name
+        .match_indices(':')
+        .map(|(at, _)| &name[..at])
+        .find(|sequence| !sequence.is_empty() && on_file(sequence, invocation, files));
+    match sequence {
+        Some(sequence) => BuildError::Placeless(ArgError::NotASpan {
+            given: name.to_string(),
+            sequence: sequence.to_string(),
+        }),
+        None => error,
+    }
+}
+
+/// Whether any file of the figure names `sequence`, by a length it states or a
+/// row on it.
+fn on_file(sequence: &str, invocation: &Invocation, files: &mut dyn Files) -> bool {
+    survey(sequence, invocation, files, Asked::Place)
+        .and_then(|surveyed| located(sequence, invocation, files, surveyed))
+        .is_ok_and(|placed| placed.gene.is_none())
 }
 
 /// What [`survey`] reads a figure's files for.
@@ -5096,7 +5201,9 @@ fn nowhere(
             }
         }
     }
-    let rename = if near.is_empty() {
+    // A word with a colon in it is a place on a sequence rather than the name
+    // of one, and a sequence is not renamed to a place.
+    let rename = if near.is_empty() && !name.contains(':') {
         rename_for(&every, name, !annotated).map(Box::new)
     } else {
         None
@@ -5505,6 +5612,10 @@ struct Slurped {
     /// does not name, where `text` holds no rows: a track that finds none
     /// says this, rather than that the region holds none.
     absent: Option<String>,
+    /// How long the BAM or the bigWig the text is from says the sequence is,
+    /// for a signal drawn past its end to stop there: a base no row covers is
+    /// nought, and there is no base.
+    length: Option<u64>,
 }
 
 /// A track's own file, read as much of it as the track needs.
@@ -5552,6 +5663,7 @@ fn slurp(
             most: None,
             least: None,
             absent: None,
+            length: None,
         });
     };
     let bam = match spec.kind {
@@ -5576,6 +5688,13 @@ fn slurp(
                 format: true,
             });
         }
+        let length = files
+            .sequences(source)
+            .ok()
+            .flatten()
+            .and_then(|held| held.into_iter().find(|(name, _)| name == region.seq()))
+            .map(|(_, length)| length);
+        reaches(spec.kind.flag(), &called(source), region, length)?;
         return Ok(Slurped {
             text,
             path: called(source),
@@ -5586,6 +5705,7 @@ fn slurp(
             most: None,
             least: None,
             absent: None,
+            length,
         });
     }
     let opened = native(files, source).map_err(|cause| BuildError::Open {
@@ -5627,7 +5747,30 @@ fn slurp(
         most: None,
         least: None,
         absent: None,
+        length: None,
     })
+}
+
+/// Refuses a window past the end of a sequence of `length` bases, as a
+/// reference's is refused: with no base in it there is no read and no value,
+/// and a BAM drew it as a depth of nought.
+fn reaches(
+    track: &'static str,
+    path: &str,
+    region: &Region,
+    length: Option<u64>,
+) -> Result<(), BuildError> {
+    match length {
+        Some(length) if length > 0 && region.start() >= length => Err(BuildError::Beyond {
+            track,
+            path: path.to_string(),
+            record: region.seq().to_string(),
+            first: 1,
+            last: length,
+            region: region.to_string(),
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// A source that is a binary format a track reads as it is, a bigWig, a
@@ -5705,6 +5848,7 @@ fn natively(
     }
     let mut absent = None;
     let mut least = None;
+    let mut length = None;
     let (text, reference, most) = match (binary, spec.kind) {
         (Binary::BigWig, Kind::Coverage | Kind::Windows | Kind::Dynseq)
         | (Binary::BigBed, Kind::Features) => {
@@ -5735,6 +5879,7 @@ fn natively(
                                 )?;
                                 least = Some(floor.spans);
                             }
+                            length = Some(signal.length);
                             Ok((
                                 read::bigwig::bedgraph(region.seq(), &signal.spans),
                                 signal.most,
@@ -5744,6 +5889,7 @@ fn natively(
                 }
                 _ => read::bigbed::bed(&mut file, Some(region)).map(|text| (text, None)),
             };
+            reaches(track, &path, region, length)?;
             match written {
                 Ok((text, most)) => (text, None, most),
                 Err(error) => {
@@ -5782,6 +5928,7 @@ fn natively(
         most,
         least,
         absent,
+        length,
     })
 }
 
@@ -5894,6 +6041,7 @@ fn contact_map(
         most: None,
         least: None,
         absent,
+        length: None,
     })
 }
 
@@ -5988,6 +6136,7 @@ fn calls(
         most: None,
         least: None,
         absent: None,
+        length: None,
     })
 }
 
@@ -6656,6 +6805,7 @@ fn windowed(
         most: None,
         least: None,
         absent: None,
+        length: None,
     })
 }
 
@@ -7265,15 +7415,20 @@ pub trait Files {
     }
 
     /// The depth of the reads a binary alignment file holds over `region`, as
-    /// bedGraph, or `None` for a source this cannot read that way.
+    /// bedGraph, or `None` for a source this cannot read that way. A base with
+    /// no row is one of no depth, up to the length [`Files::sequences`] gives
+    /// the sequence.
     ///
     /// # Errors
     ///
     /// Whatever stopped it being read.
     fn depth(&mut self, source: &Source, region: &Region) -> io::Result<Option<String>> {
-        Ok(bam_window(self, source, region)?.map(|(_, records)| {
-            read::bam::bedgraph(region.seq(), region, &read::bam::depth(&records, region))
-        }))
+        let Some((file, index)) = indexed_bam(self, source)? else {
+            return Ok(None);
+        };
+        read::bam::window_bedgraph(file, index.as_ref(), region)
+            .map(Some)
+            .map_err(unreadable)
     }
 
     /// The reads a binary alignment file holds over `region`, as SAM text, or
@@ -7283,8 +7438,12 @@ pub trait Files {
     ///
     /// Whatever stopped it being read.
     fn reads(&mut self, source: &Source, region: &Region) -> io::Result<Option<String>> {
-        Ok(bam_window(self, source, region)?
-            .map(|(header, records)| read::bam::sam(&header, &records)))
+        let Some((file, index)) = indexed_bam(self, source)? else {
+            return Ok(None);
+        };
+        read::bam::window(file, index.as_ref(), region)
+            .map(|(header, records)| Some(read::bam::sam(&header, &records)))
+            .map_err(unreadable)
     }
 
     /// The sequences a binary file names, each with its length, or `None`
@@ -7372,9 +7531,11 @@ fn opened_bam<F: Files + ?Sized>(
     Ok(Some(file))
 }
 
-/// The header and the reads over `region`, for a source that is a BAM, read
-/// through the index beside it where there is one and from its start where
-/// there is not.
+/// A BAM opened at its start, and its index where there is one.
+type IndexedBam = (Box<dyn Seekable>, Option<read::index::Index>);
+
+/// A source that is a BAM, opened at its start, and the index beside it where
+/// there is one, for its reads over a window to be read through.
 ///
 /// The index is looked for as htslib looks for it, a `.csi` before a `.bai`,
 /// each after the whole name and then in place of its last extension:
@@ -7385,11 +7546,10 @@ fn opened_bam<F: Files + ?Sized>(
 /// samtools refuses it, and one older than its BAM is read with a note, as
 /// samtools warns of it: a BAM is too large to read whole for a file that was
 /// only copied, and one written again since draws the wrong depth from it.
-fn bam_window<F: Files + ?Sized>(
+fn indexed_bam<F: Files + ?Sized>(
     files: &mut F,
     source: &Source,
-    region: &Region,
-) -> io::Result<Option<(read::bam::Header, Vec<read::bam::Record>)>> {
+) -> io::Result<Option<IndexedBam>> {
     let Some(file) = opened_bam(files, source)? else {
         return Ok(None);
     };
@@ -7422,9 +7582,7 @@ fn bam_window<F: Files + ?Sized>(
         Some(found) => Some(read::bam::index(&found.bytes).map_err(unreadable)?),
         None => None,
     };
-    read::bam::window(file, index.as_ref(), region)
-        .map(Some)
-        .map_err(unreadable)
+    Ok(Some((file, index)))
 }
 
 /// The names a file beside `path` is looked for under, in the order htslib
@@ -8596,6 +8754,7 @@ fn built(
         most,
         least,
         absent,
+        length,
     } = slurped;
     // A file named on its own was placed by its name, and a few names hide
     // another format: modkit writes its bedMethyl as `.bed`. Lines written
@@ -8677,8 +8836,18 @@ fn built(
             if spans == 0 {
                 return Err(empty("values"));
             }
+            painted = ended(painted, region, length);
+            if let Some(length) = length.filter(|length| *length < region.end()) {
+                files.note(&format!(
+                    "{} is {} bases long, which {region} runs past, and no signal is drawn \
+                     past its end",
+                    region.seq(),
+                    crate::track::axis::group_thousands(length)
+                ));
+            }
             if let Some(least) = least {
-                painted = painted.floored(CoverageTrack::from_spans(region, least));
+                let least = CoverageTrack::from_spans(region, least);
+                painted = painted.floored(ended(least, region, length));
             }
             Box::new(named(
                 dressed_coverage(painted, spec, most),
@@ -9664,11 +9833,7 @@ fn built(
 
             let links = "links";
             let (text, link_path) = fetch(links, source, files)?;
-            let joined = wrap(
-                links,
-                &link_path,
-                read::locus::links(&text, &found.loci, spec.identity),
-            )?;
+            let joined = wrap(links, &link_path, found.links(&text, spec.identity))?;
             if joined.records == 0 {
                 return Err(BuildError::Empty {
                     track: links,
@@ -13068,7 +13233,7 @@ chr2\t300\t.\tA\tG\t.\t.\t.
             fs::remove_file(&index).unwrap();
         }
         dir.write("tiny.bam.bai", b"not an index");
-        assert!(bam_window(&mut disk, &source, &region).is_err());
+        assert!(disk.reads(&source, &region).is_err());
     }
 
     /// Files held in memory draw what the same files on disk draw: a BAM a
@@ -14349,6 +14514,43 @@ chr2\t300\t.\tA\tG\t.\t.\t.
             refused.to_string(),
             "--heatmap b.tsv: no sample has a median above 0 for --relative to divide by"
         );
+    }
+
+    /// A sequence the files name, a colon and no span is a locus written
+    /// wrong, and was told to rename the sequence to it. One on a sequence no
+    /// file names is answered with the ones they do, and offered no rename.
+    #[test]
+    fn a_locus_whose_span_is_written_some_other_way_is_told_how() {
+        let held = [("d.bedgraph", "NC_1.3\t0\t10000\t4\n")];
+        for word in [
+            "NC_1.3:761k-763k",
+            "NC_1.3:7610..7630",
+            "NC_1.3:7610\u{2013}7630",
+            "NC_1.3:7,610-7,630:+",
+            "NC_1.3:geneA",
+            "NC_1.3:",
+        ] {
+            let said = drawn_from(&format!("{word} d.bedgraph"), &held)
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                said,
+                format!(
+                    "invalid locus {word:?}: after NC_1.3 comes a span in bases counted from \
+                     1, as NC_1.3:1,001-2,000"
+                )
+            );
+        }
+        for word in ["chr9:761k-763k", "chr9:7610"] {
+            let said = drawn_from(&format!("{word} d.bedgraph"), &held)
+                .unwrap_err()
+                .to_string();
+            assert!(said.contains("names the sequence NC_1.3"), "{said}");
+            assert!(!said.contains("--rename"), "{said}");
+        }
+        // A name with a colon in it that some file gives is that place.
+        let named = [("d.bedgraph", "NC_1.3\t0\t9\t4\nNC_1.3:x\t0\t9\t4\n")];
+        assert!(drawn_from("NC_1.3:x d.bedgraph", &named).is_ok());
     }
 
     /// A table of windows is a heatmap of its samples, and read against each
@@ -15691,7 +15893,26 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         ] {
             assert_eq!(drawn_from(line, &held).unwrap_err().to_string(), said);
         }
-        let svg = drawn_from("chr1:1-1000 chr1:2000-3000 --structural calls.vcf", &held).unwrap();
+        // Of several places, each says what it holds, as long as one of them
+        // has something to draw; with nothing in any, they are refused as one
+        // is on its own.
+        let both = "chr1:1-1000 chr1:2000-3000 --structural calls.vcf";
+        assert_eq!(
+            drawn_from(both, &held).unwrap_err().to_string(),
+            "--structural calls.vcf: no structural calls to draw in chr1:1-1000, which holds 1 \
+             breakend joined to chr2 and 1 CNV call"
+        );
+        let calls = held
+            .iter()
+            .find(|(name, _)| *name == "calls.vcf")
+            .unwrap()
+            .1;
+        let more = format!("{calls}chr1\t5000\td\tN\t<DEL>\t9\tPASS\tSVTYPE=DEL;END=5300\n");
+        let svg = drawn_from(
+            "chr1:1-1000 chr1:2000-3000 chr1:4000-6000 --structural more.vcf",
+            &[("more.vcf", more.as_str())],
+        )
+        .unwrap();
         for said in [
             "no structural calls to draw here, only 1 breakend joined to chr2 and 1 CNV call",
             "no structural calls here",
@@ -15744,6 +15965,49 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         assert_eq!(svg.matches(">T</text>").count(), 1, "the key once: {svg}");
         let alone = drawn_from("katG genes.gff3 calls.vcf", &held).unwrap_err();
         assert!(alone.to_string().contains("no variants"), "{alone}");
+    }
+
+    /// A place on a sequence no file names is a name written wrong, and drew a
+    /// panel saying there were no genes and no calls there; and several places
+    /// with nothing in any of them drew a figure of nothing. Both are refused
+    /// as the place is on its own, saying what the files do hold.
+    #[test]
+    fn a_place_no_file_knows_or_places_all_empty_are_refused() {
+        let calls = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+                     chr1\t10500\t.\tA\tG\t.\t.\t.\n";
+        // The lengths a header gives name a sequence as well as a row does.
+        let long = calls.replacen('\n', "\n##contig=<ID=chrY,length=9000>\n", 1);
+        let held = [
+            ("genes.gff3", GENES),
+            ("calls.vcf", calls),
+            ("long.vcf", long.as_str()),
+        ];
+        let alone = drawn_from("chrX:1-1000 genes.gff3 calls.vcf", &held).unwrap_err();
+        assert!(alone
+            .to_string()
+            .contains("no features in chrX:1-1000, though"));
+        for places in ["chrX:1-1000 chrY:1-1000", "rpoB chrX:1-1000"] {
+            let line = format!("{places} genes.gff3 calls.vcf");
+            let refused = drawn_from(&line, &held).unwrap_err();
+            assert_eq!(refused.to_string(), alone.to_string(), "{line}");
+        }
+        let refused = drawn_from("chr1:1-10 chr1:21-30 genes.gff3", &held).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("no features in chr1:1-10, though the file holds"),
+            "{refused}"
+        );
+        // A place with nothing in it, on a sequence some file has, is a panel
+        // that says so beside the ones that hold something.
+        for line in [
+            "rpoB chr1:1-10 genes.gff3 calls.vcf",
+            "rpoB chrY:1-1000 genes.gff3 long.vcf",
+            "rpoB chr1:1-1000 genes.gff3 calls.vcf",
+        ] {
+            let svg = drawn_from(line, &held).unwrap();
+            assert!(svg.contains(">no variants here</text>"), "{line}");
+        }
     }
 
     /// `--panel-columns` lays the panels of several places side by side, a
@@ -17507,6 +17771,73 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         build_files(&invocation(line), held, |_, _| None)
     }
 
+    /// A BAM and a bigWig say how long a sequence is, and past its end there
+    /// is no base for a depth to be nought over: the signal stops there and a
+    /// note says why, and a place with none of the sequence in it is refused,
+    /// as a reference's is. A BAM drew an empty band for one, and both drew
+    /// nought from the end on.
+    #[test]
+    fn a_signal_stops_where_its_file_says_the_sequence_ends() {
+        let mut held = binaries();
+        held.insert("tiny.bam", crate::read::bam::fixture::BAM);
+        let rows = include_str!("../read/fixtures/signal.bedgraph");
+        // A row of `nan` is no value, and leaves a gap.
+        held.insert("ended.bedgraph", format!("{rows}chr1\t1000\t1200\tnan\n"));
+        held.insert("depth.bedgraph", "chr2\t0\t500\t0\nchr2\t500\t600\tnan\n");
+        for (binary, text) in [
+            (
+                "chr1:801-1,200 signal.bw --label s",
+                "chr1:801-1,200 ended.bedgraph --label s",
+            ),
+            (
+                "chr1:801-1,200 signal.bw --label s --aggregate max",
+                "chr1:801-1,200 ended.bedgraph --label s --aggregate max",
+            ),
+            (
+                "chr2:451-600 tiny.bam --label s",
+                "chr2:451-600 depth.bedgraph --label s",
+            ),
+        ] {
+            held.notes.clear();
+            let drawn = held_figure(&mut held, binary).unwrap();
+            let said = held.notes.join("\n");
+            assert!(
+                said.contains("and no signal is drawn past its end"),
+                "{said}"
+            );
+            assert!(drawn == held_figure(&mut held, text).unwrap(), "{binary}");
+        }
+        held.notes.clear();
+        held_figure(&mut held, "chr1:801-1,000 signal.bw").unwrap();
+        assert!(held.notes.is_empty(), "{:?}", held.notes);
+
+        for (line, said) in [
+            (
+                "chr2:501-600 tiny.bam",
+                "--coverage tiny.bam: chr2 holds bases 1 to 500, and none of them is in \
+                 chr2:501-600",
+            ),
+            (
+                "chr2:501-600 --pileup tiny.bam",
+                "--pileup tiny.bam: chr2 holds bases 1 to 500, and none of them is in \
+                 chr2:501-600",
+            ),
+            (
+                "chr2:501-600 signal.bw",
+                "--coverage signal.bw: chr2 holds bases 1 to 500, and none of them is in \
+                 chr2:501-600",
+            ),
+            (
+                "chr1:1-1,000 chr2:501-600 tiny.bam",
+                "--coverage tiny.bam: chr2 holds bases 1 to 500, and none of them is in \
+                 chr2:501-600",
+            ),
+        ] {
+            let error = held_figure(&mut held, line).unwrap_err();
+            assert_eq!(error.to_string(), said, "{line}");
+        }
+    }
+
     /// A bigWig, a bigBed and a 2bit draw the figure the text they were
     /// written from draws, byte for byte, in every track that reads them: a
     /// signal, windows, scores under bases, genes and their exons, open
@@ -17679,8 +18010,8 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
 
     /// A `.hic` handed to a track that does not draw contacts names the one
     /// that does, one piped in asks for its name, and a window on a sequence
-    /// it does not have names the ones it has, and among several places is
-    /// a panel with nothing in it.
+    /// it does not have names the ones it has, among several places too, where
+    /// it is a panel with nothing in it once another file has the sequence.
     #[test]
     fn a_hic_elsewhere_than_pairs_or_on_another_sequence_says_what_reads_it() {
         let mut held = contact_maps();
@@ -17699,7 +18030,13 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
             error,
             "--pairs contacts.hic: the .hic has no sequence called chr3; it has chr1, chr2"
         );
-        let both = held_figure(&mut held, "chr1:300,001-420,000 chr3:1-1000 contacts.hic").unwrap();
+        let places = "chr1:300,001-420,000 chr3:1-1000 contacts.hic";
+        assert_eq!(
+            held_figure(&mut held, places).unwrap_err().to_string(),
+            error
+        );
+        held.insert("genes.bed", "chr3\t100\t900\tgeneC\n");
+        let both = held_figure(&mut held, &format!("{places} genes.bed")).unwrap();
         assert!(both.contains("no pairs here"), "{both}");
         let piped = build(&over("chr1:1-1000", "--pairs", "-"), |_: &Source| {
             decoded(CONTACTS_HIC.to_vec(), None)
@@ -17973,9 +18310,10 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
     /// kent indexes only the sequences that hold data, so a bigWig or a
     /// bigBed written against every sequence's length can name one of them
     /// alone. Over several places, the place on a sequence it does not name
-    /// holds none of its rows and says so there, as the text it was written
-    /// from does, where the whole figure was refused; over that place alone,
-    /// it is refused naming the sequences the file has.
+    /// and another file does holds none of its rows and says so there, as the
+    /// text it was written from does, where the whole figure was refused; over
+    /// that place alone, or where no file names the sequence, it is refused
+    /// naming the sequences the file has.
     #[test]
     fn a_place_a_binary_file_does_not_name_holds_none_of_its_rows() {
         let mut held = binaries();
@@ -18005,8 +18343,9 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         assert_eq!(named(fixtures[1].1), ["chr1"]);
         for (binary, text) in [
             (
-                "chr1:1-1000 chr2:1-500 sparse.bw sparse.bb --windows sparse.bw",
-                "chr1:1-1000 chr2:1-500 sparse.bedgraph sparse.bed --windows sparse.bedgraph",
+                "chr1:1-1000 chr2:1-500 sparse.bw sparse.bb --windows sparse.bw genes.bed",
+                "chr1:1-1000 chr2:1-500 sparse.bedgraph sparse.bed --windows sparse.bedgraph \
+                 genes.bed",
             ),
             (
                 "geneA geneC genes.bed sparse.bw",
@@ -18018,7 +18357,7 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         }
         let drawn = held_figure(
             &mut held,
-            "chr1:1-1000 chr2:1-500 sparse.bw sparse.bb --windows sparse.bw",
+            "chr1:1-1000 chr2:1-500 sparse.bw sparse.bb --windows sparse.bw genes.bed",
         )
         .unwrap();
         for said in ["no values here", "no features here", "no windows here"] {
@@ -18035,6 +18374,10 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
             ),
             (
                 "chr2:1-500 sparse.bb",
+                "--features sparse.bb: the bigBed has no sequence called chr2; it has chr1",
+            ),
+            (
+                "chr1:1-1000 chr2:1-500 sparse.bb sparse.bw",
                 "--features sparse.bb: the bigBed has no sequence called chr2; it has chr1",
             ),
         ] {

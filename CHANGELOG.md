@@ -3219,6 +3219,88 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   numbers on the page for a measurement that was never made.
 - A copy number track built by hand with no ploidy is refused rather than given
   a diploid ladder whose rule came from nowhere.
+- A figure drawn at another size or density keeps every row of every track.
+  `RenderProfile::Compact` and `Density::Compact` shrank each band and left the
+  rows inside it as far apart as they were, so the last samples of an
+  alignment, the last tips of a tree, a tanglegram or a panel of clades, the
+  last molecules, protein, reading frame and transcription unit were cut off
+  under the band with nothing said, and `Presentation` left an empty strip
+  under the same tracks. A figure now draws each band at the plain scale and
+  scales the whole of it, so rows, gaps, marks and strokes move together, a
+  track written outside the crate included. `DrawContext::visual_scale` is
+  always one in a figure and `DrawContext::px` gives back what it is handed,
+  so a track that multiplied its own marks by them draws them the size it did.
+- Genes and keys keep every row at any size of type. `FeatureTrack` packed its
+  names at the default size to say how tall it was and at the figure's to draw
+  them, so under `RenderProfile::Presentation`, or a theme with larger type,
+  five genes of nine were drawn below the band, shapes and names both, and a
+  `LegendTrack` lost the last row of its key. `Track::height_in` asks a track
+  for its height in the theme it is drawn in; it is `Track::height` for a track
+  that does not write it, and the tracks that pack, wrap or head their rows
+  with text answer it.
+- An unrooted tree keeps its branches, its trait rings and its names on one
+  centre. The rings went round the node the drawing is walked from and the names
+  round the middle of the band, and a tree was fitted by half the longer side of
+  its box, so a tip towards a corner ran out through the rings and the names.
+  The tree is now fitted by the circle round it, and nothing crosses a ring.
+- The names round a circular or unrooted tree are centred on their own tips.
+  Each was dropped a third of a letter down the page whichever way it was
+  turned, which moved those at the top and the bottom of the circle to one side.
+- `--loci` draws a gene of a GFF3 or a GTF once. Every row was a gene of its
+  own, so the gene and its CDS were two arrows, the second outlined as matching
+  nothing in every genome, and the gene, transcript, exon and CDS of a GTF were
+  four genes of one name, which the homologies were then refused for. The rows
+  are now put together as `--features` puts them, within each genome, and the
+  contigs Prokka and Bakta write after their rows are passed over instead of
+  refused. A gene under an operon is still a gene of its own.
+- A homology may name a gene of `--loci` by any name its rows give it, such as
+  the locus tag or the ID of its CDS, which is what a protein file is headed by.
+  `read::locus::Loci::links` joins this way; `read::locus::links` still takes
+  loci built by hand and joins by the name each gene is drawn under. A name two
+  genes share is refused only where a homology uses it, and the row is named.
+- `LocusTrack` makes room for the names under its last row. A gene too short to
+  hold its name has it written underneath, and nothing was kept under the last
+  genome for that, so its names were cut off and only the genomes above it had
+  any.
+- `Plot::save` makes the key of `Plot::add_key` again for each save. The key
+  drawn by the first was kept with the colours it had, so a stack saved light
+  and then dark named every colour of the dark figure by its light one.
+- A pileup coloured by strand draws reads thinner than their own edge. With a
+  thick hairline in the theme, or a read height of one pixel at a larger scale,
+  the two bounds the corners are held between crossed and the program stopped.
+- `Rings` and `Panels` take a setting that is not finite as `Figure` does. An
+  origin gap that was not a number stopped the program at the first gene, and an
+  infinite diameter, margin or gap wrote an image nothing by nothing.
+  `Figure::track_gap` does the same.
+- The guide's table of `add_` methods has `add_pairs`, and the example that
+  reads one gene from a BED and from a GFF3 compares what the two agree on: a
+  GFF3 says what kind of feature it is and a BED does not.
+- `TanglegramTrack` names the tips only one of its trees has. Names were written
+  with the ties, so a tip with nothing to join was a branch with no name, under
+  a count that said how many there were and not which.
+- Among several places, one on a sequence no file of the figure names is
+  refused, and so are several places with nothing in any of them. A mistyped
+  sequence drew a panel saying there were no features and no variants there, and
+  exited 0, where the same place on its own was refused naming the sequence the
+  file is on. A place with nothing in it on a sequence some file does name, by
+  its rows or by a length in its header, is still a panel that says so.
+- A depth and a signal stop where the sequence does. A BAM's header and a
+  bigWig's index say how long a sequence is, and a place that ran past the end
+  drew a depth of nought over bases that are not there, or a profile that fell
+  to the axis and ran along it. Nothing is drawn past the end now and a note
+  says where it is, and a BAM's place wholly past the end, which drew an empty
+  band and exited 0, is refused as a reference's is. `read::bigwig::Signal` has
+  the `length`.
+- The depth of a BAM is counted as its reads go by, and held only where a read
+  lies, where every read of the place was kept and a count taken for every base
+  of it. Two hundred reads along a chromosome of 248,956,422 bases took 1.0 GB
+  to draw and take 8 MB; a million reads over ten million bases took 391 MB and
+  take 126 MB. The figures are the same, byte for byte.
+- `chr1:761k-763k`, `chr1:761000..763000` and `chr1:` are refused as a locus
+  written wrong, with how one is written, where a file of the figure names the
+  sequence. Each was looked up as the name of a gene or a sequence and answered
+  with a `--rename` that would have called `chr1` by the whole of it, which no
+  word with a colon in it is offered now.
 
 ### Changed
 

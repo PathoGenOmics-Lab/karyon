@@ -1118,11 +1118,15 @@ impl Track for FeatureTrack {
     }
 
     fn height(&self, scale: &Scale) -> f64 {
-        // The theme only affects the height through the width of the labels,
-        // and the default font size is what the figure will use unless the
-        // caller changed it. Slight label crowding is a better failure mode
-        // than threading the theme through every height computation.
-        let (_, rows) = self.layout(scale, &Theme::default());
+        self.height_in(scale, &Theme::default())
+    }
+
+    /// The rows the features pack into with their names set in `theme`, which
+    /// is the packing [`Track::draw`] makes. Counted in the default theme and
+    /// drawn in the figure's, larger names took rows the band had no room for
+    /// and half the genes of a figure for slides were clipped away.
+    fn height_in(&self, scale: &Scale, theme: &Theme) -> f64 {
+        let (_, rows) = self.layout(scale, theme);
         rows as f64 * self.row_height + (rows.saturating_sub(1)) as f64 * self.row_gap
     }
 

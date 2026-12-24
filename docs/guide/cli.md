@@ -40,7 +40,9 @@ Four rules cover every command:
 - **A sequence's name** is the whole sequence, which `--circular` draws as a
   circle. A name that ends as one position does, such as `ctg7:12`, is the
   sequence a file names so. One position no file names, `chr1:18,350`, is
-  answered with a span around it.
+  answered with a span around it. A
+  span written some other way, `chr1:761k-763k`, is refused with how one is
+  written.
 
 A sequence no file gives the length of is drawn to the end of its files' rows,
 and karyon says so. It says nothing where the rows are windows and the last is
@@ -60,6 +62,8 @@ karyon rpoB katG inhA reads.bam genes.gff3 calls.vcf.gz -o genes.svg
 - The key is drawn once after them all, and `--title` goes over the whole figure.
 - A track with nothing in one place says so there, as `no variants here`, where
   a figure of that place alone is refused.
+- A place on a sequence no file of the figure names is refused, since its name is
+  almost always written wrong, and so are several places with nothing in any.
 
 ### No place at all
 
@@ -1043,12 +1047,20 @@ figure of one gene reads that gene's blocks and no more. Without one the file is
 read from its start.
 
 - It is looked for where samtools looks for it: `reads.bam.csi`, `reads.csi`,
-  `reads.bam.bai`, then `reads.bai`.
+  `reads.bam.bai`, then `reads.bai`. A BAM with both is read through the `.csi`.
 - `samtools index -c` writes the `.csi`, which a sequence longer than
   536,870,912 bases needs.
 - An index older than its BAM is read, as samtools reads it, with a line on
   standard error saying so, since a BAM written again after it may be missing
   reads.
+
+The reads are let go as they are counted, so a depth costs what the bases with a
+read on them do: a million reads over ten million bases take 126 MB.
+
+A BAM's header and a bigWig's index say how long each sequence is. A place that
+runs past the end draws the signal up to it and nothing after, with a note that
+says where the sequence ends, and a place wholly past it is refused, as a
+reference's is. A text file does not say, and a base past its last row is nought.
 
 ```bash
 karyon NC_000962.3:761,000-763,000 --coverage aln.bam --pileup aln.bam -o rpoB.svg
@@ -1084,7 +1096,8 @@ than it is. A bigWig without zoom levels is read as written at any scale.
 kent's tools index only the sequences that hold data, so a bigWig or a bigBed
 written against a whole genome's lengths may name a few of its sequences. Over
 several places, one on a sequence the file does not name says it has nothing
-there, as the text the file was written from would; drawn alone, that place is
+there, as the text the file was written from would, where another file of the
+figure names the sequence; drawn alone, or with no file that does, that place is
 refused naming the sequences the file does have.
 
 A bigBed keeps the columns its header says are BED's own: all twelve of a

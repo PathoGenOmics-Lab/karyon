@@ -373,6 +373,21 @@ pub fn window<R: Read + Seek>(
     index: Option<&Index>,
     region: &Region,
 ) -> Result<(Header, Vec<Record>), ReadError> {
+    let mut records = Vec::new();
+    let (header, _) = each_over(reader, index, region, |record| records.push(record))?;
+    Ok((header, records))
+}
+
+/// Every record that overlaps `region`, handed to `each` as it is read, with
+/// the header of the BAM and the place in it of the region's sequence:
+/// [`window`], for a caller that does not need the reads once it has seen
+/// them.
+fn each_over<R: Read + Seek>(
+    reader: R,
+    index: Option<&Index>,
+    region: &Region,
+    mut each: impl FnMut(Record),
+) -> Result<(Header, usize), ReadError> {
     let mut bgzf = Bgzf::new(reader);
     let header = header(&mut bgzf)?;
     let Some(target) = header
@@ -397,7 +412,6 @@ pub fn window<R: Read + Seek>(
     };
     let sorted = header.sorted() || index.is_some();
     let (start, end) = (region.start() as i64, region.end() as i64);
-    let mut records = Vec::new();
 
     let mut keep = |record: Record| -> bool {
         // False once the reads have passed the window, which only a sorted
@@ -409,7 +423,7 @@ pub fn window<R: Read + Seek>(
             return !sorted;
         }
         if record.end() > start {
-            records.push(record);
+            each(record);
         }
         true
     };
@@ -436,7 +450,7 @@ pub fn window<R: Read + Seek>(
             }
         }
     }
-    Ok((header, records))
+    Ok((header, target))
 }
 
 /// The records of one read, by its name, and of the reads Dorado split out
@@ -592,34 +606,136 @@ fn tag_text(name: [u8; 2], kind: u8, value: &[u8]) -> String {
     }
 }
 
+/// Each stretch of the reference a read puts bases on, `start` to `end`,
+/// 0-based and half-open, and none for a read `samtools depth` leaves out.
+fn aligned(record: &Record, mut each: impl FnMut(i64, i64)) {
+    if record.flag & NOT_COUNTED != 0 || record.position < 0 {
+        return;
+    }
+    let mut at = record.position;
+    for op in &record.cigar {
+        let length = i64::from(op >> 4);
+        match op & 0xf {
+            // Aligned bases: M, = and X.
+            0 | 7 | 8 => {
+                each(at, at + length);
+                at += length;
+            }
+            // A deletion and a skip cover the reference without a base.
+            2 | 3 => at += length,
+            _ => {}
+        }
+    }
+}
+
 /// The depth over `region`, one count per base, as `samtools depth -a` counts
 /// by default.
+///
+/// The records do not say how long their sequence is, so a base of the region
+/// past its end is counted as nought: [`Header::references`] has the length
+/// to cut the region to.
 #[must_use]
 pub fn depth(records: &[Record], region: &Region) -> Vec<u32> {
     let (start, end) = (region.start() as i64, region.end() as i64);
     let mut depth = vec![0u32; (end - start).max(0) as usize];
     for record in records {
-        if record.flag & NOT_COUNTED != 0 || record.position < 0 {
-            continue;
-        }
-        let mut at = record.position;
-        for op in &record.cigar {
-            let length = i64::from(op >> 4);
-            match op & 0xf {
-                // Aligned bases: M, = and X.
-                0 | 7 | 8 => {
-                    for base in at.max(start)..(at + length).min(end) {
-                        depth[(base - start) as usize] += 1;
-                    }
-                    at += length;
-                }
-                // A deletion and a skip cover the reference without a base.
-                2 | 3 => at += length,
-                _ => {}
+        aligned(record, |from, to| {
+            for base in from.max(start)..to.min(end) {
+                depth[(base - start) as usize] += 1;
             }
-        }
+        });
     }
     depth
+}
+
+/// Bases to a page of [`Counts`].
+const PAGE: usize = 4096;
+
+/// A count for every base of a window, held a page at a time and only where
+/// some read lies: a whole chromosome with a few reads on it is a few pages.
+struct Counts {
+    pages: Vec<Option<Box<[u32; PAGE]>>>,
+}
+
+impl Counts {
+    fn new(length: usize) -> Counts {
+        let mut pages = Vec::new();
+        pages.resize_with(length.div_ceil(PAGE), || None);
+        Counts { pages }
+    }
+
+    /// One more over the bases from `from` up to `to`.
+    fn add(&mut self, from: usize, to: usize) {
+        let mut at = from;
+        while at < to {
+            let stop = to.min((at / PAGE + 1) * PAGE);
+            let page = self.pages[at / PAGE].get_or_insert_with(|| Box::new([0; PAGE]));
+            for count in &mut page[at % PAGE..at % PAGE + (stop - at)] {
+                *count += 1;
+            }
+            at = stop;
+        }
+    }
+
+    /// Each run of one count over the first `length` bases, as its first
+    /// base, one past its last and the count, noughts and all.
+    fn runs(&self, length: usize, mut each: impl FnMut(usize, usize, u32)) {
+        let (mut from, mut count) = (0, 0);
+        for (page, held) in self.pages.iter().enumerate() {
+            // A page with no read on it is one run of noughts.
+            let held = held.as_ref().map_or(&[0][..], |held| &held[..]);
+            for (base, value) in (page * PAGE..length).zip(held) {
+                if *value != count {
+                    if from < base {
+                        each(from, base, count);
+                    }
+                    (from, count) = (base, *value);
+                }
+            }
+        }
+        if from < length {
+            each(from, length, count);
+        }
+    }
+}
+
+/// The depth over `region` as bedGraph, as [`window`], [`depth`] and
+/// [`bedgraph`] give it between them, counted as the reads go by.
+///
+/// The reads are let go once counted: a million of a hundred bases took 340
+/// MB to hold, for a figure that draws none of them. A row covers every base
+/// of the region the sequence has, the ones with no read included, and none
+/// past the length the header gives it.
+///
+/// # Errors
+///
+/// As [`window`].
+pub(crate) fn window_bedgraph<R: Read + Seek>(
+    reader: R,
+    index: Option<&Index>,
+    region: &Region,
+) -> Result<String, ReadError> {
+    use std::fmt::Write as _;
+    let (start, end) = (region.start() as i64, region.end() as i64);
+    let mut counts = Counts::new((end - start).max(0) as usize);
+    let (header, target) = each_over(reader, index, region, |record| {
+        aligned(&record, |from, to| {
+            let (from, to) = (from.max(start), to.min(end));
+            if from < to {
+                counts.add((from - start) as usize, (to - start) as usize);
+            }
+        });
+    })?;
+    let (sequence, length) = &header.references[target];
+    let covered = region.end().min(*length).saturating_sub(region.start());
+
+    let mut out = String::new();
+    counts.runs(covered as usize, |from, to, count| {
+        let (from, to) = (region.start() + from as u64, region.start() + to as u64);
+        // Writing to a string does not fail.
+        let _ = writeln!(out, "{sequence}\t{from}\t{to}\t{count}");
+    });
+    Ok(out)
 }
 
 /// Depth as bedGraph, one line per run of the same count.
@@ -835,6 +951,65 @@ d\t256\tchr1\t20\t0\t8M\t*\t0\t0\tACGTACGT\tIIIIIIII\n\
             bedgraph("chr1", &region("chr1:10-14"), &depth[..5]),
             "chr1\t9\t14\t1\n"
         );
+    }
+
+    /// The depth written as the reads go by is the depth of the reads held,
+    /// row for row, wherever the window starts and ends. Past the end of the
+    /// sequence it has no row, where the reads alone cannot say there is no
+    /// base there and count none.
+    #[test]
+    fn a_window_s_depth_is_counted_without_holding_its_reads() {
+        let bai = index(&BAI).unwrap();
+        let written = |over: &Region, index: Option<&Index>| {
+            window_bedgraph(Cursor::new(&BAM[..]), index, over).unwrap()
+        };
+        for (sequence, length) in [("chr1", 1000u64), ("chr2", 500)] {
+            for start in (0..length).step_by(13) {
+                for width in [1, 5, 40, 1000] {
+                    let over = Region::new(sequence, start, (start + width).min(length)).unwrap();
+                    let (_, records) = window(Cursor::new(&BAM[..]), None, &over).unwrap();
+                    let held = bedgraph(sequence, &over, &depth(&records, &over));
+                    assert_eq!(written(&over, None), held, "{over}");
+                    assert_eq!(written(&over, Some(&bai)), held, "{over}");
+                }
+            }
+        }
+        assert_eq!(
+            written(&region("chr2:401-900"), None),
+            "chr2\t400\t500\t0\n"
+        );
+        assert_eq!(written(&region("chr2:501-900"), None), "");
+    }
+
+    /// The counts are held a page at a time, and a run goes on from one page
+    /// to the next, over a page with no read on it as over one with some.
+    #[test]
+    fn counts_run_on_from_page_to_page() {
+        const LENGTH: usize = 6 * PAGE + 10;
+        let mut counts = Counts::new(LENGTH);
+        let mut flat = vec![0u32; LENGTH];
+        for (from, to) in [
+            (PAGE - 3, PAGE + 4),
+            (PAGE - 3, 2 * PAGE),
+            (0, 1),
+            (4 * PAGE, 5 * PAGE),
+            (4 * PAGE + 7, 5 * PAGE + 9),
+            (LENGTH - 1, LENGTH),
+        ] {
+            counts.add(from, to);
+            flat[from..to].iter_mut().for_each(|count| *count += 1);
+        }
+        assert!(counts.pages[2].is_none() && counts.pages[3].is_none());
+        for length in [1, PAGE, PAGE + 1, 3 * PAGE, 5 * PAGE + 9, LENGTH] {
+            let (mut read, mut last) = (Vec::new(), None);
+            counts.runs(length, |from, to, count| {
+                assert_eq!(from, read.len());
+                assert_ne!(last, Some(count), "one run was written as two");
+                last = Some(count);
+                read.resize(to, count);
+            });
+            assert_eq!(read, flat[..length], "{length}");
+        }
     }
 
     #[test]

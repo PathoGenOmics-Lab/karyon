@@ -378,10 +378,13 @@ pub struct DrawContext<'a> {
     pub right_axis: Rect,
     /// The region on display.
     pub region: &'a Region,
-    /// Scale applied to track-internal marks and repeated row geometry.
+    /// What is left for the track to scale its own measurements by, which in
+    /// a [`Figure`](crate::Figure) is always one.
     ///
-    /// Use [`DrawContext::px`] for fixed pixel measurements owned by a custom
-    /// track. Genomic x coordinates still come exclusively from `scale`.
+    /// A figure draws the band at the plain scale, in the pixels
+    /// [`Track::height`] answered in, and scales the whole of it for its
+    /// profile and density, so rows, gaps and strokes written as plain numbers
+    /// move together.
     pub visual_scale: f64,
     /// The values the figure has this track's value axis span, low first,
     /// when it draws its tracks on one scale: the span of every track that
@@ -390,8 +393,8 @@ pub struct DrawContext<'a> {
 }
 
 impl DrawContext<'_> {
-    /// Scales one track-internal pixel measurement for the active profile and
-    /// density without changing genomic coordinates.
+    /// `value` times [`DrawContext::visual_scale`]: the value itself in a
+    /// figure, whose bands are scaled whole.
     pub fn px(&self, value: f64) -> f64 {
         value * self.visual_scale
     }
@@ -443,6 +446,18 @@ pub trait Track: Send + Sync {
     /// The scale is passed in because some tracks change height with zoom: a
     /// [`FeatureTrack`] needs more rows when features overlap on screen.
     fn height(&self, scale: &Scale) -> f64;
+
+    /// Height of the band in pixels when it is drawn in `theme`, which is
+    /// what a [`Figure`](crate::Figure) asks for.
+    ///
+    /// The default is [`Track::height`], which is right for a band whose
+    /// height does not depend on the size of its type. A track that packs or
+    /// wraps text, or keeps a line of it above its rows, answers here: the
+    /// names of a [`FeatureTrack`] take more rows set larger, and rows counted
+    /// at one size and drawn at another left genes below the band.
+    fn height_in(&self, scale: &Scale, _theme: &Theme) -> f64 {
+        self.height(scale)
+    }
 
     /// Text for the left gutter, or `None` for an unlabelled track.
     ///

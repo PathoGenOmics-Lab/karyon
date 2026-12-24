@@ -476,10 +476,14 @@ impl Track for VariantTrack {
     }
 
     fn height(&self, scale: &Scale) -> f64 {
+        self.height_in(scale, &Theme::default())
+    }
+
+    // In the theme it is drawn in, since the words of the key wrap in it.
+    fn height_in(&self, scale: &Scale, theme: &Theme) -> f64 {
         if self.keyed() {
-            let theme = Theme::default();
             self.height
-                .max(self.legend(&theme).height(scale.width(), &theme) + self.radius + 2.0)
+                .max(self.legend(theme).height(scale.width(), theme) + self.radius + 2.0)
         } else {
             self.height
         }

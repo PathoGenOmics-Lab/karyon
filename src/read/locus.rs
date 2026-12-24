@@ -58,6 +58,9 @@
 //! The names in a search result come from the FASTA it was run against, and the
 //! names in an annotation come from its ninth column, and those are routinely
 //! not the same strings: `lcl|NC_000962.3_cds_NP_215181.1_667` against `rpoB`.
+//! A GFF3 or a GTF gives a gene several names over its several rows, and a
+//! protein FASTA is headed by the ones on the CDS, so [`Loci::links`] takes any
+//! of them; what is in none of them does not join.
 //! The join rate is the one fact the figure has no way to show, which is why
 //! [`Links::unjoined`] exists and why a caller is expected to refuse on it.
 
@@ -65,8 +68,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{Feature, Homology, Locus, Region};
 
-use super::interval::{bed, flavour, gff3, Flavour};
-use super::{columns, lines, number, Format, ReadError};
+use super::interval::{bed, flavour, gff3, neighbourhood, Columns, Flavour};
+use super::{columns, lines, number, split_lines, Format, ReadError};
 
 /// The loci a file holds, and what it held that is not in them.
 #[derive(Debug, Clone, PartialEq)]
@@ -74,10 +77,47 @@ use super::{columns, lines, number, Format, ReadError};
 pub struct Loci {
     /// One locus per distinct name in column one, in first-seen order.
     pub loci: Vec<Locus>,
-    /// Gene records in the file, before any filter.
+    /// Genes in the file, before any filter. A GFF3 or GTF gene is one however
+    /// many rows write it.
     pub records: usize,
-    /// Records that touch no base of the window.
+    /// Genes that touch no base of the window.
     pub off_region: usize,
+    /// What else each gene of each locus goes by, from every row that writes
+    /// it, for [`Loci::links`].
+    names: Vec<Vec<Vec<String>>>,
+}
+
+impl Loci {
+    /// Reads homologies as [`links`] does, joining them by any name a gene
+    /// goes by in the file these loci came from.
+    ///
+    /// A gene is drawn under one name, and its other rows may give it more: its
+    /// locus tag, the ID of its CDS, which is what an annotator heads the
+    /// protein with in the FASTA a search was run on. The name drawn comes
+    /// first, so another gene's ID never takes a homology from the gene the
+    /// figure shows under that word.
+    ///
+    /// ```
+    /// use karyon::read::locus::loci;
+    /// use karyon::Region;
+    ///
+    /// let genes = "##gff-version 3\n\
+    ///              A\t.\tgene\t101\t900\t.\t+\t.\tID=A_1_gene;Name=dnaA\n\
+    ///              A\t.\tCDS\t101\t900\t.\t+\t0\tID=A_1;Parent=A_1_gene\n\
+    ///              B\t.\tCDS\t101\t900\t.\t+\t0\tID=B_1\n";
+    /// let found = loci(genes, &Region::parse("locus:1-1000")?, None)?;
+    /// assert_eq!(found.loci[0].genes.len(), 1);
+    /// assert_eq!(found.links("A_1\tB_1\t98.5\n", None)?.links.len(), 1);
+    /// assert_eq!(found.links("dnaA\tB_1\t98.5\n", None)?.links.len(), 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// What [`links`] refuses.
+    pub fn links(&self, text: &str, identity: Option<Identity>) -> Result<Links, ReadError> {
+        join(text, &index(&self.loci, &self.names), identity)
+    }
 }
 
 /// The homologies a file holds, and every row that did not become one.
@@ -147,6 +187,13 @@ impl Identity {
 /// Column one names the genome rather than selecting it, which is the one place
 /// this reader differs from every other interval reader here.
 ///
+/// A gene of a GFF3 or a GTF comes back once, put together from its gene row,
+/// its transcripts, its exons and its CDS as
+/// [`features`](super::interval::features) puts one together, within each
+/// genome. A gene under an operon is a gene of its own and the operon is not.
+/// The sequence some annotators write under a `##FASTA` line is passed over, up
+/// to the next file where several were joined into one.
+///
 /// # Errors
 ///
 /// Returns the first row that will not parse, on its line. A file that parses
@@ -158,42 +205,77 @@ pub fn loci(text: &str, region: &Region, format: Option<Format>) -> Result<Loci,
         loci: Vec::new(),
         records: 0,
         off_region: 0,
+        names: Vec::new(),
     };
-    // The order genomes were first seen in, which is the order they stack.
-    let mut order: Vec<String> = Vec::new();
-    let mut genes: Vec<Vec<Feature>> = Vec::new();
-
+    let sequence = match flavour {
+        Flavour::Bed => Vec::new(),
+        Flavour::Gff3 => sequence_lines(text),
+    };
+    // The rows of each genome, in the order the genomes were first seen, which
+    // is the order they stack.
+    let mut genomes: Vec<(&str, Vec<Columns<'_>>)> = Vec::new();
+    let mut places: BTreeMap<&str, usize> = BTreeMap::new();
     for (at, line) in lines(text) {
         let cols = columns(line);
-        if cols.is_empty() {
+        if cols.is_empty() || sequence.iter().any(|lines| lines.contains(&at)) {
             continue;
         }
-        found.records += 1;
-        let feature = match flavour {
-            Flavour::Bed => bed(&cols, at)?,
-            Flavour::Gff3 => gff3(&cols, at)?,
-        };
-        if feature.end <= region.start() || feature.start >= region.end() {
-            found.off_region += 1;
-            continue;
+        // Read here as well as where the genes are put together, so that the
+        // row refused is the first broken one of the file and not the first of
+        // the first genome that has one.
+        if flavour == Flavour::Gff3 {
+            let _ = gff3(&cols, at)?;
         }
-        let row = match order.iter().position(|name| name == cols[0]) {
-            Some(row) => row,
-            None => {
-                order.push(cols[0].to_string());
-                genes.push(Vec::new());
-                order.len() - 1
-            }
-        };
-        genes[row].push(feature);
+        let place = *places.entry(cols[0]).or_insert_with(|| {
+            genomes.push((cols[0], Vec::new()));
+            genomes.len() - 1
+        });
+        genomes[place].1.push((at, cols));
     }
 
-    found.loci = order
-        .into_iter()
-        .zip(genes)
-        .map(|(name, genes)| Locus::new(name, genes))
-        .collect();
+    for (name, rows) in genomes {
+        let genes: Vec<(Feature, Vec<String>)> = match flavour {
+            Flavour::Bed => rows
+                .iter()
+                .map(|(at, cols)| Ok((bed(cols, *at)?, Vec::new())))
+                .collect::<Result<_, ReadError>>()?,
+            Flavour::Gff3 => neighbourhood(&rows)?,
+        };
+        let read = genes.len();
+        let (genes, names): (Vec<Feature>, Vec<Vec<String>>) = genes
+            .into_iter()
+            .filter(|(gene, _)| gene.end > region.start() && gene.start < region.end())
+            .unzip();
+        found.records += read;
+        found.off_region += read - genes.len();
+        if !genes.is_empty() {
+            found.loci.push(Locus::new(name, genes));
+            found.names.push(names);
+        }
+    }
     Ok(found)
+}
+
+/// The lines of a GFF3 that are sequence and not annotation.
+///
+/// Prokka and Bakta write the contigs under a `##FASTA` line at the end, and
+/// the format allows a bare `>` line to open the same section. Where several
+/// files were joined into one, the next one's first directive ends it.
+fn sequence_lines(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut found = Vec::new();
+    let mut from = None;
+    let mut last = 0;
+    for (index, line) in split_lines(text).enumerate() {
+        last = index + 1;
+        let opens = line.starts_with('>') || line.starts_with("##FASTA");
+        if opens && from.is_none() {
+            from = Some(last);
+        } else if !opens && line.starts_with("##") {
+            found.extend(from.take().map(|from| from..last));
+        }
+    }
+    found.extend(from.map(|from| from..last + 1));
+    found
 }
 
 /// Reads homologies and joins their names to the genes `loci` holds.
@@ -217,8 +299,15 @@ pub fn loci(text: &str, region: &Region, format: Option<Format>) -> Result<Loci,
 /// answers to. A row that names a gene nobody has is not an error: it is
 /// counted in [`Links::unjoined`], and the caller decides what a low join rate
 /// means.
+///
+/// A gene here goes by the name it is drawn under and no other.
+/// [`Loci::links`] knows the rest of what the file calls it.
 pub fn links(text: &str, loci: &[Locus], identity: Option<Identity>) -> Result<Links, ReadError> {
-    let index = index(loci)?;
+    join(text, &index(loci, &[]), identity)
+}
+
+/// The homologies of a file whose names are looked up in `index`.
+fn join(text: &str, index: &Index, identity: Option<Identity>) -> Result<Links, ReadError> {
     let rows = rows(text)?;
 
     let unit = match identity {
@@ -238,8 +327,10 @@ pub fn links(text: &str, loci: &[Locus], identity: Option<Identity>) -> Result<L
     let mut made: BTreeSet<(usize, usize, usize)> = BTreeSet::new();
 
     for row in &rows {
-        let (Some(&query), Some(&subject)) = (index.get(&row.query), index.get(&row.subject))
-        else {
+        let (Some(query), Some(subject)) = (
+            gene(index, &row.query, row.line)?,
+            gene(index, &row.subject, row.line)?,
+        ) else {
             // Listed rather than resolved. A name pointed at gene nought draws
             // a ribbon into the leftmost gene and strips its outline, and there
             // is nothing on the figure to say the ribbon was invented.
@@ -302,13 +393,34 @@ struct Row {
     line: usize,
 }
 
-/// Every gene name, and the one gene it is.
+/// Every name a gene goes by, and which gene that is: its row and its place in
+/// the row, or `None` for a name two genes go by.
+type Index = BTreeMap<String, Option<(usize, usize)>>;
+
+/// The gene a homology means by `name`, or `None` where no gene goes by it.
 ///
 /// A name that is two genes is refused rather than resolved: the figure draws
 /// two genes with the same name identically, so nothing on it could show which
-/// one a ribbon meant.
-fn index(loci: &[Locus]) -> Result<BTreeMap<String, (usize, usize)>, ReadError> {
-    let mut index: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+/// one a ribbon meant. It is refused where a homology uses it and not before,
+/// since every genome of a family has a gene of the same name, and a file that
+/// joins them by their locus tags has said which it means.
+fn gene(index: &Index, name: &str, line: usize) -> Result<Option<(usize, usize)>, ReadError> {
+    match index.get(name) {
+        None => Ok(None),
+        Some(Some(gene)) => Ok(Some(*gene)),
+        Some(None) => Err(ReadError::at(
+            line,
+            format!(
+                "{name:?} names more than one gene, so a homology naming it does not say which"
+            ),
+        )),
+    }
+}
+
+/// Looks every gene of `loci` up by the name it is drawn under, and then by
+/// what `others` calls it, gene for gene, where nothing is drawn under that.
+fn index(loci: &[Locus], others: &[Vec<Vec<String>>]) -> Index {
+    let mut index = Index::new();
     for (row, locus) in loci.iter().enumerate() {
         for (at, gene) in locus.genes.iter().enumerate() {
             // A gene with no name cannot be named by a homology file, and an
@@ -322,14 +434,25 @@ fn index(loci: &[Locus]) -> Result<BTreeMap<String, (usize, usize)>, ReadError> 
             else {
                 continue;
             };
-            if index.insert(name.to_string(), (row, at)).is_some() {
-                return Err(ReadError::whole(format!(
-                    "{name:?} names more than one gene, so a homology naming it does not say which"
-                )));
+            index
+                .entry(name.to_string())
+                .and_modify(|gene| *gene = None)
+                .or_insert(Some((row, at)));
+        }
+    }
+    let mut second = Index::new();
+    for (row, genes) in others.iter().enumerate() {
+        for (at, names) in genes.iter().enumerate() {
+            for name in names.iter().filter(|name| !index.contains_key(*name)) {
+                second
+                    .entry(name.clone())
+                    .and_modify(|gene| *gene = None)
+                    .or_insert(Some((row, at)));
             }
         }
     }
-    Ok(index)
+    index.extend(second);
+    index
 }
 
 /// The rows of a homology file, with the identity column still in its own unit.
@@ -490,9 +613,130 @@ Alpha\t0\t100\tg2\t0\t+
         assert_eq!(found.records, 0);
     }
 
+    #[test]
+    fn a_gene_written_over_its_transcripts_exons_and_cds_is_one_gene() {
+        // Every row was a gene of its own: each gene lay under a copy of itself
+        // that no homology reached, so all of them were outlined as unmatched,
+        // and the four rows of a GTF gene were four genes of one name, which
+        // the homologies were refused for.
+        let gff = "##gff-version 3
+A\t.\tregion\t1\t9000\t.\t+\t.\tID=A
+A\t.\tgene\t300\t2022\t.\t+\t.\tID=a1;Name=espA
+A\t.\tCDS\t300\t2022\t.\t+\t0\tID=cds-a1;Parent=a1
+A\t.\tgene\t2100\t2900\t.\t-\t.\tID=a2;Name=espC
+A\t.\tmRNA\t2100\t2900\t.\t-\t.\tID=a2.t;Parent=a2
+A\t.\texon\t2100\t2900\t.\t-\t.\tParent=a2.t
+A\t.\tCDS\t2100\t2900\t.\t-\t0\tID=cds-a2;Parent=a2.t
+B\t.\tCDS\t300\t2022\t.\t+\t0\tID=b1
+";
+        let found = loci(gff, &window(), None).unwrap();
+        let genes = |row: usize| -> Vec<(Option<&str>, u64, u64)> {
+            found.loci[row]
+                .genes
+                .iter()
+                .map(|gene| (gene.name.as_deref(), gene.start, gene.end))
+                .collect()
+        };
+        assert_eq!(
+            genes(0),
+            [(Some("espA"), 299, 2022), (Some("espC"), 2099, 2900)]
+        );
+        assert_eq!(genes(1), [(Some("b1"), 299, 2022)]);
+        assert_eq!((found.records, found.off_region), (3, 0));
+
+        let gtf = |genome: &str, id: &str, name: &str| {
+            ["gene", "transcript", "exon", "CDS"]
+                .map(|kind| {
+                    format!(
+                        "{genome}\tsrc\t{kind}\t300\t2022\t.\t+\t.\tgene_id \"{id}\"; \
+                         transcript_id \"{id}.1\"; gene_name \"{name}\";\n"
+                    )
+                })
+                .concat()
+        };
+        let text = gtf("A", "a1", "eccA1") + &gtf("B", "b1", "eccA1b");
+        let found = loci(&text, &window(), None).unwrap();
+        assert_eq!(found.records, 2);
+        let joined = found.links("eccA1\teccA1b\t99.0\n", None).unwrap();
+        assert_eq!(joined.links, [Homology::new(0, 0, 0, 0.99)]);
+    }
+
+    #[test]
+    fn a_gene_under_an_operon_is_still_a_gene_of_its_neighbourhood() {
+        let gff = "##gff-version 3
+A\t.\toperon\t100\t900\t.\t+\t.\tID=op
+A\t.\tgene\t100\t400\t.\t+\t.\tID=g1;Parent=op
+A\t.\tCDS\t100\t400\t.\t+\t0\tID=c1;Parent=g1
+A\t.\tgene\t500\t900\t.\t+\t.\tID=g2;Parent=op
+";
+        let found = loci(gff, &window(), None).unwrap();
+        let names: Vec<_> = found.loci[0]
+            .genes
+            .iter()
+            .filter_map(|gene| gene.name.as_deref())
+            .collect();
+        assert_eq!(names, ["g1", "g2"]);
+    }
+
+    #[test]
+    fn a_coding_sequence_written_in_pieces_is_one_gene_from_the_first_to_the_last() {
+        let gff = "##gff-version 3
+A\t.\tCDS\t100\t400\t.\t+\t0\tID=c1
+A\t.\tCDS\t400\t900\t.\t+\t0\tID=c1
+";
+        let found = loci(gff, &window(), None).unwrap();
+        let genes = &found.loci[0].genes;
+        assert_eq!(genes.len(), 1);
+        assert_eq!((genes[0].start, genes[0].end), (99, 900));
+    }
+
+    #[test]
+    fn the_contigs_an_annotator_writes_after_its_rows_are_passed_over() {
+        // Prokka and Bakta end their GFF3 with the sequence, and a file made of
+        // two of them has one in the middle, which stopped the read.
+        let one = |genome: &str| {
+            format!(
+                "##gff-version 3\n{genome}\t.\tCDS\t100\t400\t.\t+\t0\tID={genome}_1\n\
+                 ##FASTA\n>{genome} some contig\nACGTACGT\nACGT\n"
+            )
+        };
+        let found = loci(&(one("A") + &one("B")), &window(), None).unwrap();
+        assert_eq!(found.loci.len(), 2);
+        assert_eq!(found.records, 2);
+        // A row that is broken outside the sequence still stops it, on its line.
+        let broken = one("A") + "##gff-version 3\nB\t.\tCDS\tx\t400\n";
+        assert_eq!(loci(&broken, &window(), None).unwrap_err().line, 8);
+    }
+
     // -----------------------------------------------------------------------
     // The join
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn a_homology_may_call_a_gene_by_any_name_its_rows_give_it() {
+        // Annotators head a protein with the ID of its CDS or its locus tag and
+        // name the gene row otherwise, so a search run over the proteins names
+        // neither gene as the figure does.
+        let gff = "##gff-version 3
+A\t.\tgene\t100\t400\t.\t+\t.\tID=A_1_gene;Name=dnaA
+A\t.\tCDS\t100\t400\t.\t+\t0\tID=A_1;Parent=A_1_gene;locus_tag=A_0001
+A\t.\tgene\t500\t900\t.\t+\t.\tID=g2;Name=A_1
+B\t.\tgene\t100\t400\t.\t+\t.\tID=B_1_gene;Name=dnaA
+B\t.\tCDS\t100\t400\t.\t+\t0\tID=B_1;Parent=B_1_gene;locus_tag=B_0001
+";
+        let found = loci(gff, &window(), None).unwrap();
+        let joined = found.links("A_0001\tB_1\t98.0\n", None).unwrap();
+        assert_eq!(joined.links, [Homology::new(0, 0, 0, 0.98)]);
+        // The word a gene is drawn under is that gene, whatever else has it.
+        let joined = found.links("A_1\tB_1\t98.0\n", None).unwrap();
+        assert_eq!(joined.links, [Homology::new(0, 1, 0, 0.98)]);
+        // Two genes of one name are refused where a row uses the name, and the
+        // row is named; they are no reason to refuse a file that never does.
+        let error = found.links("A_1\tB_1\t98\ndnaA\tdnaA\t98\n", None);
+        let error = error.unwrap_err();
+        assert_eq!(error.line, 2);
+        assert!(error.reason.contains("more than one gene"), "{error}");
+    }
 
     #[test]
     fn a_percent_identity_is_divided_by_a_hundred() {
