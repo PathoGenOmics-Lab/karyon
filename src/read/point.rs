@@ -1235,6 +1235,32 @@ pub fn association_sequences(text: &str) -> Vec<(String, usize)> {
     held
 }
 
+/// The sequences an association table has rows on, each once and in the order
+/// it first names them, with the last position it gives on each.
+pub(crate) fn association_reaches(text: &str) -> Vec<(String, u64)> {
+    let Some((column, position, header)) = association_columns(text) else {
+        return Vec::new();
+    };
+    let mut held: Vec<(String, u64)> = Vec::new();
+    for (line, row) in lines(text) {
+        let fields = columns(row);
+        let (Some(name), Some(Ok(at))) = (
+            fields.get(column).map(|name| name.trim()),
+            fields.get(position).map(|at| at.trim().parse::<u64>()),
+        ) else {
+            continue;
+        };
+        if Some(line) == header {
+            continue;
+        }
+        match held.iter_mut().find(|(seen, _)| seen == name) {
+            Some((_, last)) => *last = (*last).max(at),
+            None => held.push((name.to_string(), at)),
+        }
+    }
+    held
+}
+
 /// The first and the last position an association table gives on
 /// `sequence`, as it writes them; nothing for a table that names no
 /// sequence or no row on that one.

@@ -121,8 +121,8 @@ line at zero. In the library, `WindowTrack::ratios` draws a ratio such as
 pN/pS as log2 around one, and `baseline` moves the line anywhere else.
 
 `--style` takes `steps` or `line` for a window track, `area`, `line` or `bars`
-for coverage, `tick` or `lollipop` for variants, and `differences` or `all` for
-an alignment. A word the track does not take is an error that lists the ones
+for coverage, `lollipop`, `point`, `count` or `tick` for variants, and
+`differences` or `all` for an alignment. A word the track does not take is an error that lists the ones
 it does.
 
 ### A cohort copy number landscape

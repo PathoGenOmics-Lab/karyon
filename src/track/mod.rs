@@ -516,6 +516,16 @@ pub trait Track: Send + Sync {
         None
     }
 
+    /// What the value axis measures as the track is drawn over `scale`, which
+    /// is what a [`Figure`](crate::Figure) asks for.
+    ///
+    /// The default is [`Track::axis_title`]. A track that changes what its
+    /// height means with zoom answers here: the bars of a crowded
+    /// [`VariantTrack`] are counts, and not the `AF` its marks stand at.
+    fn axis_title_in(&self, _scale: &Scale) -> Option<&str> {
+        self.axis_title()
+    }
+
     /// The key a reader needs for this track as drawn over `region` at
     /// `px_per_bp` pixels a base, where colour alone carries something there,
     /// for a caller who builds one: [`Figure::key`](crate::Figure::key) asks

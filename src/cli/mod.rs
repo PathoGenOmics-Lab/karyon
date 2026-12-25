@@ -40,6 +40,7 @@
 //! ```
 
 pub mod args;
+pub mod opened;
 pub mod stack;
 
 pub use crate::cli::args::{parse, Invocation, Request};

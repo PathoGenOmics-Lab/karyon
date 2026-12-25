@@ -1222,6 +1222,52 @@ impl Traits {
         self
     }
 
+    /// Gives a strip of more levels than `theme` has colours a colour for each:
+    /// the palette, then the palette paler, then darker.
+    ///
+    /// For rows too short to hold a shape. A column of seven lineages is drawn
+    /// as symbols, which keep apart the two the palette paints alike, and
+    /// beside the four hundred tips of a tree on one page each was a dot three
+    /// pixels high, with neither a shape nor a colour to be read. Colours
+    /// chosen for a column are left as they are, and so is one of more levels
+    /// than the three rounds hold.
+    pub(crate) fn shaded(mut self, theme: &Theme) -> Self {
+        let colors = theme.palette.len();
+        // A page with no background is white paper as often as not.
+        let paper = match crate::theme::parse_hex(&theme.background) {
+            Some(_) => theme.background.as_str(),
+            None => "#ffffff",
+        };
+        let mut given: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        for column in &self.columns {
+            let domain = self.domain(column, colors);
+            let levels = domain.levels();
+            if column.drawn_style(&domain, theme) == column.style
+                || !column.colors.is_empty()
+                || levels.len() > colors * 3
+            {
+                continue;
+            }
+            let shade = |(at, (level, _)): (usize, &(&str, usize))| {
+                let base = theme.color(at);
+                let color = match at / colors {
+                    0 => base.to_string(),
+                    1 => mix(base, paper, 0.55),
+                    _ => mix(base, &theme.foreground, 0.6),
+                };
+                (level.to_string(), color)
+            };
+            given.push((
+                column.key.clone(),
+                levels.iter().enumerate().map(shade).collect(),
+            ));
+        }
+        for (key, chosen) in given {
+            self = self.colors(&key, chosen);
+        }
+        self
+    }
+
     /// Where each column of words starts on the palette: one stretch of it
     /// each, in the order of the sheet, so two columns side by side do not
     /// paint two different things one colour, as `L4` and `Kenya` both were.
@@ -1913,6 +1959,42 @@ D\tL1\thuman\t95
             few.columns()[0].drawn_style(&domain, &light),
             TraitStyle::Strip
         );
+    }
+
+    /// Beside rows too short for a shape, a column of more levels than the
+    /// palette has colours stays a strip, and no two levels are one colour,
+    /// in the strip or in its key. One that fits the palette, one given its
+    /// colours by name, and one of more levels than there are shades are left
+    /// as they were.
+    #[test]
+    fn shades_keep_the_levels_of_a_long_column_apart() {
+        let of = |levels: usize| {
+            let rows: String = (0..levels).map(|i| format!("S{i}\tC{i}\n")).collect();
+            Traits::from_sheet(&sheet(&format!("sample\tcountry\n{rows}")).unwrap())
+                .strips(["country"])
+        };
+        let mut clear = Theme::light();
+        clear.background = "none".to_string();
+        for theme in [Theme::light(), Theme::dark(), clear] {
+            for levels in [7, 12, 18] {
+                let traits = of(levels).shaded(&theme);
+                let column = &traits.columns()[0];
+                let domain = traits.domain(column, theme.palette.len());
+                assert_eq!(column.drawn_style(&domain, &theme), TraitStyle::Strip);
+                let key: BTreeSet<String> = keyed_colours(&traits.legend(&theme))
+                    .into_iter()
+                    .map(|(_, color)| color)
+                    .collect();
+                assert_eq!(key.len(), levels, "{key:?}");
+            }
+        }
+        let light = Theme::light();
+        for levels in [3, 6, 19] {
+            let traits = of(levels).shaded(&light);
+            assert!(traits.columns()[0].chosen_colors().is_empty(), "{levels}");
+        }
+        let chosen = of(9).colors("country", [("C0", "#123456")]).shaded(&light);
+        assert_eq!(chosen.columns()[0].chosen_colors().len(), 1);
     }
 
     #[test]

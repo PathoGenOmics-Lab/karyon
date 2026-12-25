@@ -1,11 +1,15 @@
-//! What a set of files a reader opens holds, and a command line that draws it.
+//! What a set of files holds, and a command line that draws it.
 //!
-//! A reader who opens their own files in the page has the files and not the
-//! command: the command is what they came to learn. So the page looks the
-//! files over first: which track each is, which sequences they name, which
-//! genes the annotation gives, and one command line that draws them together.
-//! The command is an ordinary one, in the box above the figure, and is theirs
-//! to change from there.
+//! Someone with files and no command yet has them looked over: which track
+//! each is, which sequences they name, which genes the annotation gives, and
+//! one command line that draws them together. The command is an ordinary one,
+//! and theirs to change from there.
+//!
+//! Two callers ask. The playground does it for the files a reader opens in the
+//! page, through [`look_over`]. The `karyon` binary does it for a line that
+//! names files and leaves out what the grammar needs, through [`completed`],
+//! so that `karyon genes.gff3 calls.vcf` is a figure and says which command it
+//! is.
 //!
 //! The track a file is comes from [`Kind::for_file`], the rule a shell follows
 //! for a file named with no flag. A name that says nothing, `.tsv` or `.txt`,
@@ -13,18 +17,22 @@
 //! has one; one that still says nothing is left out of the command and named,
 //! for the reader to say.
 
-use karyon::cli::args::{self, Kind, Source};
-use karyon::cli::stack::Files;
-use karyon::read;
+use crate::cli::args::{self, Kind, Source};
+use crate::cli::stack::Files;
+use crate::read;
 
 /// The most genes handed back, for a page to offer as places. A list longer
 /// than this is one nobody scrolls, and any gene can still be typed.
 const GENES: usize = 5_000;
 
-/// The longest sequence a figure of reads opens on whole. Past it the depth of
-/// every read in the file is counted to draw the first figure, and nothing the
-/// size of a gene can be seen in it, so the first figure is of a gene instead.
-const WHOLE: u64 = 1_000_000;
+/// The longest sequence a figure of reads opens on whole in a page. Past it
+/// the depth of every read in the file is counted to draw the first figure, so
+/// the first figure is of a gene instead.
+pub const WHOLE_IN_A_PAGE: u64 = 1_000_000;
+
+/// The same for a program reading from disk, which counts the reads of a
+/// bacterium's chromosome in a second or two and of a human one in minutes.
+pub const WHOLE_ON_DISK: u64 = 10_000_000;
 
 /// What a file is to the command that draws it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +48,7 @@ enum Role {
 }
 
 /// One file, looked over.
+#[derive(Debug)]
 struct Seen {
     name: String,
     role: Role,
@@ -62,20 +71,50 @@ struct Sequence {
 }
 
 /// What [`look_over`] finds.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Opened {
     seen: Vec<Seen>,
     sequences: Vec<Sequence>,
     genes: Vec<String>,
-    command: Vec<String>,
+    /// The sequence or the gene the figure is of, where it needs one.
+    place: Option<Chosen>,
+    /// The tracks, each file with its flag where it needs one and what is
+    /// joined onto it.
+    tracks: Vec<String>,
+    /// A `--rename` for each file that writes the figure's sequence with a
+    /// `chr` more or less.
+    renames: Vec<String>,
+}
+
+/// A place chosen for a line that names none.
+#[derive(Debug, Clone)]
+struct Chosen {
+    /// The sequence it is on, by its index in [`Opened::sequences`].
+    sequence: usize,
+    /// The word that names it: the sequence's, or a gene's.
+    word: String,
 }
 
 impl Opened {
+    /// The command line that draws the files together, with no `karyon` in
+    /// front: the place, where they need one, then a track a file. Empty where
+    /// there is nothing to draw.
+    #[must_use]
+    pub fn command(&self) -> Vec<String> {
+        let place = self.place.iter().map(|chosen| &chosen.word);
+        place
+            .chain(&self.tracks)
+            .chain(&self.renames)
+            .cloned()
+            .collect()
+    }
+
     /// The answer as lines of tab-separated words, each beginning with what
     /// it is: a `file` with its role and its flag, then every other flag that
     /// reads the same format; a `sequence` with its length; a `gene`; and a
     /// `word` of the command, in order. A file whose name alone says its track
     /// is `named`, and one that needs its flag in front a `track`.
+    #[must_use]
     pub fn told(&self) -> String {
         let mut out = String::new();
         let mut line = |words: &[&str]| {
@@ -106,8 +145,8 @@ impl Opened {
         for gene in &self.genes {
             line(&["gene", gene]);
         }
-        for word in &self.command {
-            line(&["word", word]);
+        for word in self.command() {
+            line(&["word", &word]);
         }
         out
     }
@@ -136,8 +175,20 @@ fn readers(seen: &Seen) -> Vec<Kind> {
     kinds
 }
 
-/// Looks a reader's files over, in the order they were opened.
-pub fn look_over(files: &mut dyn Files, names: &[String]) -> Opened {
+/// Looks files over, in the order they are named. A sequence longer than
+/// `whole` is not opened on whole where one of them holds its reads.
+///
+/// ```
+/// use karyon::cli::{opened, stack::Held};
+///
+/// let mut held = Held::new();
+/// held.insert("genes.bed", "ctg1\t100\t900\tgeneA\nctg1\t1200\t1900\tgeneB\n");
+/// held.insert("tree.nwk", "((s1,s2),s3);");
+/// let names = ["genes.bed", "tree.nwk"].map(String::from);
+/// let opened = opened::look_over(&mut held, &names, opened::WHOLE_ON_DISK);
+/// assert_eq!(opened.command(), ["ctg1", "genes.bed", "tree.nwk"]);
+/// ```
+pub fn look_over(files: &mut dyn Files, names: &[String], whole: u64) -> Opened {
     let mut opened = Opened::default();
     // Read once each: a tree's text says whether a sheet's names are its tips.
     let mut firsts: Vec<Vec<u64>> = Vec::new();
@@ -150,7 +201,12 @@ pub fn look_over(files: &mut dyn Files, names: &[String]) -> Opened {
     opened
         .sequences
         .sort_by_key(|held| std::cmp::Reverse(held.files.len()));
-    opened.command = command(&opened, files, &firsts);
+    let order;
+    (order, opened.tracks) = tracks(&opened);
+    if !opened.tracks.is_empty() {
+        opened.place = place(&opened, files, &order, &firsts, whole);
+    }
+    opened.renames = renames(&opened);
     opened
 }
 
@@ -218,17 +274,17 @@ fn first_look(
         }
         Role::Track(Kind::Variants) => {
             seen.members = samples(&text);
-            stretches(&text, opened, at);
+            stretches(Kind::Variants, &text, opened, at);
             calls = read::lines(&text)
                 .filter_map(|(_, line)| line.split('\t').nth(1)?.parse().ok())
                 .take(1)
                 .collect();
         }
         Role::Track(Kind::Features) => {
-            stretches(&text, opened, at);
+            stretches(Kind::Features, &text, opened, at);
             genes(&text, &mut opened.genes);
         }
-        Role::Track(kind) if laid_on_a_sequence(kind) => stretches(&text, opened, at),
+        Role::Track(kind) if laid_on_a_sequence(kind) => stretches(kind, &text, opened, at),
         Role::Sheet => {
             seen.members = text
                 .lines()
@@ -413,7 +469,7 @@ fn aligned(text: &str) -> bool {
 
 /// The names a Newick or NEXUS tree gives its tips.
 fn tips(text: &str) -> Vec<String> {
-    karyon::Tree::parse_newick(text).map_or_else(|_| Vec::new(), |tree| tree.leaf_names())
+    crate::Tree::parse_newick(text).map_or_else(|_| Vec::new(), |tree| tree.leaf_names())
 }
 
 /// The samples a VCF's `#CHROM` line names.
@@ -445,9 +501,8 @@ fn names_a_sequence(opened: &mut Opened, name: &str, length: u64, file: usize) {
     }
 }
 
-/// Notes the sequences a text file is on: the ones its header or its records
-/// give the length of, and the ones its rows begin with, as far as they reach.
-fn stretches(text: &str, opened: &mut Opened, file: usize) {
+/// Notes the sequences a text file is on, as a track of `kind` reads them.
+fn stretches(kind: Kind, text: &str, opened: &mut Opened, file: usize) {
     if text.starts_with('>') {
         let mut name = "";
         let mut length = 0;
@@ -463,44 +518,8 @@ fn stretches(text: &str, opened: &mut Opened, file: usize) {
         names_a_sequence(opened, name, length, file);
         return;
     }
-    // The sequence a scan's rows are on is under whichever heading says so.
-    let mut column = 0;
-    let mut reached: Vec<(String, u64)> = Vec::new();
-    for (index, (_, line)) in read::lines(text).enumerate() {
-        let cols = read::columns(line);
-        let numbers = |from: usize| {
-            cols.iter()
-                .skip(from)
-                .take(2)
-                .filter_map(|word| word.trim().parse::<u64>().ok())
-                .max()
-        };
-        if index == 0 {
-            if let Some(at) = cols.iter().position(|word| {
-                matches!(
-                    word.trim_start_matches('#').to_ascii_lowercase().as_str(),
-                    "chr" | "chrom" | "chromosome" | "chr_a" | "#chrom"
-                )
-            }) {
-                column = at;
-                continue;
-            }
-        }
-        let Some(name) = cols.get(column).map(|word| word.trim()) else {
-            continue;
-        };
-        // A GFF's coordinates are its fourth and fifth columns, every other
-        // table's come straight after the sequence.
-        let Some(end) = numbers(column + 1).or_else(|| numbers(3)) else {
-            continue;
-        };
-        match reached.iter_mut().find(|(held, _)| held == name) {
-            Some((_, reach)) => *reach = (*reach).max(end),
-            None => reached.push((name.to_string(), end)),
-        }
-    }
-    for (name, end) in reached {
-        names_a_sequence(opened, &name, end, file);
+    for (name, length) in crate::cli::stack::sequences_in(kind, text) {
+        names_a_sequence(opened, &name, length, file);
     }
 }
 
@@ -595,9 +614,9 @@ fn rank(kind: Kind) -> usize {
     }
 }
 
-/// The command line that draws the files together: the place, where they need
-/// one, then a track a file.
-fn command(opened: &Opened, files: &mut dyn Files, calls: &[Vec<u64>]) -> Vec<String> {
+/// The files that are tracks, in the order they stack, and the words that draw
+/// them.
+fn tracks(opened: &Opened) -> (Vec<usize>, Vec<String>) {
     let mut order: Vec<usize> = (0..opened.seen.len())
         .filter(|at| matches!(opened.seen[*at].role, Role::Track(_)))
         .collect();
@@ -653,58 +672,52 @@ fn command(opened: &Opened, files: &mut dyn Files, calls: &[Vec<u64>]) -> Vec<St
             tracks.push(opened.seen[sheet].name.clone());
         }
     }
-    if tracks.is_empty() {
-        return tracks;
-    }
+    (order, tracks)
+}
 
-    let Some(place) = place(opened, files, &order, calls, &tracks) else {
-        return tracks;
-    };
-    // A file that writes the same chromosome with a `chr` more or less is
-    // read under the figure's name for it.
+/// A file that writes the figure's sequence with a `chr` more or less is read
+/// under the figure's name for it.
+fn renames(opened: &Opened) -> Vec<String> {
     let bare = |name: &str| {
         let lower = name.to_ascii_lowercase();
         lower.strip_prefix("chr").unwrap_or(&lower).to_string()
     };
-    let chosen = &opened.sequences[place.0];
-    let mut words = vec![place.1];
-    words.append(&mut tracks);
-    for other in &opened.sequences {
-        if other.name != chosen.name && bare(&other.name) == bare(&chosen.name) {
-            words.push("--rename".to_string());
-            words.push(format!("{}={}", other.name, chosen.name));
-        }
-    }
-    words
+    let Some(place) = &opened.place else {
+        return Vec::new();
+    };
+    let chosen = &opened.sequences[place.sequence].name;
+    opened
+        .sequences
+        .iter()
+        .filter(|other| other.name != *chosen && bare(&other.name) == bare(chosen))
+        .flat_map(|other| ["--rename".to_string(), format!("{}={chosen}", other.name)])
+        .collect()
 }
 
 /// The place a first figure is of, and the sequence it is on, or nothing where
 /// the tracks need no place.
 ///
 /// The sequence most of the files name, whole. A figure of reads along more of
-/// one than [`WHOLE`] is of a gene instead, where the files name any: the one
+/// one than `longest` is of a gene instead, where the files name any: the one
 /// under the first call, or the annotation's first.
 fn place(
     opened: &Opened,
     files: &mut dyn Files,
     order: &[usize],
     calls: &[Vec<u64>],
-    tracks: &[String],
-) -> Option<(usize, String)> {
-    let reads = |at: &usize| {
-        let lower = opened.seen[*at].name.to_ascii_lowercase();
-        lower.ends_with(".bam") || lower.ends_with(".cram")
-    };
-    let binary = order.iter().any(reads);
+    longest: u64,
+) -> Option<Chosen> {
+    let binary = order.iter().any(|at| holds_reads(&opened.seen[*at].name));
     // The parser says whether these tracks go without a place. A BAM and a
     // BED of features are refused without one only once they are read.
-    let goes_without = !binary && opened.genes.is_empty() && args::parse(tracks).is_ok();
+    let goes_without = !binary && opened.genes.is_empty() && args::parse(&opened.tracks).is_ok();
     if opened.sequences.is_empty() || goes_without {
         return None;
     }
+    let on = |word: String| Chosen { sequence: 0, word };
     let chosen = &opened.sequences[0];
-    let whole = Some((0, chosen.name.clone()));
-    if !binary || chosen.length <= WHOLE || opened.genes.is_empty() {
+    let whole = Some(on(chosen.name.clone()));
+    if !binary || chosen.length <= longest || opened.genes.is_empty() {
         return whole;
     }
     let annotation = opened
@@ -728,44 +741,339 @@ fn place(
         };
         first = first.or_else(|| Some(gene.clone()));
         match call {
-            Some(at) if *start < at && at <= *end => return Some((0, gene.clone())),
+            Some(at) if *start < at && at <= *end => return Some(on(gene.clone())),
             Some(_) => {}
             None => break,
         }
     }
-    first.map(|gene| (0, gene)).or(whole)
+    first.map(on).or(whole)
+}
+
+/// A line that left out what the grammar needs, filled in from its files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Completed {
+    /// The whole line, with no `karyon` in front, for [`args::parse`].
+    pub args: Vec<String>,
+    /// What to tell whoever wrote the line: that it was filled in, with the
+    /// line that says so itself, and what else the files could be drawn over.
+    pub said: Vec<String>,
+}
+
+/// Fills in a line [`args::parse`] refused with an error that
+/// [`ArgError::is_for_the_files`](args::ArgError::is_for_the_files) says the
+/// files can answer: the place it does not name, and what a table or an
+/// alignment on it is.
+///
+/// A line of files and nothing else is read for what each of them is, so a
+/// sample sheet goes beside the tree whose tips it names. One with options for
+/// its tracks says what each file is already, and is given its place alone.
+/// The place is the sequence most of the files name, drawn whole, which is the
+/// only one there is for a genome of one chromosome.
+///
+/// `None` where the files do not say enough, and the refusal stands: a table
+/// that could be anything, a line with no file, or the reads of a sequence too
+/// long to count whole with no gene to draw instead.
+///
+/// ```
+/// use karyon::cli::{args, opened, stack::Held};
+///
+/// let mut held = Held::new();
+/// held.insert("tree.nwk", "((s1,s2),s3);");
+/// held.insert("sheet.tsv", "sample\tsite\ns1\tnorth\ns2\tsouth\ns3\tnorth\n");
+/// let line = ["tree.nwk", "sheet.tsv"].map(String::from);
+/// assert!(args::parse(&line).unwrap_err().is_for_the_files());
+///
+/// let completed = opened::completed(&line, &mut held).unwrap();
+/// assert_eq!(completed.args, ["tree.nwk", "--traits", "sheet.tsv"]);
+/// ```
+#[must_use]
+pub fn completed(line: &[String], files: &mut dyn Files) -> Option<Completed> {
+    let words = args::split_equals(line).ok()?;
+    let plain = Line::of(&words);
+    let names = named_on(&words);
+    // A page reads the files as this does and takes longer over each.
+    let longest = if cfg!(target_family = "wasm") {
+        WHOLE_IN_A_PAGE
+    } else {
+        WHOLE_ON_DISK
+    };
+    let opened = look_over(files, &names, longest);
+    let unread = |seen: &Seen| seen.role == Role::Unknown;
+    let (places, mut tracks, options) = match plain {
+        Some(plain) => {
+            if opened.seen.iter().any(unread) {
+                return None;
+            }
+            // As they were written, unless one of them is joined onto another
+            // or is not the track its name says, which is the order the
+            // stack was asked for in.
+            let sorted = |words: &[String]| {
+                let mut words = words.to_vec();
+                words.sort();
+                words
+            };
+            let tracks = if sorted(&opened.tracks) == sorted(&plain.files) {
+                plain.files
+            } else {
+                opened.tracks.clone()
+            };
+            (plain.places, tracks, plain.options)
+        }
+        None => (Vec::new(), words.clone(), Vec::new()),
+    };
+    if tracks.is_empty() {
+        return None;
+    }
+    let mut said = Vec::new();
+    let mut args = places;
+    let mut placed = None;
+    let mut whole_line = args.clone();
+    whole_line.extend(tracks.iter().chain(&options).cloned());
+    // The grammar lets some lines go without a place that their files do not,
+    // as a BED of genes, which could have been one of depths. Those are looked
+    // over as needing one.
+    if args.is_empty() && (opened.place.is_some() || args::parse(&whole_line).is_err()) {
+        let first = |sequence: &Sequence| Chosen {
+            sequence: 0,
+            word: sequence.name.clone(),
+        };
+        let place = opened
+            .place
+            .clone()
+            .or_else(|| opened.sequences.first().map(first))?;
+        let sequence = &opened.sequences[place.sequence];
+        let whole = place.word == sequence.name;
+        if whole && sequence.length > longest && names.iter().any(|name| holds_reads(name)) {
+            return None;
+        }
+        placed = Some((sequence, whole));
+        args.push(place.word.clone());
+        tracks.extend(opened.renames.iter().cloned());
+    }
+    args.extend(tracks);
+    args.extend(options);
+    if args == words {
+        return None;
+    }
+    let command = args.iter().map(|word| quoted(word)).collect::<Vec<_>>();
+    let command = format!("karyon {}", command.join(" "));
+    said.push(match &placed {
+        Some((sequence, true)) => {
+            format!(
+                "no place is written, so all of {} is drawn: {command}",
+                sequence.name
+            )
+        }
+        Some((sequence, false)) => format!(
+            "no place is written, and {} is too long to count its reads whole, so one gene is \
+             drawn: {command}",
+            sequence.name
+        ),
+        None => format!("read as {command}"),
+    });
+    if let Some((sequence, _)) = placed {
+        let renamed = |name: &str| {
+            opened
+                .renames
+                .iter()
+                .any(|rename| rename.strip_suffix(&format!("={}", sequence.name)) == Some(name))
+        };
+        let others: Vec<String> = opened
+            .sequences
+            .iter()
+            .map(|other| other.name.clone())
+            .filter(|other| *other != sequence.name && !renamed(other))
+            .collect();
+        if !others.is_empty() {
+            said.push(format!(
+                "the files also name {}; write another sequence, or a gene, where {} is to \
+                 draw it",
+                crate::cli::stack::listed_names(&others),
+                args[0]
+            ));
+        }
+    }
+    Some(Completed { args, said })
+}
+
+/// [`args::parse`], with what the line left out filled in from its files.
+///
+/// What the command line draws, on a terminal and on a page: a line that says
+/// everything is read as it stands and its files are not opened, and one that
+/// [`completed`] can fill in is, and says so through [`Files::note`].
+///
+/// # Errors
+///
+/// What [`args::parse`] refuses the line with, where the files do not answer
+/// it.
+pub fn request(line: &[String], files: &mut dyn Files) -> Result<args::Request, args::ArgError> {
+    // A BED could be a depth in windows, which goes without a place, and only
+    // its rows say it is genes, which do not.
+    let unsaid = |invocation: &args::Invocation| {
+        let bed = |path: &&std::path::Path| {
+            let name = path.to_string_lossy().to_ascii_lowercase();
+            name.strip_suffix(".gz").unwrap_or(&name).ends_with(".bed")
+        };
+        invocation.region.is_none()
+            && invocation.named.is_none()
+            && invocation.files().iter().any(bed)
+    };
+    let refused = match args::parse(line) {
+        Ok(args::Request::Draw(invocation)) if unsaid(&invocation) => {
+            Ok(args::Request::Draw(invocation))
+        }
+        Err(error) if error.is_for_the_files() => Err(error),
+        settled => return settled,
+    };
+    let Some(completed) = completed(line, files) else {
+        return refused;
+    };
+    let Ok(request) = args::parse(&completed.args) else {
+        return refused;
+    };
+    for said in &completed.said {
+        files.note(said);
+    }
+    Ok(request)
+}
+
+/// The three of `names` a word was most likely meant for: within two edits, or
+/// the same letters in another case, or, for a file, the same name with its
+/// ending or a `.gz` left off, closest first.
+#[must_use]
+pub fn nearly(names: &[String], word: &str) -> Vec<String> {
+    let stem = |name: &str| {
+        let lower = name.to_ascii_lowercase();
+        let lower = lower.strip_suffix(".gz").unwrap_or(&lower);
+        let stem = lower.rsplit_once('.').map_or(lower, |(stem, _)| stem);
+        stem.to_string()
+    };
+    let mut near = crate::cli::stack::near_names(names, word);
+    for name in names {
+        let read = Kind::for_file(name).is_some() || args::looks_like_a_file(name);
+        if near.len() < 3 && read && stem(name) == stem(word) && !near.contains(name) {
+            near.push(name.clone());
+        }
+    }
+    near
+}
+
+/// The files a line names that could complete it, each once and with no index
+/// among them, for a caller with no disk to fetch before it asks
+/// [`completed`].
+#[must_use]
+pub fn named_on(line: &[String]) -> Vec<String> {
+    let words = args::split_equals(line).unwrap_or_default();
+    let mut names: Vec<String> = match Line::of(&words) {
+        Some(plain) => plain.files,
+        // The grammar reads such a line once it has a place, any place.
+        None => {
+            let placed: Vec<String> = std::iter::once("chr1:1-2".to_string())
+                .chain(words)
+                .collect();
+            match args::parse(&placed) {
+                Ok(args::Request::Draw(invocation)) => invocation
+                    .tracks
+                    .iter()
+                    .filter(|track| track.kind.needs_region())
+                    .filter_map(|track| match &track.source {
+                        Some(Source::Path(path)) => Some(path.display().to_string()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            }
+        }
+    };
+    let mut held = std::collections::BTreeSet::new();
+    names.retain(|name| held.insert(name.clone()));
+    names
+}
+
+/// A line of files, places and options of the whole figure, and no option of
+/// any one track.
+struct Line {
+    places: Vec<String>,
+    files: Vec<String>,
+    options: Vec<String>,
+}
+
+impl Line {
+    fn of(words: &[String]) -> Option<Line> {
+        let mut line = Line {
+            places: Vec::new(),
+            files: Vec::new(),
+            options: Vec::new(),
+        };
+        let mut rest = words.iter();
+        while let Some(word) = rest.next() {
+            match word.as_str() {
+                "--title" | "--width" | "--theme" | "--background" | "-o" | "--output" => {
+                    line.options.push(word.clone());
+                    line.options.push(rest.next()?.clone());
+                }
+                "--no-axis" | "--no-region-label" | "--no-legend" | "--same-scale"
+                | "--circular" => line.options.push(word.clone()),
+                flag if flag.starts_with('-') => return None,
+                index if an_index(index) => {}
+                file if Kind::for_file(file).is_some() || args::looks_like_a_file(file) => {
+                    line.files.push(word.clone());
+                }
+                _ => line.places.push(word.clone()),
+            }
+        }
+        (!line.files.is_empty()).then_some(line)
+    }
+}
+
+/// Whether a file's name is a BAM's or a CRAM's.
+fn holds_reads(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".bam") || lower.ends_with(".cram")
+}
+
+/// A word as a shell takes it, in quotes where it holds anything a shell would
+/// read for itself.
+fn quoted(word: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "_./:,=+@%-".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use karyon::cli::stack::Held;
+    use crate::cli::stack::Held;
 
     /// Looks over example files of the documentation, under the names given.
     fn over(names: &[&str]) -> (Opened, Held) {
-        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/data");
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/data");
         let mut held = Held::new();
         for name in names {
             held.insert(*name, std::fs::read(docs.join(name)).unwrap());
         }
         let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
-        let opened = look_over(&mut held, &names);
+        let opened = look_over(&mut held, &names, WHOLE_IN_A_PAGE);
         (opened, held)
     }
 
     /// The command written for example files, which draws.
     fn written(names: &[&str]) -> String {
         let (opened, mut held) = over(names);
-        let args::Request::Draw(invocation) = args::parse(&opened.command)
-            .unwrap_or_else(|error| panic!("{names:?}: {:?}: {error}", opened.command))
+        let args::Request::Draw(invocation) = args::parse(&opened.command())
+            .unwrap_or_else(|error| panic!("{names:?}: {:?}: {error}", opened.command()))
         else {
             panic!("{names:?}: not a figure");
         };
-        let drawn = karyon::cli::stack::build_files(&invocation, &mut held, |_, _| None);
+        let drawn = crate::cli::stack::build_files(&invocation, &mut held, |_, _| None);
         if let Err(error) = drawn {
-            panic!("{names:?}: {:?}: {error}", opened.command);
+            panic!("{names:?}: {:?}: {error}", opened.command());
         }
-        opened.command.join(" ")
+        opened.command().join(" ")
     }
 
     /// Every example file the site has, opened as a reader would, is drawn by
@@ -827,8 +1135,8 @@ mod tests {
         held.insert("notes.txt", "one line of prose\n");
         held.insert("depth.bg", "c1\t0\t100\t5\n");
         let names = ["notes.txt", "depth.bg"].map(String::from);
-        let opened = look_over(&mut held, &names);
-        assert_eq!(opened.command, ["depth.bg"]);
+        let opened = look_over(&mut held, &names, WHOLE_IN_A_PAGE);
+        assert_eq!(opened.command(), ["depth.bg"]);
         let told = opened.told();
         assert!(told.starts_with("file\tnotes.txt\tunknown\t\t"), "{told}");
         assert!(told.contains("--manhattan"), "{told}");
@@ -837,7 +1145,7 @@ mod tests {
         assert!(told.ends_with("word\tdepth.bg\n"));
         // A sheet no other file has the samples of is one of those too.
         let (alone, _) = over(&["samples.tsv"]);
-        assert!(alone.command.is_empty());
+        assert!(alone.command().is_empty());
         assert!(alone.told().starts_with("file\tsamples.tsv\tunknown\t"));
     }
 
@@ -852,9 +1160,9 @@ mod tests {
         held.insert("b.bed", "2\t10\t60\tgeneC\n".to_string());
         held.insert("c.bed", "chr2\t10\t60\tgeneD\n".to_string());
         let names = ["a.bed", "b.bed", "c.bed"].map(String::from);
-        let opened = look_over(&mut held, &names);
+        let opened = look_over(&mut held, &names, WHOLE_IN_A_PAGE);
         assert_eq!(
-            opened.command,
+            opened.command(),
             ["chr2", "a.bed", "b.bed", "c.bed", "--rename", "2=chr2"]
         );
         assert_eq!(opened.genes, ["geneA", "geneB", "geneC", "geneD"]);
@@ -869,8 +1177,8 @@ mod tests {
             "s.regions.bed",
             "c1\t0\t100\t5.2\nc1\t100\t200\t7\nc2\t0\t90\t6\n".to_string(),
         );
-        let opened = look_over(&mut held, &["s.regions.bed".to_string()]);
-        assert_eq!(opened.command, ["s.regions.bed"]);
+        let opened = look_over(&mut held, &["s.regions.bed".to_string()], WHOLE_IN_A_PAGE);
+        assert_eq!(opened.command(), ["s.regions.bed"]);
         assert!(opened.genes.is_empty());
         assert_eq!(opened.sequences.len(), 2);
     }
@@ -879,11 +1187,210 @@ mod tests {
     #[test]
     fn no_files_and_empty_files_are_no_command() {
         let mut held = Held::new();
-        assert!(look_over(&mut held, &[]).command.is_empty());
+        assert!(look_over(&mut held, &[], WHOLE_IN_A_PAGE)
+            .command()
+            .is_empty());
         held.insert("empty.tsv", "");
         held.insert("empty.vcf", "");
         let names = ["empty.tsv", "empty.vcf"].map(String::from);
-        let opened = look_over(&mut held, &names);
-        assert_eq!(opened.command, ["empty.vcf"]);
+        let opened = look_over(&mut held, &names, WHOLE_IN_A_PAGE);
+        assert_eq!(opened.command(), ["empty.vcf"]);
+    }
+
+    /// Files with nothing in them but what a line is filled in from.
+    fn written_down(files: &[(&str, &str)]) -> Held {
+        let mut held = Held::new();
+        for (name, text) in files {
+            held.insert(*name, *text);
+        }
+        held
+    }
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(String::from).collect()
+    }
+
+    const GENES_GFF: &str = "chr1\t.\tgene\t100\t900\t.\t+\t.\tID=g1;Name=one\n\
+                             chr1\t.\tgene\t1200\t1900\t.\t-\t.\tID=g2;Name=two\n";
+    const CALLS: &str = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=5000>\n\
+                         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t300\t.\tA\tG\t.\t.\t.\n";
+
+    /// A line that says too little is filled in from its files, each part of
+    /// it as the files say, and what the reader wrote is kept.
+    #[test]
+    fn a_line_that_leaves_something_out_is_filled_in_from_its_files() {
+        let files = [
+            ("genes.gff3", GENES_GFF),
+            ("calls.vcf", CALLS),
+            ("bare.vcf", &CALLS.replace("chr1", "1")),
+            ("tree.nwk", "((s1:1,s2:1):1,s3:2);"),
+            ("aln.fa", ">s1\nACGT\n>s2\nACGA\n>s3\nACTA\n"),
+            (
+                "samples.tsv",
+                "sample\tsite\ns1\tnorth\ns2\tsouth\ns3\tnorth\n",
+            ),
+            ("genes.bed", "chr1\t100\t900\tone\nchr1\t1200\t1900\ttwo\n"),
+        ];
+        for (line, filled) in [
+            ("genes.gff3", "chr1 genes.gff3"),
+            ("genes.bed", "chr1 genes.bed"),
+            // In the order they were written.
+            ("calls.vcf genes.gff3", "chr1 calls.vcf genes.gff3"),
+            (
+                "genes.gff3 calls.vcf -o fig.svg --width 700",
+                "chr1 genes.gff3 calls.vcf -o fig.svg --width 700",
+            ),
+            (
+                "genes.gff3 bare.vcf",
+                "chr1 genes.gff3 bare.vcf --rename 1=chr1",
+            ),
+            // With options of its own, a track is left as it was asked for.
+            (
+                "calls.vcf --style tick genes.gff3 --color #aa3355",
+                "chr1 calls.vcf --style tick genes.gff3 --color #aa3355",
+            ),
+            ("tree.nwk samples.tsv", "tree.nwk --traits samples.tsv"),
+            ("samples.tsv tree.nwk", "tree.nwk --traits samples.tsv"),
+            ("aln.fa", "--msa aln.fa"),
+            ("aln.fa tree.nwk", "--msa aln.fa --with-tree tree.nwk"),
+            ("--circular calls.vcf", "chr1 calls.vcf --circular"),
+        ] {
+            let mut held = written_down(&files);
+            let completed = completed(&words(line), &mut held)
+                .unwrap_or_else(|| panic!("{line}: nothing filled in"));
+            assert_eq!(completed.args.join(" "), filled, "{line}");
+            assert!(
+                completed.said[0].contains("karyon "),
+                "{line}: {:?}",
+                completed.said
+            );
+            // And the page fetches every file the figure reads.
+            let named = named_on(&words(line));
+            for file in words(line).iter().filter(|word| held.contains(word)) {
+                assert!(named.contains(file), "{line}: {file} not in {named:?}");
+            }
+            // The two are one: what is asked for is what is filled in.
+            let args::Request::Draw(asked) = request(&words(line), &mut held).unwrap() else {
+                panic!("{line}: not a figure");
+            };
+            let args::Request::Draw(written) = args::parse(&completed.args).unwrap() else {
+                panic!("{filled}: not a figure");
+            };
+            let mut other = written_down(&files);
+            let mut draw =
+                |invocation| crate::cli::stack::build_files(invocation, &mut other, |_, _| None);
+            assert_eq!(draw(&asked).unwrap(), draw(&written).unwrap(), "{line}");
+            assert_eq!(held.notes, completed.said, "{line}");
+        }
+    }
+
+    /// The sequence a line is filled in with is the one its rows are on, in
+    /// whichever column the format keeps it, and not a read's name or a
+    /// position; a table that names none borrows it from the files that do.
+    #[test]
+    fn the_place_is_a_sequence_and_not_what_the_first_column_holds() {
+        const READ: &str = "\t60\t20M\t*\t0\t0\tACGTACGTACGTACGTACGT\t*\n";
+        let mapped = format!("@SQ\tSN:chrZ\tLN:5000\nr1\t0\tchrZ\t100{READ}");
+        let files = [
+            ("mapped.sam", mapped.as_str()),
+            ("nowhere.sam", "r1\t4\t*\t0\t0\t*\t*\t0\t0\tACGT\t*\n"),
+            ("pairs.tsv", "pos1\tpos2\tscore\n150\t700\t0.8\n"),
+            ("map.txt", "position\tCOMBINED_rate(cM/Mb)\tcM\n150\t2\t0\n"),
+            ("genes.gff3", GENES_GFF),
+        ];
+        for (line, filled) in [
+            ("mapped.sam", "chrZ mapped.sam"),
+            ("pairs.tsv genes.gff3", "chr1 genes.gff3 --pairs pairs.tsv"),
+            (
+                "map.txt genes.gff3",
+                "chr1 genes.gff3 --recombination map.txt",
+            ),
+        ] {
+            let mut held = written_down(&files);
+            let completed = completed(&words(line), &mut held)
+                .unwrap_or_else(|| panic!("{line}: nothing filled in"));
+            assert_eq!(completed.args.join(" "), filled, "{line}");
+        }
+        for line in ["nowhere.sam", "pairs.tsv", "map.txt"] {
+            let mut held = written_down(&files);
+            assert!(completed(&words(line), &mut held).is_none(), "{line}");
+        }
+    }
+
+    /// A line that says it all is left alone, and one whose files do not
+    /// settle it is refused as it was, with nothing said of a guess.
+    #[test]
+    fn a_line_its_files_do_not_settle_is_refused_as_it_was() {
+        let files = [
+            ("genes.gff3", GENES_GFF),
+            ("depth.bed", "chr1\t0\t100\t5\nchr1\t100\t200\t8\n"),
+            ("table.tsv", "a\tb\n1\tx\n2\ty\n"),
+            ("empty.gff3", ""),
+        ];
+        for line in ["chr1 genes.gff3", "chr1:1-2000 genes.gff3", "depth.bed"] {
+            let mut held = written_down(&files);
+            assert!(request(&words(line), &mut held).is_ok(), "{line}");
+            assert_eq!(held.notes, Vec::<String>::new(), "{line}");
+        }
+        for line in [
+            "table.tsv",
+            "genes.gff3 table.tsv",
+            "empty.gff3",
+            "gone.gff3",
+        ] {
+            let mut held = written_down(&files);
+            let refused = args::parse(&words(line)).unwrap_err();
+            let error = request(&words(line), &mut held).unwrap_err();
+            assert_eq!(error.to_string(), refused.to_string(), "{line}");
+            assert_eq!(held.notes, Vec::<String>::new(), "{line}");
+        }
+    }
+
+    /// Of files that name several sequences the one most of them name is
+    /// drawn, and the others are said, with where to write one.
+    #[test]
+    fn the_sequences_left_out_are_named() {
+        let two = format!("{GENES_GFF}pA\t.\tgene\t10\t90\t.\t+\t.\tID=g3;Name=three\n");
+        let mut held = written_down(&[("genes.gff3", &two), ("calls.vcf", CALLS)]);
+        let completed = completed(&words("genes.gff3 calls.vcf"), &mut held).unwrap();
+        assert_eq!(completed.args[0], "chr1");
+        assert_eq!(
+            completed.said,
+            [
+                "no place is written, so all of chr1 is drawn: karyon chr1 genes.gff3 calls.vcf",
+                "the files also name pA; write another sequence, or a gene, where chr1 is to \
+                 draw it",
+            ]
+        );
+    }
+
+    /// The command said can be pasted: a word a shell would take apart is
+    /// quoted.
+    #[test]
+    fn a_line_is_said_as_a_shell_reads_it() {
+        let mut held = written_down(&[("my genes.gff3", GENES_GFF)]);
+        let line = ["my genes.gff3", "--title", "it's one"].map(String::from);
+        let completed = completed(&line, &mut held).unwrap();
+        assert!(
+            completed.said[0].ends_with(r"karyon chr1 'my genes.gff3' --title 'it'\''s one'"),
+            "{:?}",
+            completed.said
+        );
+    }
+
+    #[test]
+    fn a_file_written_nearly_right_is_found() {
+        let held = words("genes.gff3 calls.vcf.gz reads.bam notes.txt");
+        for (word, near) in [
+            ("gens.gff3", "genes.gff3"),
+            ("genes.gff", "genes.gff3"),
+            ("Genes.GFF3", "genes.gff3"),
+            ("calls.vcf", "calls.vcf.gz"),
+            ("calls.bcf", "calls.vcf.gz"),
+            ("reads.sam", "reads.bam"),
+        ] {
+            assert_eq!(nearly(&held, word), [near], "{word}");
+        }
+        assert!(nearly(&held, "cohort.vcf").is_empty());
     }
 }

@@ -60,7 +60,8 @@ karyon rpoB aln.bam H37Rv.fa genes.gff3 calls.vcf.gz -o rpoB.svg
 ```
 
 The first word says where: a gene the annotation names, a whole sequence, or a
-span such as `NC_000962.3:761,000-762,999`. Each file is drawn as what its name
+span such as `NC_000962.3:761,000-762,999`. Leave it out, and the sequence the
+files share is drawn whole. Each file is drawn as what its name
 says it holds and labelled after itself, and a BAM or a file compressed with
 gzip is read as it is, a bgzipped one with its `.tbi` or `.csi` a window at a
 time. `karyon --help` fits on one screen, and

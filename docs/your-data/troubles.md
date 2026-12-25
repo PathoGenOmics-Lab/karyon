@@ -10,18 +10,22 @@ file. Find yours below. The names and numbers will be your own.
 
 ## It cannot find the place
 
+**`there is no file genes.gff; did you mean genes.gff3?`**
+{ #no-file }
+
+The name is not in this folder. karyon offers the nearest one that is. If the
+file is somewhere else, write its folder too, as `data/genes.gff3`, or go to it
+first with `cd`.
+
 **`is drawn over a place, and the first argument is the place`**
 { #no-place }
 
-The line has the file and not where to look. Put a gene, a region or the name of
-a sequence before it:
+The files do not say which sequence to draw. Put a gene, a region or the name of
+a sequence before them:
 
 ```bash
 karyon rpoB genes.gff3 -o rpoB.svg
 ```
-
-If you do not know what your sequences are called, write any name. karyon
-answers with the ones the file has.
 
 **`no gene and no sequence is called rpoB`**
 { #no-gene }
@@ -56,8 +60,9 @@ the data is, with its name alone as the place.
 **`is a BAM, which is drawn over a place`**
 { #bam }
 
-Name a gene, a region or a sequence before the file. For the depth of a whole
-genome, count the reads in windows first:
+A sequence of over ten million bases is not counted whole. Name a gene, a region
+or a sequence before the file. For the depth of a whole genome, count the reads
+in windows first:
 
 ```bash
 mosdepth --by 100000 sample reads.bam
@@ -89,6 +94,7 @@ tree and the sheet, often by a suffix such as `.fasta` or a space.
 
 | You see | Why, and what to write |
 |:--|:--|
+| Bars where you wanted each variant | there are too many for a mark each at this width: a shorter place, or `--style lollipop` |
 | Depth where you wanted reads | a BAM named alone is drawn as its depth: `--pileup reads.bam` |
 | Blocks of colour, not letters | the bases are too narrow at this width: zoom in, or add the `--width` that karyon says |
 | Names cut short, or left out | too little room: a larger `--width`, or a shorter place |

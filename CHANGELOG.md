@@ -28,10 +28,29 @@ list of what was added.
 
 ### Added
 
+- A command of files alone is drawn. `karyon genes.gff3 calls.vcf` takes the
+  place from the files, which is the sequence they share, whole, and prints the
+  full command. `karyon tree.nwk samples.tsv` puts the sheet beside the tree, and
+  `karyon aln.fasta` draws an alignment. Where the files do not settle it, the
+  command is refused as before.
+- On a terminal, a figure with no `-o` is written to a file named after its
+  place, and karyon says which. Its text filled the screen. Down a pipe or into a
+  redirect nothing changes, and no file is ever written over.
+- A file that is not there is answered with the nearest name in its folder:
+  `there is no file genes.gff; did you mean genes.gff3?`.
+- Variants that leave no room for their heads change their mark: points at their
+  value, or bars that count them where they have none or their points would cover
+  the band, with a line under the bars that says how to read them. A genome of
+  two thousand calls was one blue smear. `--style point` and `--style count` ask
+  for them, and a circle counts more than 600.
+- The strip of a column with more values than colours, beside rows too short to
+  show a shape, uses paler and darker shades of the palette.
+- `karyon version` prints the version.
 - A place takes thousands and millions written with a letter, as samtools does:
-  `chr1:761k-763k`, `chr2:1.5M-2M`, and `--shade 120k-130k`. `Region::parse`
-  reads them too. A shade whose name follows a colon, or whose ends are joined by
-  dots, is answered with how it is written, and so is a span with no sequence.
+  `chr1:761k-763k`, `chr2:1.5M-2M`, and `--shade 120k-130k`, and two points
+  between its ends, `chr1:7610..7630`. `Region::parse` reads them too. A shade
+  whose name follows a colon is answered with how it is written, and so is a span
+  with no sequence.
 - A figure whose names, tree and strips leave its data hardly any width is drawn
   with a note saying how much is left, and a `--width` that gives it room.
 - The playground opens a reader's own files. Picked or dropped on the tool, they
@@ -1444,8 +1463,12 @@ list of what was added.
 - A figure named with no `-o`, several places joined by commas, a span written as
   three words and a figure for a folder that is not there are each answered with
   what to write. The first three were a gene no file names.
-- A file named with no place, as `karyon genes.gff3`, is answered with the line
-  that draws it. It was answered with what every kind of track does without one.
+- The playground reads which sequence a SAM file, a table of pairs or a genetic
+  map is on from the column that holds it. It took the first column, which is a
+  read's name or a position.
+- The head of a lollipop is drawn at most three heads from its call. Where many
+  calls stood close, each touching the next, some were drawn 80 pixels away, on
+  stems that lay over their neighbours.
 - A band of calls grows with the rows its key wraps onto, where they came out of
   its stems. At the width of a journal's column the stems had 17 pixels left.
 - The command line guide's grammar is four short rules, with the places, several

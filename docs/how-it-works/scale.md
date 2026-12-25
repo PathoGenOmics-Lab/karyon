@@ -231,11 +231,13 @@ the output:
   mismatches only once a base is at least a fifth of a pixel wide
   (`mismatch_threshold`, 0.2 by default). Below that, finding one would mean
   walking every base of every read to draw something nobody can see.
-- **[`VariantTrack`](../tracks/variation.md#varianttrack)** draws at most one
-  tick per pixel column for each category with `VariantStyle::Tick`
-  (`--style tick`), and names none of them in a tooltip. Two hundred thousand
-  calls over four megabases come to about 150 KB as ticks, and to about 49 MB
-  as lollipops, which draw every call.
+- **[`VariantTrack`](../tracks/variation.md#varianttrack)** draws a lollipop
+  each while the heads have room, and past that a point each, or for calls with
+  no value a bar for every four pixels or more that counts them. With
+  `VariantStyle::Tick` (`--style tick`) it draws at most one tick per pixel
+  column for each category, and names none of them in a tooltip. Two hundred
+  thousand calls over four megabases come to about 150 KB as ticks, and to
+  about 49 MB as lollipops, which draw every call.
 - **[`ManhattanTrack`](../tracks/variation.md#manhattantrack)** draws at most
   one point of each look on each pixel: a hit, or a miss in the shape and shade
   of its sequence. The one kept is the last drawn there, so what was on top

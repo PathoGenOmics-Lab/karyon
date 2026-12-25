@@ -55,6 +55,7 @@
 //! on a thousand-base circle is the two hundred bases across the origin, not
 //! the eight hundred the other way round.
 
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::fmt;
 use std::fs;
@@ -1647,7 +1648,17 @@ impl Ring for SignalRing {
     }
 }
 
-/// Points on the sequence, drawn as radial ticks.
+/// The most positions a [`MarkerRing`] draws a tick each, about one to three
+/// pixels of the circle at the size a figure is drawn at.
+const MOST_TICKS: usize = 600;
+
+/// Points on the sequence, drawn as radial ticks, or past 600 of them as bars
+/// that count them.
+///
+/// Two thousand ticks go round a circle of seventeen hundred pixels as one
+/// thick line, which says the same of a hotspot as of a stretch with none. The
+/// bars stand on the inner edge of the ring, a window each, and the tallest
+/// reaches the outer edge.
 #[derive(Debug, Clone)]
 #[must_use = "a ring draws nothing until it is pushed into a Rings plot"]
 pub struct MarkerRing {
@@ -1712,6 +1723,58 @@ impl MarkerRing {
     pub fn positions(&self) -> &[(u64, usize)] {
         &self.positions
     }
+
+    /// The positions counted by window round a sequence of `length` bases,
+    /// where they are too many for a tick each: how many bases a window is,
+    /// and each window's start with how many of each category it holds.
+    ///
+    /// The windows are 1, 2 or 5 times a power of ten bases, at most 250 to
+    /// the circle, so that each is a few pixels of it.
+    pub(crate) fn counted(&self, length: u64) -> Option<Counted> {
+        if self.positions.len() <= MOST_TICKS {
+            return None;
+        }
+        let least = (length as f64 / 250.0).max(1.0);
+        let power = 10f64.powf(least.log10().floor());
+        let window = [1.0, 2.0, 5.0, 10.0]
+            .iter()
+            .map(|times| times * power)
+            .find(|window| *window >= least * (1.0 - 1e-9))
+            .unwrap_or(10.0 * power)
+            .round() as u64;
+        let mut held: BTreeMap<u64, BTreeMap<usize, usize>> = BTreeMap::new();
+        for (pos, category) in &self.positions {
+            let bar = held.entry(pos / window * window).or_default();
+            *bar.entry(*category).or_default() += 1;
+        }
+        Some(Counted { window, held })
+    }
+
+    /// The colour of a category's ticks and of its share of a bar.
+    fn color_of(&self, category: usize, theme: &Theme) -> String {
+        if self.colors.is_empty() {
+            theme.color(category).to_string()
+        } else {
+            self.colors[category % self.colors.len()].clone()
+        }
+    }
+}
+
+/// The positions of a [`MarkerRing`] counted by window.
+pub(crate) struct Counted {
+    /// How many bases a window is.
+    pub(crate) window: u64,
+    /// Each window that holds any, by its first base, and how many of each
+    /// category it holds.
+    held: BTreeMap<u64, BTreeMap<usize, usize>>,
+}
+
+impl Counted {
+    /// The most positions any window holds.
+    pub(crate) fn most(&self) -> usize {
+        let total = |bar: &BTreeMap<usize, usize>| bar.values().sum();
+        self.held.values().map(total).max().unwrap_or(0)
+    }
 }
 
 impl Ring for MarkerRing {
@@ -1728,12 +1791,36 @@ impl Ring for MarkerRing {
     }
 
     fn draw(&self, ctx: &mut RingContext<'_>) {
+        let length = ctx.polar.length();
+        if let Some(counted) = self.counted(length) {
+            let tall = ctx.thickness() / counted.most().max(1) as f64;
+            let group = crate::track::axis::group_thousands;
+            for (start, bar) in &counted.held {
+                let end = (start + counted.window).min(length);
+                let total: usize = bar.values().sum();
+                ctx.svg.begin_titled(&format!(
+                    "{}-{}; {}",
+                    group(start + 1),
+                    group(end),
+                    group(total as u64)
+                ));
+                let mut below = 0;
+                for (category, held) in bar {
+                    let foot = ctx.inner + below as f64 * tall;
+                    below += held;
+                    let head = ctx.inner + below as f64 * tall;
+                    ctx.svg.path(
+                        &ctx.polar.sector(*start, end, foot, head),
+                        &self.color_of(*category, ctx.theme),
+                        1.0,
+                    );
+                }
+                ctx.svg.end_group();
+            }
+            return;
+        }
         for (pos, category) in &self.positions {
-            let color = if self.colors.is_empty() {
-                ctx.theme.color(*category).to_string()
-            } else {
-                self.colors[*category % self.colors.len()].clone()
-            };
+            let color = self.color_of(*category, ctx.theme);
             let angle = ctx.polar.angle(*pos);
             let (x0, y0) = ctx.polar.at(angle, ctx.inner);
             let (x1, y1) = ctx.polar.at(angle, ctx.outer);
@@ -1856,6 +1943,25 @@ mod tests {
         let (x, y) = p.point(250, 50.0);
         assert!((x - 150.0).abs() < 1e-6, "clockwise, not anticlockwise");
         assert!((y - 100.0).abs() < 1e-6);
+    }
+
+    /// Past what a circle has room for a tick each, a ring of positions counts
+    /// them, a bar to a window that holds any, as tall as its share of the
+    /// fullest one.
+    #[test]
+    fn more_positions_than_a_circle_has_room_for_are_counted() {
+        let few = MarkerRing::new((0..600).map(|at| at * 1_000));
+        assert!(few.counted(1_000_000).is_none());
+        // One every 1,000 bases, and a hundred more in one window.
+        let spread = (0..1_000).map(|at| (at * 1_000, 0));
+        let cluster = (0..100).map(|at| (500_000 + at, 1));
+        let ring = MarkerRing::categorised(spread.chain(cluster));
+        let counted = ring.counted(1_000_000).unwrap();
+        assert_eq!((counted.window, counted.most()), (5_000, 105));
+        let svg = Rings::new(1_000_000).push(ring).to_svg();
+        assert_eq!(svg.matches("</title><path").count(), 200, "a bar a window");
+        assert!(svg.contains("<title>500,001-505,000; 105</title>"), "{svg}");
+        assert!(svg.contains("<title>995,001-1,000,000; 5</title>"), "{svg}");
     }
 
     #[test]
