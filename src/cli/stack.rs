@@ -777,6 +777,20 @@ fn in_place(shell: Shell, command: &str, flag: Option<&str>) -> String {
     }
 }
 
+impl BuildError {
+    /// The flag whose file held nothing in the place, for the errors that say
+    /// so: the track's own, or the one that names a second file of it.
+    fn track(&self) -> Option<&'static str> {
+        match self {
+            BuildError::Empty { track, .. }
+            | BuildError::Absent { track, .. }
+            | BuildError::Elsewhere { track, .. }
+            | BuildError::Unmarked { track, .. } => Some(track),
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1421,7 +1435,7 @@ pub fn build_sheet(
     let consequences = RefCell::new(Consequences::default());
     let (legend, names, figures, letters, empty, held) = loop {
         // The panels nothing was drawn in, and the sequences of the others.
-        let mut empty: Vec<Bare> = Vec::new();
+        let mut empty: Vec<Lacking> = Vec::new();
         let mut held: Vec<String> = Vec::new();
         let mut legend = crate::track::legend::Legend::new();
         let mut names = Vec::with_capacity(places.len());
@@ -1460,10 +1474,10 @@ pub fn build_sheet(
             letters = letters.max(panel.letters);
             gather(&mut legend, &panel.built.legend);
             figures.push(panel.built.figure);
-            match panel.bare {
-                Some(bare) => empty.push(bare),
-                None => held.push(panel.sequence),
+            if panel.lacking.iter().all(|lacking| !lacking.bare) {
+                held.push(panel.sequence);
             }
+            empty.extend(panel.lacking);
         }
         if !consequences.borrow_mut().settle() {
             break (legend, names, figures, letters, empty, held);
@@ -1478,16 +1492,42 @@ pub fn build_sheet(
     // sequence, and a name written wrong where none does: `chrX` against files
     // on `NC_000962.3` said there were no features and no calls there.
     let whole = held.is_empty();
-    for bare in empty {
-        let sequence = bare.region.seq();
-        let known = !whole
-            && (bare.gene
-                || held.iter().any(|held| held == sequence)
-                || on_file(sequence, invocation, &mut kept));
-        if !known {
-            let spec = &invocation.tracks[bare.track];
-            return Err(explained(bare.error, spec, Some(&bare.region), &mut kept));
+    // And a track with nothing in one place is a finding where its own file
+    // knows the sequence. Asked of every file but its own, calls on `1` under
+    // reads on `chr1` were `no variants here` in every panel, over genes the
+    // file held calls in. One that drew something in another panel names its
+    // sequences as the figure does, and is not read again to be asked.
+    let drew = |track: usize| {
+        empty
+            .iter()
+            .filter(|lacking| lacking.track == track)
+            .count()
+            < places.len()
+    };
+    let spoke: Vec<bool> = (0..invocation.tracks.len()).map(drew).collect();
+    let mut heard: Vec<(usize, String)> = Vec::new();
+    for lacking in empty {
+        let sequence = lacking.region.seq();
+        let spec = &invocation.tracks[lacking.track];
+        let known = !lacking.bare
+            || !whole
+                && (lacking.gene
+                    || held.iter().any(|held| held == sequence)
+                    || on_file(sequence, invocation, &mut kept));
+        let asked = (lacking.track, sequence.to_string());
+        let spoken = known
+            && (spoke[lacking.track]
+                || heard.contains(&asked)
+                || speaks_of(spec, sequence, &held, invocation, &mut kept));
+        if !spoken {
+            return Err(explained(
+                lacking.error,
+                spec,
+                Some(&lacking.region),
+                &mut kept,
+            ));
         }
+        heard.push(asked);
     }
     settle_shades(invocation, &shading.fates, &mut kept)?;
     note_letters(&mut kept, letters);
@@ -2296,26 +2336,31 @@ struct One {
     letters: Option<u64>,
     /// The sequence it is drawn over.
     sequence: String,
-    /// Where none of its tracks had anything in its place.
-    bare: Option<Bare>,
+    /// The tracks with nothing in its place, for a sheet to settle. A figure
+    /// of one place has settled its own, and gives none.
+    lacking: Vec<Lacking>,
 }
 
-/// A panel nothing was drawn in.
-struct Bare {
+/// A track with nothing in the place it was drawn over.
+struct Lacking {
     region: Region,
     /// Whether a gene of an annotation placed it, which names its sequence.
     gene: bool,
-    /// The first of its tracks with nothing there, by its place in the command
-    /// line, and what a figure of this place alone is refused with.
+    /// Whether no track of the place had anything in it.
+    bare: bool,
+    /// The track, by its place in the command line, and what the figure is
+    /// refused with where nothing there is not a finding.
     track: usize,
     error: BuildError,
 }
 
 /// The same, for a panel of a sheet of several places where `sheet` is
-/// given: a track with nothing in the place is drawn as a band that says so
-/// rather than refusing the figure, and what became of each shade is put in
-/// `sheet` for the sheet to settle once every panel has had it, beside where
-/// each gene to shade is, which the first panel looks up for them all.
+/// given. A track with nothing in the place is drawn as a band that says so,
+/// in a figure of one place as in a panel of several, where another track has
+/// something there and [`speaks_of`] says its file knows the sequence. A
+/// figure of one place settles that here, and a sheet once every panel is
+/// drawn, as it does what became of each shade, which is put in `sheet` beside
+/// where each gene to shade is, looked up by the first panel for them all.
 fn build_one(
     invocation: &Invocation,
     files: &mut dyn Files,
@@ -2325,7 +2370,7 @@ fn build_one(
     sheet: Option<&mut Shading>,
     consequences: Option<&RefCell<Consequences>>,
 ) -> Result<One, BuildError> {
-    let tolerant = sheet.is_some();
+    let alone = sheet.is_none();
     let mut kept = KeptStdin { files, stdin: None };
     let files: &mut dyn Files = &mut kept;
     if invocation.genome_wide() && window.is_none() {
@@ -2333,7 +2378,7 @@ fn build_one(
             built,
             letters: None,
             sequence: String::new(),
-            bare: None,
+            lacking: Vec::new(),
         });
     }
     // A figure of phylogenies and variable-site panels names no region, and
@@ -2479,10 +2524,10 @@ fn build_one(
             )
         })
     });
-    // Whether any track read over the place had something in it, and the first
+    // Whether any track read over the place had something in it, and those
     // that had not.
     let mut drew = false;
-    let mut lacking = None;
+    let mut lacking: Vec<(usize, BuildError)> = Vec::new();
     for (index, spec) in invocation.tracks.iter().enumerate() {
         // The ruler is the one track that reads nothing, and the one the plot
         // has to be told about so it does not append a second.
@@ -2563,9 +2608,11 @@ fn build_one(
                 }
                 match (again, error) {
                     (Some(built), _) => built,
-                    // One place of several with nothing on it is a finding,
-                    // a gene with no calls, and refused it took every other
-                    // panel of the figure with it.
+                    // A place with nothing on it is a finding, a gene with no
+                    // calls, and refused it took the reads and the genes of
+                    // the figure with it. A second file of the track with
+                    // nothing in it is not, in a figure of one place: the scan
+                    // is there, and its table of linkage is the wrong one.
                     (None, error) => {
                         let said = match &error {
                             BuildError::Empty { wanted, .. }
@@ -2578,7 +2625,8 @@ fn build_one(
                             }
                             _ => None,
                         };
-                        let Some(said) = said.filter(|_| tolerant) else {
+                        let own = !alone || error.track() == Some(spec.kind.flag());
+                        let Some(said) = said.filter(|_| own) else {
                             return Err(explained(error, spec, known, files));
                         };
                         lacks = Some(error);
@@ -2591,11 +2639,24 @@ fn build_one(
             }
         };
         match lacks {
-            Some(error) => lacking = lacking.or(Some((index, error))),
+            Some(error) => lacking.push((index, error)),
             // A tree is drawn whatever the place, so it says nothing of it.
             None => drew |= !spec.kind.takes_no_place(),
         }
         plot = plot.add_boxed(built);
+    }
+    if alone {
+        for (index, error) in lacking.drain(..) {
+            let spec = &invocation.tracks[index];
+            let finding = drew && speaks_of(spec, region.seq(), &[], invocation, files);
+            let error = explained(error, spec, known, files);
+            if !finding {
+                return Err(error);
+            }
+            // Said here with where the rows of the file are, which the band
+            // has no room for and which tells a place written wrong.
+            files.note(&error.to_string());
+        }
     }
     // After the ruler, which closing the plot puts in, so the key is not taken
     // for a track measured against it.
@@ -2697,17 +2758,21 @@ fn build_one(
         },
         letters,
         sequence: region.seq().to_string(),
-        bare: lacking.filter(|_| !drew).map(|(track, error)| Bare {
-            region: region.clone(),
-            gene: gene.is_some(),
-            track,
-            error,
-        }),
+        lacking: lacking
+            .into_iter()
+            .map(|(track, error)| Lacking {
+                region: region.clone(),
+                gene: gene.is_some(),
+                bare: !drew,
+                track,
+                error,
+            })
+            .collect(),
     })
 }
 
-/// A track of one place of several that has nothing there: the band it would
-/// have been, under the label it would have had, saying so.
+/// A track that has nothing in the place: the band it would have been, under
+/// the label it would have had, saying so.
 struct Nothing {
     label: Option<String>,
     said: String,
@@ -4168,6 +4233,87 @@ fn on_file(sequence: &str, invocation: &Invocation, files: &mut dyn Files) -> bo
     survey(sequence, invocation, files, Asked::Place)
         .and_then(|surveyed| located(sequence, invocation, files, surveyed))
         .is_ok_and(|placed| placed.gene.is_none())
+}
+
+/// Whether nothing in a window on `sequence` is a finding for the track,
+/// which it is where the track's own file knows the sequence: by a length it
+/// states or a row on it, by naming another sequence of the figure, one of
+/// `others`, or by naming its sequences the way the figure does, as peaks on
+/// `chr2` and `chr3` say there are none on `chr1`. Calls on `1` say nothing
+/// of `chr1`, nor calls on another genome of this one.
+fn speaks_of(
+    spec: &TrackSpec,
+    sequence: &str,
+    others: &[String],
+    invocation: &Invocation,
+    files: &mut dyn Files,
+) -> bool {
+    let mut own = invocation.clone();
+    own.tracks = vec![TrackSpec {
+        second: None,
+        ..spec.clone()
+    }];
+    // The names first, which an index gives without its file being read.
+    let held: Vec<(String, usize)> = sequences_of(spec, files)
+        .into_iter()
+        .map(|name| (renamed(invocation, name), 0))
+        .collect();
+    let named = |wanted: &str| held.iter().any(|(name, _)| name == wanted);
+    if named(sequence) || others.iter().any(|other| named(other)) {
+        return true;
+    }
+    if on_file(sequence, &own, files) || others.iter().any(|other| on_file(other, &own, files)) {
+        return true;
+    }
+    held.iter().any(|(name, _)| named_alike(name, sequence))
+        && rename_for(&held, sequence, false).is_none()
+}
+
+/// The sequences a track's own file names, in its header, its index or its
+/// rows. None for a file that cannot be read again, as a pipe cannot.
+fn sequences_of(spec: &TrackSpec, files: &mut dyn Files) -> Vec<String> {
+    let Some(source @ Source::Path(_)) = spec.source.as_ref() else {
+        return Vec::new();
+    };
+    if let Ok(Some(held)) = files.sequences(source) {
+        return held.into_iter().map(|(name, _)| name).collect();
+    }
+    let counted = bcf_rows(files, source).or_else(|| {
+        through_index(spec.kind)
+            .then(|| indexed(files, source).ok())
+            .flatten()
+            .and_then(|found| found.counted())
+    });
+    let rows = counted.unwrap_or_else(|| {
+        files
+            .text(source)
+            .map(|text| rows_on(spec.kind, &text))
+            .unwrap_or_default()
+    });
+    rows.into_iter().map(|(name, _)| name).collect()
+}
+
+/// Whether two sequences are named the way one genome names its own:
+/// chromosomes by number, both with a `chr` or both without, or one word and
+/// a number, as `contig_3` and `contig_12`. Not two accessions, `NC_000962.3`
+/// and `NC_000913.3`, which are as likely two genomes, or two versions of one.
+fn named_alike(one: &str, other: &str) -> bool {
+    let prefixed = |name: &str| name.to_ascii_lowercase().starts_with("chr");
+    if numbered(one) || numbered(other) {
+        return numbered(one) && numbered(other) && prefixed(one) == prefixed(other);
+    }
+    let accession = |name: &str| {
+        name.rsplit_once('.').is_some_and(|(stem, version)| {
+            let digits = stem.trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '_');
+            !version.is_empty()
+                && version.chars().all(|c| c.is_ascii_digit())
+                && !digits.is_empty()
+                && digits.chars().all(|c| c.is_ascii_digit())
+        })
+    };
+    let word = |name: &str| name.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
+    let (a, b) = (word(one), word(other));
+    a > 0 && one.get(..a) == other.get(..b) && !accession(one) && !accession(other)
 }
 
 /// What [`survey`] reads a figure's files for.
@@ -16026,7 +16172,8 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
     /// Several places are one panel each, the same tracks over each, the
     /// title over them all and the key once under them. A track with nothing
     /// in one place is a band there that says so, where it refused the whole
-    /// figure; alone, a place with nothing on a track is refused as before.
+    /// figure, and so it is in a figure of that place alone; a figure with
+    /// nothing in any track is refused as before.
     #[test]
     fn several_places_are_panels_of_the_same_tracks() {
         let genome = format!(">chr1\n{}\n", "ACGT".repeat(12_500));
@@ -16051,8 +16198,100 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         assert!(svg.contains(">rpoB</text>") && svg.contains(">katG</text>"));
         assert_eq!(svg.matches(">no variants here</text>").count(), 1);
         assert_eq!(svg.matches(">T</text>").count(), 1, "the key once: {svg}");
-        let alone = drawn_from("katG genes.gff3 calls.vcf", &held).unwrap_err();
-        assert!(alone.to_string().contains("no variants"), "{alone}");
+        let alone = drawn_from("katG genes.gff3 calls.vcf", &held).unwrap();
+        assert_eq!(alone.matches(">no variants here</text>").count(), 1);
+        let bare = drawn_from("chr1:20,001-21,000 calls.vcf", &held).unwrap_err();
+        assert!(bare.to_string().contains("no variants"), "{bare}");
+    }
+
+    /// A gene with no calls is most genes of most files, and the figure of one
+    /// was refused, its reads and its annotation with it. It is drawn, and the
+    /// band of the calls says there are none, where the file knows the
+    /// sequence: by a row on it, a length in its header, or names of the same
+    /// kind. Where it does not, in one place or in several, the figure is
+    /// refused with what the file does name: calls on `1` were `no variants
+    /// here` over every gene of a figure on `chr1`.
+    #[test]
+    fn nothing_in_a_window_is_said_only_where_the_file_knows_the_sequence() {
+        let calls = |header: &str, sequence: &str| {
+            format!(
+                "##fileformat=VCFv4.2\n{header}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+                 {sequence}\t10500\t.\tA\tG\t.\t.\t.\n"
+            )
+        };
+        let none = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=50000>\n\
+                    #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+        let own = calls("", "chr1");
+        let headed = calls("##contig=<ID=chr1,length=50000>\n", "plasmid");
+        let next = calls("", "chr2");
+        let number = calls("", "1");
+        let other = calls("", "NC_000913.3");
+        let held = [
+            ("genes.gff3", GENES),
+            ("own.vcf", own.as_str()),
+            ("headed.vcf", headed.as_str()),
+            ("next.vcf", next.as_str()),
+            ("none.vcf", none),
+            ("number.vcf", number.as_str()),
+            ("other.vcf", other.as_str()),
+            ("empty.bed", ""),
+        ];
+        for file in ["own.vcf", "headed.vcf", "next.vcf", "none.vcf"] {
+            for places in ["katG", "katG chr1:20,001-21,000"] {
+                let svg = drawn_from(&format!("{places} genes.gff3 {file}"), &held)
+                    .unwrap_or_else(|error| panic!("{places} {file}: {error}"));
+                let said = svg.matches(">no variants here</text>").count();
+                assert_eq!(said, places.split(' ').count(), "{places} {file}");
+                assert!(svg.contains(">katG</text>"), "{places} {file}");
+            }
+        }
+        for (file, said) in [
+            (
+                "number.vcf",
+                "though the file holds 1 on 1, at 10,500; if 1 is chr1, add --rename 1=chr1",
+            ),
+            (
+                "other.vcf",
+                "though the file holds 1 on NC_000913.3, at 10,500",
+            ),
+        ] {
+            for places in ["katG", "rpoB katG"] {
+                let refused = drawn_from(&format!("{places} genes.gff3 {file}"), &held)
+                    .unwrap_err()
+                    .to_string();
+                assert!(refused.contains(said), "{places} {file}: {refused}");
+            }
+        }
+        let renamed = "katG genes.gff3 number.vcf --rename 1=chr1";
+        let svg = drawn_from(renamed, &held).unwrap();
+        assert!(svg.contains(">no variants here</text>"));
+        // A file with no rows and no header names nothing, and is as likely
+        // the wrong one.
+        let refused = drawn_from("katG genes.gff3 --features empty.bed", &held).unwrap_err();
+        assert!(matches!(refused, BuildError::Empty { .. }), "{refused}");
+    }
+
+    #[test]
+    fn sequences_of_one_genome_are_told_from_those_of_two() {
+        let both = |one, other| (named_alike(one, other), named_alike(other, one));
+        for (one, other) in [
+            ("chr1", "chr2"),
+            ("1", "X"),
+            ("contig_3", "contig_12"),
+            ("NODE_1_length_900_cov_3.25", "NODE_2_length_80_cov_1.5"),
+        ] {
+            assert_eq!(both(one, other), (true, true), "{one} {other}");
+        }
+        for (one, other) in [
+            ("chr1", "1"),
+            ("chr1", "NC_000962.3"),
+            ("NC_000962.3", "NC_000913.3"),
+            ("NC_000962.3", "NC_000962.2"),
+            ("Chromosome", "plasmid"),
+            ("chr1", "Chromosome"),
+        ] {
+            assert_eq!(both(one, other), (false, false), "{one} {other}");
+        }
     }
 
     /// A place on a sequence no file names is a name written wrong, and drew a

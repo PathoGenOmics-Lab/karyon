@@ -68,10 +68,22 @@ karyon rpoB katG inhA reads.bam genes.gff3 calls.vcf.gz -o genes.svg
 - `--panel-columns 2` lays them two to a row, in the order they are written.
 - A gene is titled with its name, and a region says itself at the top right.
 - The key is drawn once after them all, and `--title` goes over the whole figure.
-- A track with nothing in one place says so there, as `no variants here`, where
-  a figure of that place alone is refused.
+- A track with nothing in one place says so there, as `no variants here`.
 - A place on a sequence no file of the figure names is refused, since its name is
   almost always written wrong, and so are several places with nothing in any.
+
+### Nothing in the place { #nothing-in-the-place }
+
+A gene with no variant calls still has reads and a place in the genome, so it is
+drawn, and the row of the calls says `no variants here`. That is said only where
+the file knows the sequence:
+
+- It has rows on it, or its header or index names it.
+- Or it names its sequences the same way: peaks on `chr2` and `chr3` say there
+  are none on `chr1`.
+
+Calls on `1` say nothing about `chr1`, so that figure is refused, naming the
+`--rename` that reads them. So is a figure with nothing in any of its tracks.
 
 ### No place at all
 

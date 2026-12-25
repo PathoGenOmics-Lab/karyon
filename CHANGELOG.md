@@ -2261,6 +2261,13 @@ list of what was added.
 
 ### Fixed
 
+- A gene with no variant calls is drawn, with its reads and its annotation, and
+  the row of the calls says `no variants here`. The whole figure was refused, for
+  every track with nothing in the window, so most genes of a genome could not be
+  drawn beside a sample's calls.
+- Several places say `no variants here` only where the file knows the sequence.
+  Calls on `1` beside reads on `chr1` said it in every panel, over genes the file
+  held calls in; the figure is refused now, naming the `--rename` to add.
 - The gridlines of a `CoverageTrack` go under its profile. They were drawn after
   it, so each ruled a line through the fill and through the outline where that
   dips, while every other track with a scale drew its own underneath. A
