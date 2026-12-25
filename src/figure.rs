@@ -778,7 +778,7 @@ impl Figure {
             // p'` on a scan of p-values printed `-log10 p` twice, one line
             // over the other.
             let title = track
-                .axis_title()
+                .axis_title_in(&layout.scale)
                 .filter(|title| !title.is_empty())
                 .filter(|title| track.label().map(str::trim) != Some(title.trim()));
             let title_size = self.axis_title_size(&theme);
@@ -975,6 +975,32 @@ impl Figure {
         self.tracks
             .iter()
             .flat_map(|track| track.footnotes(&self.region, px_per_bp, &layout.band_theme))
+            .collect()
+    }
+
+    /// What a terminal is told of the figure: each track's notes, then what it
+    /// writes under its band. Not a caption that opens as one of the notes
+    /// does, `4,000 genes`: the note says there are too many and how close to
+    /// look, and the caption how to read what is drawn instead, which is for
+    /// the page.
+    pub(crate) fn said(&self) -> Vec<String> {
+        fn opening(said: &str) -> Vec<&str> {
+            let words = said.split_whitespace().take(2);
+            words
+                .map(|word| word.trim_end_matches([',', ';']))
+                .collect()
+        }
+        let layout = self.layout();
+        let px_per_bp = layout.band_scale.px_per_bp();
+        self.tracks
+            .iter()
+            .flat_map(|track| {
+                let mut said = track.notes(&self.region, px_per_bp, &layout.band_theme);
+                let mut under = track.footnotes(&self.region, px_per_bp, &layout.band_theme);
+                under.retain(|line| said.iter().all(|note| opening(note) != opening(line)));
+                said.append(&mut under);
+                said
+            })
             .collect()
     }
 
@@ -1482,6 +1508,21 @@ mod tests {
         fn draw(&self, ctx: &mut DrawContext<'_>) {
             let _ = ctx.scale;
         }
+    }
+
+    /// A terminal is told what a track notes and what it writes under its
+    /// band, but not both where the two are of one thing.
+    #[test]
+    fn a_caption_its_track_has_a_note_on_is_not_said_twice() {
+        use crate::track::variant::{Variant, VariantTrack};
+        let calls = (0..900).map(|at| Variant::new(at * 1_000));
+        let figure = Figure::new(Region::new("chr1", 0, 900_000).unwrap())
+            .push(VariantTrack::new(calls.collect::<Vec<_>>()))
+            .push(Noted(vec!["900 cells pool calls".to_string()]));
+        let (notes, under) = (figure.notes(), figure.footnotes());
+        assert!(notes[0].starts_with("900 variants are"), "{notes:?}");
+        assert!(under[0].starts_with("900 variants counted"), "{under:?}");
+        assert_eq!(figure.said(), [notes[0].clone(), under[1].clone()]);
     }
 
     /// What a track writes under its band takes room there, between it and

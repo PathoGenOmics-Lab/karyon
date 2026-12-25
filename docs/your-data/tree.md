@@ -40,7 +40,8 @@ The same files, drawn another way:
 
 Each column you name is a strip beside the tips, and the key underneath says
 which colour is which. A column with more values than colours uses shapes as
-well, unless you give it colours of its own. A tree needs no place.
+well, unless you give it colours of its own. Beside a tree too large for shapes
+to be seen, it uses paler and darker shades. A tree needs no place.
 
 ## Files and options
 

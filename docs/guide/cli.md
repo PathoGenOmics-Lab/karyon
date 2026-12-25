@@ -19,12 +19,13 @@ then stack one track per file, in the order you want them drawn.
 ## The grammar
 
 ```text
-karyon <PLACE> [FILE | TRACK FILE]... [OPTIONS]
+karyon [PLACE] [FILE | TRACK FILE]... [OPTIONS]
 ```
 
 Four rules cover every command:
 
-1. **The place comes first**: a region, a gene or a whole sequence.
+1. **The place comes first**: a region, a gene or a whole sequence. With none,
+   [karyon takes it from the files](#no-place).
 2. **Each file, or each track flag and its file, starts a track.** A file named
    on its own is the kind of track its name says, as the table below has it. A
    flag in front chooses the kind, as `--pileup reads.bam`. Tracks stack from
@@ -42,15 +43,14 @@ Four rules cover every command:
   numbers are ignored, so `NC_000962.3:761,000-762,999` and
   `NC_000962.3:761000-762999` are the same 2,000 bases. Thousands and millions
   can be written with a letter, as samtools takes them:
-  `NC_000962.3:761k-763k`, `chr2:1.5M-2M`.
+  `NC_000962.3:761k-763k`, `chr2:1.5M-2M`. Two points between the ends, as a
+  GenBank record has them, are read as the hyphen: `chr2:7610..7630`.
 - **A gene** is a name the figure's annotation gives. The figure is that gene
   with a tenth of its length either side, titled with its name.
 - **A sequence's name** is the whole sequence, which `--circular` draws as a
   circle. A name that ends as one position does, such as `ctg7:12`, is the
   sequence a file names so. One position no file names, `chr1:18,350`, is
-  answered with a span around it. A
-  span written some other way, `chr1:7610..7630`, is refused with how one is
-  written.
+  answered with a span around it.
 
 A sequence no file gives the length of is drawn to the end of its files' rows,
 and karyon says so. It says nothing where the rows are windows and the last is
@@ -68,14 +68,44 @@ karyon rpoB katG inhA reads.bam genes.gff3 calls.vcf.gz -o genes.svg
 - `--panel-columns 2` lays them two to a row, in the order they are written.
 - A gene is titled with its name, and a region says itself at the top right.
 - The key is drawn once after them all, and `--title` goes over the whole figure.
-- A track with nothing in one place says so there, as `no variants here`, where
-  a figure of that place alone is refused.
+- A track with nothing in one place says so there, as `no variants here`.
 - A place on a sequence no file of the figure names is refused, since its name is
   almost always written wrong, and so are several places with nothing in any.
 
-### No place at all
+### Nothing in the place { #nothing-in-the-place }
 
-Three kinds of figure take none.
+A gene with no variant calls still has reads and a place in the genome, so it is
+drawn, and the row of the calls says `no variants here`. That is said only where
+the file knows the sequence:
+
+- It has rows on it, or its header or index names it.
+- Or it names its sequences the same way: peaks on `chr2` and `chr3` say there
+  are none on `chr1`.
+
+Calls on `1` say nothing about `chr1`, so that figure is refused, naming the
+`--rename` that reads them. So is a figure with nothing in any of its tracks.
+
+### No place at all { #no-place }
+
+Leave the place out and karyon takes it from the files. The sequence most of
+them name is drawn whole, and the full command is printed, to run again or to
+change:
+
+```text
+$ karyon reads.bam genes.gff3 calls.vcf.gz -o genome.svg
+karyon: no place is written, so all of NC_000962.3 is drawn: karyon NC_000962.3 reads.bam genes.gff3 calls.vcf.gz -o genome.svg
+```
+
+- **Files that name several sequences** are drawn over one, and karyon lists
+  the others.
+- **A BAM of a sequence over ten million bases** is not counted whole. With an
+  annotation beside it, one gene is drawn: the one under the first call, or the
+  first of the annotation. Without one, karyon asks for a place.
+- **What a table or an alignment is** is read from the files too, where it fits
+  only one thing. `karyon tree.nwk samples.tsv` draws the sheet beside the tree,
+  and `karyon aln.fasta` an alignment.
+
+Three kinds of figure take no place at all.
 
 - **Every sequence, end to end**, for `--manhattan`, `--coverage`, `--windows`,
   `--copy-number` and `--heatmap` files, as `karyon tumour.bedgraph tumour.cns
@@ -87,11 +117,8 @@ Three kinds of figure take none.
 - **A file that is its own place**: an alignment, a table over time, the sites
   of a gene, a read's signal. [Track flags](#track-flags) has more on these.
 
-Anything else needs a place, and is refused by name without one: a FASTA, an
-annotation or calls beside a scan, a scan with `--ld` or `--with-recombination`,
-a signal with `--format values`. A BAM or a CRAM is too, since its depth across
-a genome is every read it holds; the message gives the `mosdepth --by` that
-counts it in windows instead.
+For the depth of a BAM across a whole genome, count it in windows with
+`mosdepth --by` and draw the file that writes.
 
 ### What a file's name says
 
@@ -372,11 +399,11 @@ takes.
 | `--min-total <N>` | a whole number of samples from 1 | `--frequencies` | every time drawn |
 | `--counts` | nothing | `--frequencies` | frequencies |
 | `--row-height <PX>` | pixels above 0 | `--features`, `--msa`, `--snps`, `--matrix`, `--heatmap`, `--genotypes`, `--pileup`, `--orfs`, `--tree`, `--tanglegram`, `--clades`, `--split-reads`, `--bisulfite`, `--domains` | the track's own |
-| `--max-rows <N|all>` | a number of rows from 1, or `all` | `--pileup`, `--msa`, `--snps`, `--genotypes`, `--bisulfite`, `--tree` | 40 for the first five; no cap on a tree |
+| `--max-rows <N|all>` | a number of rows from 1, or `all` | `--pileup`, `--msa`, `--snps`, `--genotypes`, `--bisulfite`, `--tree`, `--features` | 40 for a pileup and bisulfite reads, 1,200 for the samples of `--msa`, `--snps` and `--genotypes`, 16 for `--features`; no cap on a tree |
 | `--no-names` | nothing | `--features`, `--msa`, `--snps`, `--matrix`, `--heatmap`, `--genotypes`, `--split-reads`, `--structural`, `--bisulfite`, `--domains`, `--loci`, `--clades` | names drawn |
 | `--isoforms` | nothing | `--features` | each gene once, with every exon its transcripts use |
 | `--aggregate <HOW>` | `max`, `mean` or `min`: the one value drawn for a pixel that covers many bases, which for a bigWig also picks the summary its zoom level is drawn from | `--coverage` | the profile along the lowest value of a pixel holding several, under a pale wash up to the highest, keyed as `lowest value in a pixel` and `highest value in a pixel`; `max` on a ring |
-| `--style <HOW>` | `area`, `line` or `bars` for coverage; `steps` or `line` for windows; `tick` or `lollipop` for variants; `differences` or `all` for an alignment; `stacked` or `line` for frequencies; `triangle` or `arcs` for pairs | `--coverage`, `--windows`, `--variants`, `--msa`, `--frequencies`, `--pairs` | `area`, `steps`, `lollipop`, `differences` and `stacked`; for pairs, a triangle where most places were measured against the next one, and linkage and a `.hic` always |
+| `--style <HOW>` | `area`, `line` or `bars` for coverage; `steps` or `line` for windows; `lollipop`, `point`, `count` or `tick` for variants; `differences` or `all` for an alignment; `stacked` or `line` for frequencies; `triangle` or `arcs` for pairs | `--coverage`, `--windows`, `--variants`, `--msa`, `--frequencies`, `--pairs` | `area`, `steps`, `differences` and `stacked`; for variants, [what the calls leave room for](#dense-variant-calls); for pairs, a triangle where most places were measured against the next one, and linkage and a `.hic` always |
 | `--log` | nothing | `--coverage`, `--phylodynamics`, `--pairs` | a linear scale |
 | `--max <V>` | a number above nought: the top of the scale, as `100` for a depth; for `--windows` the top, with the bottom as far below the line; for `--matrix`, `--heatmap` and `--pairs` the value drawn at full colour, as `1` for an r²; a heatmap read either side of a centre takes one above it. A profile of `--coverage` or `--recombination` that runs past it is struck along the top where it was cut, and its top label reads `30+`, the pin itself where it is not a round tick; a cell of `--matrix` or `--heatmap` past it carries a dot, and the key reads `150+`. A point of `--manhattan` past it is struck along the top too, under a top label of `10+`, and a `--threshold` above it, whose line is not drawn, is said on standard error; a window of `--windows` past either end is struck along that end, which reads `2+` or `≤-2`; and a pair of `--pairs` past it carries a dot, under a key reading `0.5+` | `--coverage`, `--recombination`, `--manhattan`, `--windows`, `--matrix`, `--heatmap`, `--pairs` | the largest value in view, rounded up; for windows the furthest either side; for colours the largest value, and 1 for an r² |
 | `--color <HEX>` | a colour, as in `'#d55e00'`, a name, as `darkred`, or `rgb(213,94,0)`, for the whole track, and what is no colour, as `'#d55e0'`, is refused; after `--variants`, every call in it in place of a colour each consequence, each consequence keeping its shape on the marks and in the key, of which there are four, so five or more consequences in view are refused but for ticks; the values of a `--traits` column take theirs from the figure option `--colors` | `--coverage`, `--features`, `--variants`, `--junctions`, `--phylodynamics`, `--squiggle`, `--pairs`, `--recombination`, `--codons` | the theme's colours, a colour each consequence for calls |
@@ -496,21 +523,39 @@ the wrong place turns every gain into a loss.
 
 `--pileup`, `--msa`, `--snps`, `--genotypes` and `--bisulfite` stack their
 data in rows: a pileup packs its reads into rows, and the other four give each
-sequence, sample or molecule a row of its own. Each stops at 40 rows and prints
-how many it left out. `--max-rows` moves the cap, and `all` removes it:
+sequence, sample or molecule a row of its own. `--pileup` and `--bisulfite` stop
+at 40 rows and print how many they left out. `--max-rows` moves the cap, and
+`all` removes it:
 
 ```bash
 karyon chr1:1-400 --pileup reads.sam --max-rows 10 --label reads
 karyon chr1:1-400 --pileup reads.sam --max-rows all --label reads
 ```
 
-A tree has no cap unless you give one, and it answers differently: it folds its
-smallest clades into triangles until it fits, so every tip is still on the
-figure inside a triangle that says how many it holds.
+The samples of `--msa`, `--snps` and `--genotypes` are all drawn, up to 1,200 of
+them, in rows short enough to fit the page. Rows too short for a name are drawn
+without names, and the command says so. `--row-height` brings the names back, in
+a taller figure:
+
+```bash
+karyon chr1:1-400 --genotypes cohort.vcf --row-height 11
+```
+
+The rows of `--matrix` and `--heatmap` get shorter in the same way.
+
+A tree is fitted to a page too, and so are the two of `--tanglegram`. With `--max-rows` it folds its smallest
+clades into triangles until it fits, so every tip is still on the figure inside
+a triangle that says how many it holds.
 
 ```bash
 karyon --tree big.nwk --max-rows 200 --label phylogeny
 ```
+
+An annotation of a whole genome has more names than a page has room for. When
+they would take more than 16 rows and most features are too narrow to be told
+apart, `--features` draws one row for each strand, darker where the features
+cover more, and prints how short a place has to be to name each one.
+`--max-rows all` names them all.
 
 ### The row others are read against
 
@@ -658,17 +703,26 @@ layouts and annotations in more depth.
 
 ### Dense variant calls
 
-A lollipop is a stem with a ringed head, and it reads well up to a few hundred
-calls. Past that the heads overlap, and every call still costs its share of the
-file. `--style tick` draws a plain vertical mark and folds the calls of one
-colour on one pixel column into a single mark:
+A lollipop is a stem with a ringed head. Past a few hundred calls the heads
+cover each other, so karyon changes the mark with the place, and says so:
+
+- **Few calls** are lollipops.
+- **Many calls with a value**, as an allele frequency, are points at their
+  height, without the stems.
+- **Many calls without one**, or so many that their points would cover the band,
+  are counted. Each bar is a window of the sequence,
+  as tall as the calls in it, and the line under the track says how wide a
+  window is.
+
+Zoom in and the lollipops come back. `--style lollipop`, `point`, `count` or
+`tick` asks for one of them at any zoom. A tick is a plain vertical line, one
+for each colour on a pixel column, for where the calls are and nothing else:
 
 ```bash
 karyon chr1:1-4,000,000 --variants calls.vcf --style tick --label variants
 ```
 
-A tick does not show the value, so it gives up the height of each call and its
-tooltip. Colours are kept: two categories on one pixel column are two ticks.
+Round a circle, more than 600 calls are counted the same way.
 
 ??? info "How much smaller"
     Two hundred thousand calls in four categories over 4 Mb came out at 61 MB
@@ -710,7 +764,7 @@ samtools depth -a -r NC_000962.3:761000-763000 sample1.bam sample2.bam \
 | `--circular` | draws the place, one whole sequence, as a circle: each track a ring, the first outermost, inside the ruler, and a key under it naming each ring. `--width` is the side of the square. See [A whole sequence as a circle](#a-whole-sequence-as-a-circle) | along the sequence |
 | `--rename <FROM=TO>` | reads a sequence a file calls `FROM` as the figure's `TO`, as `--rename 1=NC_000962.3` for a PLINK table beside a FASTA; several joined by commas, or the flag again | each file's own names |
 | `--colors <COLUMN=VALUE:#HEX,...>` | colours of your own for the values of a `--traits` column, as `--colors 'country=Peru:#e7298a,Kenya:#7570b3'`, in its strips, its key and the branches `--color-by` paints; the flag again for another column. [Sample sheets](#what-is-known-about-the-rows) has the rules | the palette, a stretch of it per column |
-| `-o`, `--output <FILE>` | writes the figure to a file: PDF when the name ends in `.pdf`, SVG under any other name | standard output, as SVG |
+| `-o`, `--output <FILE>` | writes the figure to a file: PDF when the name ends in `.pdf`, SVG under any other name | standard output, as SVG; on a terminal, [a file named after the place](#output) |
 | `-h`, `--help` | prints the help that fits on a screen, or after a track flag that track's; `karyon help all` prints all of it | |
 | `-V`, `--version` | prints the version | |
 
@@ -880,8 +934,16 @@ pipe or a redirect:
 karyon Chr1:1-50,000 --manhattan gwas.tsv --label association > scan.svg
 ```
 
-`-o` always names a file: `-o -` writes a file called `-`. Leave `-o` out to
-write to standard output.
+On a terminal, where the text of a figure is no use, a command with no `-o`
+writes a file instead and says which. It is named after the place, as
+`rpoB.svg`, or after the first file, and never written over another:
+
+```text
+$ karyon rpoB reads.bam genes.gff3
+karyon: wrote rpoB.svg; -o names it, as -o fig.svg or -o fig.pdf
+```
+
+`-o` always names a file: `-o -` writes a file called `-`.
 
 On Windows, name the figure with `-o` rather than saving it with `>`. Windows
 PowerShell 5.1, the one Windows ships, reads what karyon writes through the
@@ -1282,17 +1344,11 @@ karyon: the bases are blocks of colour at this width, too narrow for their lette
 The command line is checked before any file is opened:
 
 ```text
-$ karyon genes.gff3
-karyon: genes.gff3 is drawn over a place, and the first argument is the place: karyon chr1 genes.gff3 draws the whole of a sequence called chr1, chr1:1-20,000 a stretch of it, and a gene's name the gene
+$ karyon human.bam
+karyon: human.bam is a BAM, which is drawn over a place, as karyon chr1 human.bam: across a whole genome its depth is every read it holds, so count it in windows with mosdepth --by 100000 sample human.bam and draw the sample.regions.bed.gz it writes
 
-$ karyon trait.assoc genes.gff3
-karyon: --features genes.gff3 is drawn over a place, and with none a figure is drawn across the whole genome, which --coverage, --copy-number, --windows, --manhattan and --heatmap tracks alone are: write the place first, as chr1 for a sequence drawn whole or chr1:1-2,000,000 for a stretch of it
-
-$ karyon trait.assoc gwas.assoc --ld lead.ld
-karyon: --manhattan gwas.assoc is drawn over a place with --ld, since the linkage to a lead is read over one stretch of one sequence: write the place first, as chr1 for a sequence drawn whole or chr1:1-2,000,000 for a stretch of it
-
-$ karyon reads.bam
-karyon: reads.bam is a BAM, which is drawn over a place, as karyon chr1 reads.bam: across a whole genome its depth is every read it holds, so count it in windows with mosdepth --by 100000 sample reads.bam and draw the sample.regions.bed.gz it writes
+$ karyon rpoB genes.gff
+karyon: there is no file genes.gff; did you mean genes.gff3?
 
 $ karyon NC_000962.3:0-1000 --coverage depth.bedgraph
 karyon: invalid locus "NC_000962.3:0-1000": 1-based coordinates start at 1, not 0
@@ -1334,7 +1390,7 @@ editor:
 
 ```text
 $ karyon NC_000962.3:761,000-763,000 --features nowhere.bed
-karyon: --features nowhere.bed: No such file or directory (os error 2)
+karyon: there is no file nowhere.bed
 
 $ karyon chr1:1-1000 --features broken.bed
 karyon: --features broken.bed: line 2: end is not a number: "three-hundred-and-fifty"

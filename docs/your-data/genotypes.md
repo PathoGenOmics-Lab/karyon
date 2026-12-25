@@ -53,7 +53,9 @@ narrower place that draws them apart.
 - **A large one**: compress it with `bgzip` and index it with
   `tabix -p vcf cohort.vcf.gz`. karyon then reads only the place you asked for.
   A BCF is read the same way through its `.csi`.
-- **More than forty samples**: write `--max-rows 200`, or `--max-rows all`.
+- **A large cohort**: every sample is drawn, up to 1,200, in rows that get
+  shorter as there are more. Past about a hundred, the rows have no names; write
+  `--row-height 11` to name each.
 
 ## Files and options
 

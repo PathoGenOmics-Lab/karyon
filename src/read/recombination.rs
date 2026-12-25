@@ -35,6 +35,18 @@ const RATE: &[&str] = &[
 /// The names a column of chromosomes goes by.
 const CHROMOSOME: &[&str] = &["chromosome", "chrom", "chr"];
 
+/// Whether the first column names the sequence each rate is on: a bedGraph of
+/// rates, and a map whose header says so. A map of one chromosome that leaves
+/// it out begins with the position.
+pub(crate) fn names_a_sequence(text: &str) -> bool {
+    let Some((_, first)) = lines(text).next() else {
+        return false;
+    };
+    let head = fields(first.trim());
+    let headed = column(&head, POSITION).is_some() && column(&head, RATE).is_some();
+    !headed || column(&head, CHROMOSOME) == Some(0)
+}
+
 /// The column whose header is one of `names`, compared without case.
 fn column(header: &[&str], names: &[&str]) -> Option<usize> {
     header

@@ -49,9 +49,8 @@ draw](your-data/troubles.md) says what it means.
 ## How to read a command
 
 1. **The place comes first:** a gene, a sequence, or a region such as
-   `NC_000962.3:761,000-763,000`. Leave it out, and a scan, a bedGraph or a
-   segment table is drawn across
-   [every sequence it names](your-data/genome.md#every-sequence-at-once).
+   `NC_000962.3:761,000-763,000`. Leave it out to see
+   [the whole of what your files hold](guide/cli.md#no-place).
 2. **Then your files.** Each one is a row, top to bottom in the order you
    write them, or a ring round the sequence with
    [`--circular`](your-data/genome.md#as-a-circle).

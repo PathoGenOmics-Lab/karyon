@@ -421,6 +421,29 @@ const MAX_WIDTH: f64 = 100_000.0;
 /// one is 248,956,422 bases, which is eight per cent under this.
 const MAX_SPAN: u64 = (1 << 28) - 1;
 
+impl ArgError {
+    /// Whether the files on the line may say what it left out: which place to
+    /// draw, or what a file is whose name does not say.
+    ///
+    /// Nothing is read from disk to parse a line, so these are refusals here.
+    /// A caller that can read the files hands the line to
+    /// [`completed`](crate::cli::opened::completed) before it gives up.
+    #[must_use]
+    pub fn is_for_the_files(&self) -> bool {
+        matches!(
+            self,
+            ArgError::NoRegion
+                | ArgError::PlaceFirst { .. }
+                | ArgError::PlacelessBigWig { .. }
+                | ArgError::GenomeWideReads { .. }
+                | ArgError::NotGenomeWide { .. }
+                | ArgError::CircleWithoutPlace
+                | ArgError::Unplaced(_)
+                | ArgError::IndexNamed { .. }
+        )
+    }
+}
+
 impl fmt::Display for ArgError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1241,11 +1264,10 @@ impl Kind {
 
     /// Whether `--max-rows` means anything here.
     ///
-    /// The tracks that stack one row per record and cap themselves. A track
-    /// whose rows come from its data rather than from a cap, a feature track
-    /// packing what fits, is not one of them: it has no cap to move.
+    /// The tracks that stack one row per record and cap themselves, and an
+    /// annotation, which past its cap folds into a row for each strand.
     ///
-    /// A tree is here and answers differently from the other five. They stop
+    /// A tree is here and answers differently from the others. They stop
     /// opening rows and count what they left out, which a tree cannot do: a
     /// tip is not interchangeable with the tip below it and cutting the list
     /// would cut a clade in half. So it collapses the smallest clades instead
@@ -1254,7 +1276,13 @@ impl Kind {
     fn takes_max_rows(self) -> bool {
         matches!(
             self,
-            Kind::Pileup | Kind::Msa | Kind::Snps | Kind::Genotypes | Kind::Bisulfite | Kind::Tree
+            Kind::Pileup
+                | Kind::Msa
+                | Kind::Snps
+                | Kind::Genotypes
+                | Kind::Bisulfite
+                | Kind::Tree
+                | Kind::Features
         )
     }
 
@@ -1793,8 +1821,15 @@ pub enum Style {
     /// overlap into a smear, and the only way a command line reader could
     /// reach the library's answer to that.
     Tick,
-    /// A stem with a head, which only a variant track draws, and its default.
+    /// A stem with a head, which only a variant track draws, and what it draws
+    /// while the heads fit.
     Lollipop,
+    /// A small mark at each value with no stem, which only a variant track
+    /// draws, and what it draws of calls with values too many for stems.
+    Point,
+    /// Bars of how many calls fall in each window, which only a variant track
+    /// draws, and what it draws of calls with no value too many for heads.
+    Count,
     /// Only the cells that disagree with the row an alignment is compared
     /// against, which is what it draws until it is told otherwise.
     ///
@@ -1819,13 +1854,15 @@ impl Style {
     ///
     /// Here rather than in the help text, so a style wired up and left out of
     /// the help is a failing test instead of a value nobody can find.
-    pub const ALL: [(Style, &'static str); 11] = [
+    pub const ALL: [(Style, &'static str); 13] = [
         (Style::Area, "area"),
         (Style::Line, "line"),
         (Style::Bars, "bars"),
         (Style::Steps, "steps"),
-        (Style::Tick, "tick"),
         (Style::Lollipop, "lollipop"),
+        (Style::Point, "point"),
+        (Style::Count, "count"),
+        (Style::Tick, "tick"),
         (Style::Differences, "differences"),
         (Style::All, "all"),
         (Style::Stacked, "stacked"),
@@ -1842,6 +1879,8 @@ impl Style {
             Style::Steps
             | Style::Tick
             | Style::Lollipop
+            | Style::Point
+            | Style::Count
             | Style::Differences
             | Style::All
             | Style::Stacked
@@ -1859,6 +1898,8 @@ impl Style {
             | Style::Bars
             | Style::Tick
             | Style::Lollipop
+            | Style::Point
+            | Style::Count
             | Style::Differences
             | Style::All
             | Style::Stacked
@@ -1872,6 +1913,8 @@ impl Style {
         Some(match self {
             Style::Tick => VariantStyle::Tick,
             Style::Lollipop => VariantStyle::Lollipop,
+            Style::Point => VariantStyle::Point,
+            Style::Count => VariantStyle::Count,
             Style::Area
             | Style::Line
             | Style::Bars
@@ -1900,6 +1943,8 @@ impl Style {
             | Style::Steps
             | Style::Tick
             | Style::Lollipop
+            | Style::Point
+            | Style::Count
             | Style::Stacked
             | Style::Triangle
             | Style::Arcs => return None,
@@ -1918,6 +1963,8 @@ impl Style {
             | Style::Steps
             | Style::Tick
             | Style::Lollipop
+            | Style::Point
+            | Style::Count
             | Style::Differences
             | Style::All
             | Style::Triangle
@@ -1936,6 +1983,8 @@ impl Style {
             | Style::Steps
             | Style::Tick
             | Style::Lollipop
+            | Style::Point
+            | Style::Count
             | Style::Differences
             | Style::All
             | Style::Stacked => return None,
@@ -1981,10 +2030,10 @@ pub enum TreeSupport {
 
 /// What `--max-rows` was given.
 ///
-/// The tracks that stack rows cap themselves, at forty, and say how many they
-/// left out. The cap is there because a pile a thousand deep draws off the
-/// bottom of the page, and it is worth moving because forty is a guess about
-/// the reader's screen rather than about their data.
+/// The tracks that stack rows cap themselves, a pileup at forty, and say how
+/// many they left out. The cap is there because a pile a thousand deep draws
+/// off the bottom of the page, and it is worth moving because forty is a guess
+/// about the reader's screen rather than about their data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowCap {
     /// A number of rows, at least one.
@@ -3091,7 +3140,7 @@ fn misplaced(args: &[String], flag: &'static str, track: &'static str) -> Option
 /// A flag that takes no value given one is refused: split, `--no-axis=yes`
 /// left `yes` standing alone, which was looked for as a gene, and
 /// `--circular=` left an empty word that was taken for a second place.
-fn split_equals(args: &[String]) -> Result<Vec<String>, ArgError> {
+pub(crate) fn split_equals(args: &[String]) -> Result<Vec<String>, ArgError> {
     let mut words = Vec::with_capacity(args.len());
     for word in args {
         let split = match word.strip_prefix("-o=") {
@@ -3222,6 +3271,8 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
             });
         }
         "completions" => return completions(&args[1..]),
+        // Alone, since a line of one word draws nothing else.
+        "version" if args.len() == 1 => return Ok(Request::Version),
         "man" => {
             return match args.get(1) {
                 Some(word) => Err(ArgError::AfterCommand {
@@ -4031,8 +4082,8 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
                         return Err(ArgError::BadValue {
                             flag: "--style",
                             given: text.clone(),
-                            expected: "area, line, bars, steps, tick, lollipop, differences, all, \
-                                       stacked, triangle or arcs",
+                            expected: "area, line, bars, steps, lollipop, point, count, tick, \
+                                       differences, all, stacked, triangle or arcs",
                         })
                     }
                 };
@@ -4073,7 +4124,7 @@ fn parse_line(args: &[String]) -> Result<Request, ArgError> {
                         expected: match track.kind {
                             Kind::Coverage => "area, line or bars for a coverage track",
                             Kind::Windows => "steps or line for a window track",
-                            Kind::Variants => "tick or lollipop for a variant track",
+                            Kind::Variants => "lollipop, point, count or tick for a variant track",
                             Kind::Msa => "differences or all for an alignment track",
                             Kind::Frequencies => "stacked or line for a frequencies track",
                             Kind::Pairs => "triangle or arcs for a pairs track",
@@ -5007,8 +5058,8 @@ fn shading(text: &str) -> Result<Shading, ArgError> {
 }
 
 /// How a shade that is a span but for how it is written is written: its name
-/// after a colon in place of an equals sign, or its two ends joined by dots or
-/// a long dash. Looked up as a gene, each was answered with the annotation to
+/// after a colon in place of an equals sign, or its two ends joined by a long
+/// dash. Looked up as a gene, each was answered with the annotation to
 /// add.
 fn nearly_a_span(place: &str) -> Option<&'static str> {
     let a_span = |word: &str| {
@@ -5017,9 +5068,7 @@ fn nearly_a_span(place: &str) -> Option<&'static str> {
     if place.rsplit_once(':').is_some_and(|(span, _)| a_span(span)) {
         return Some("its name after an equals sign, as chr1:1,001-2,000=peak");
     }
-    let dashed = place
-        .replace("..", "-")
-        .replace(['\u{2012}', '\u{2013}', '\u{2014}'], "-");
+    let dashed = place.replace(['\u{2012}', '\u{2013}', '\u{2014}'], "-");
     (dashed != place && a_span(&dashed))
         .then_some("a span with a hyphen between its ends, as chr1:1,001-2,000")
 }
@@ -5029,7 +5078,7 @@ fn nearly_a_span(place: &str) -> Option<&'static str> {
 /// one, and `Some(None)` for one written as one that counts from nought or
 /// ends before it starts.
 fn along(word: &str) -> Option<Option<(u64, u64)>> {
-    let (start, end) = match word.split_once('-') {
+    let (start, end) = match word.split_once("..").or_else(|| word.split_once('-')) {
         Some((start, end)) => (position(start)?, position(end)?),
         None => {
             let at = position(word)?;
@@ -5106,7 +5155,7 @@ fn file_read_by(flag: &str) -> Option<Kind> {
 
 /// Whether a word is a file's name, going by an extension a tool would give
 /// one, though not one [`Kind::for_file`] can place.
-fn looks_like_a_file(word: &str) -> bool {
+pub(crate) fn looks_like_a_file(word: &str) -> bool {
     let lower = word.to_ascii_lowercase();
     let lower = lower.strip_suffix(".gz").unwrap_or(&lower);
     matches!(
@@ -6002,18 +6051,16 @@ mod tests {
             // because a tip is not interchangeable with the tip below it and
             // cutting the list would cut a clade in half.
             "--tree t.nwk",
+            // And an annotation folds into a row for each strand, where most
+            // of it is too narrow to be told apart.
+            "--features g.bed",
         ] {
             let line = format!("chr1:1-1000 {good} --max-rows 5");
             assert!(parse(&args(&line)).is_ok(), "{good} should take --max-rows");
         }
-        // A feature track packs into as many rows as its data needs and has no
-        // cap to move, so the flag would be accepted and do nothing.
-        for bad in [
-            "--features g.bed",
-            "--coverage d.bg",
-            "--logo a.fa",
-            "--tanglegram t.nwk",
-        ] {
+        // The others have no cap to move, so the flag would be accepted and do
+        // nothing.
+        for bad in ["--coverage d.bg", "--logo a.fa", "--tanglegram t.nwk"] {
             let line = format!("chr1:1-1000 {bad} --max-rows 5");
             let error = parse(&args(&line)).unwrap_err();
             assert!(
@@ -8235,6 +8282,11 @@ mod tests {
             ShadePlace::Locus(Region::new("chr1", 1_499, 1_500).unwrap())
         );
         assert_eq!(shade_of("120-180").place, ShadePlace::Along(119, 180));
+        assert_eq!(shade_of("120..180").place, ShadePlace::Along(119, 180));
+        assert_eq!(
+            shade_of("chr1:120..180").place,
+            ShadePlace::Locus(Region::new("chr1", 119, 180).unwrap())
+        );
         assert_eq!(
             shade_of("chr1:1k-1.5k").place,
             ShadePlace::Locus(Region::new("chr1", 999, 1_500).unwrap())
@@ -8280,8 +8332,8 @@ mod tests {
             let said = refused(named);
             assert!(said.contains("as chr1:1,001-2,000=peak"), "{said}");
         }
-        for dotted in ["chr1:100..200", "100..200", "chr1:100\u{2013}200"] {
-            let said = refused(dotted);
+        for dashed in ["chr1:100\u{2013}200", "100\u{2013}200"] {
+            let said = refused(dashed);
             assert!(said.contains("a hyphen between its ends"), "{said}");
         }
         assert!(refused("9-5").contains("counted from 1, as 120-180"));

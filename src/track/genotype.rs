@@ -87,6 +87,11 @@ const SPELLED: usize = 12;
 /// went from 0.94 MB to 5.7 MB with every mark named.
 const POOLED_NAMED: usize = 8;
 
+/// The shortest row whose pooled cells are named. In a shorter one a pointer
+/// lands on the row and not on a cell a pixel or two wide, and two hundred
+/// samples over a whole genome carried 19 MB of names nobody could reach.
+const POINTED: f64 = 6.0;
+
 /// What one sample was called at one site.
 ///
 /// Eight bytes and no heap, since a cohort is many of them: fifty thousand
@@ -1382,6 +1387,7 @@ impl Track for GenotypeTrack {
             );
         }
 
+        let pointed = self.row_height >= POINTED;
         for row in 0..rows {
             let top = band.y + head + row as f64 * pitch;
             ctx.svg.begin_titled(&self.row_tooltip(row, shown.clone()));
@@ -1420,8 +1426,10 @@ impl Track for GenotypeTrack {
                         while at < stretches.len() {
                             let stretch = &stretches[at];
                             if self.striped(row, stretch.sites.clone()) {
-                                let said = self.pooled_tooltip(row, stretch.sites.clone());
-                                ctx.svg.begin_titled(&said);
+                                if pointed {
+                                    let said = self.pooled_tooltip(row, stretch.sites.clone());
+                                    ctx.svg.begin_titled(&said);
+                                }
                                 self.paint_stripes(
                                     ctx,
                                     row,
@@ -1431,7 +1439,9 @@ impl Track for GenotypeTrack {
                                     top,
                                     &hue,
                                 );
-                                ctx.svg.end_group();
+                                if pointed {
+                                    ctx.svg.end_group();
+                                }
                                 at += 1;
                                 continue;
                             }
@@ -1446,7 +1456,7 @@ impl Track for GenotypeTrack {
                             let from = stretches[at].from;
                             let to = stretches[end - 1].to;
                             let sites = stretches[at].sites.start..stretches[end - 1].sites.end;
-                            let named = sites.len() <= POOLED_NAMED;
+                            let named = pointed && sites.len() <= POOLED_NAMED;
                             if named {
                                 let said = if sites.len() == 1 {
                                     self.cell_tooltip(&self.sites[sites.start], row)

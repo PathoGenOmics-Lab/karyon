@@ -15,7 +15,7 @@ The Rust snippets use `?`, so they belong in a function that returns `Result<(),
 
 ## VariantTrack { #varianttrack }
 
-Point events along the sequence, drawn as lollipops whose height is a value, or as plain ticks once they are too dense for heads: SNPs, indels, insertion sites, peaks. Colour and the legend follow each call's category.
+Point events along the sequence, drawn as lollipops whose height is a value, and as points or as counts once they are too many for that: SNPs, indels, insertion sites, peaks. Colour and the legend follow each call's category.
 
 <figure class="k-plate" markdown>
 ![Variant calls in rpoB drawn as lollipops whose height is the allele fraction and whose colour is missense or synonymous, under the gene model](../assets/figures/example.svg){ width="900" height="305" loading="lazy" }
@@ -55,7 +55,7 @@ Point events along the sequence, drawn as lollipops whose height is a value, or 
 |:--|:--|:--|
 | `.label("variants")` | Names the track in the left gutter (`--label`) | none |
 | `.height(70.0)` | Band height in pixels (`--height`) | `55` |
-| `.style(VariantStyle::Tick)` | `Lollipop` or `Tick` (`--style lollipop` or `tick`) | `Lollipop` |
+| `.style(VariantStyle::Tick)` | `Lollipop`, `Point`, `Count` or `Tick` (`--style lollipop`, `point`, `count` or `tick`) | what the variants in view leave room for |
 | `.radius(3.0)` | Radius of a lollipop head | `4` |
 | `.max(1.0)` | Pins the value that reaches the top of the band; where a call in view stands past it, the top label reads `1+` and the call's head carries a bar in the alert colour | the largest value on screen |
 | `.axis(QuantitativeAxis::new())` | Replaces the value axis | automatic |
@@ -72,7 +72,7 @@ Categories take palette colours in order of first appearance, not by hash, so th
 
 A variant with no value gets a full-height stem, which is right when there is no quantity to show. Ticks ignore values altogether, and the value axis is drawn only when the stems are measuring something. Pin `max` whenever two panels carry the same quantity.
 
-Lollipops read well up to a few hundred calls; past that the heads smear, and `Tick` is the answer. Ticks carry no tooltip, since a mark nobody can isolate is not worth naming. A lollipop's tooltip says where it is and the change it is, `variant, 761,139 C>T, missense_variant, AF 0.62`, from the alleles `Variant::alleles` gives it, as the reader of a VCF does from `REF` and each `ALT`; an allele longer than twelve bases is its first twelve and how many more, as `ACGTACGTACGT+8>A`. Zoomed until a base is a letter wide, a head with room on its right has its alternate allele written there, a base in the colour the reference's letter of it is drawn in, where it is three bases or fewer and no other mark stands in the way. Two heads closer than a head is wide, a call of 0.50 and one of 0.53 four bases on, are moved apart along the band into a row a head and a pixel apart, in the order of their calls and centred where they are; each stands on a stem that rises at its call and leans over to its head at the last, and its tooltip names its call. Heads that touch none stay exactly where they were, so a figure with no heads that collide is drawn as it always was, and heads too many for the band to hold in a row are left as they are, as is a band where more than a million pairs of heads lie within a head of each other, which is the density `Tick` is for.
+Lollipops read well up to a few hundred calls. Past that the heads cover each other, so with no style asked for the track changes its mark with the zoom: calls with a value become points at their height, and calls without one, or with so many points that they would cover the band, are counted in windows of 1, 2 or 5 times a power of ten bases, a bar each, stacked by category. A line under the band says how wide the windows are and what the tallest bar holds. `Tick` draws a line for each category on a pixel column, for where the calls are and nothing else. Ticks carry no tooltip, since a mark nobody can isolate is not worth naming. A lollipop's tooltip says where it is and the change it is, `variant, 761,139 C>T, missense_variant, AF 0.62`, from the alleles `Variant::alleles` gives it, as the reader of a VCF does from `REF` and each `ALT`; an allele longer than twelve bases is its first twelve and how many more, as `ACGTACGTACGT+8>A`. Zoomed until a base is a letter wide, a head with room on its right has its alternate allele written there, a base in the colour the reference's letter of it is drawn in, where it is three bases or fewer and no other mark stands in the way. Two heads closer than a head is wide, a call of 0.50 and one of 0.53 four bases on, are moved apart along the band into a row a head and a pixel apart, in the order of their calls and centred where they are; each stands on a stem that rises at its call and leans over to its head at the last, and its tooltip names its call. No head is drawn farther than three heads from its call: where a row would carry one past that, each goes to the nearest free place instead. Heads that touch none stay exactly where they were, so a figure with no heads that collide is drawn as it always was, and heads too many for the band to hold in a row are left as they are, as is a band where more than a million pairs of heads lie within a head of each other, which is the density `Tick` is for.
 
 From VCF, `POS` becomes `POS - 1`, a row with several alternates gives one call per allele, and a call with no `AF` has no value, and stands full height. A gVCF's reference blocks are skipped: rows whose `ALT` is `.`, or only the placeholder for an allele, `<NON_REF>` as GATK writes it or `<*>` as bcftools does. A variant row of a gVCF names the placeholder after its own allele, as `T,<NON_REF>`, and draws its `T` alone. The samples of a cohort's VCF are a [GenotypeTrack](#genotypetrack).
 
@@ -133,7 +133,7 @@ The call of each sample at each site of a cohort's VCF: one row per sample and o
 | `.row_height(8.0)` | Height of one row (`--row-height`) | `11` |
 | `.row_gap(2.0)` | Gap between rows, in the page colour | `1` |
 | `.min_cell_width(4.0)` | Narrowest a cell is drawn, which is also how close two sites can be before they are pooled | `3` |
-| `.max_rows(Some(100))` | Caps the sample rows drawn; `None` lifts the cap (`--max-rows`) | `Some(40)` |
+| `.max_rows(Some(100))` | Caps the sample rows drawn; `None` lifts the cap (`--max-rows`) | `Some(40)`; 1,200 on the command line |
 | `.show_names(false)` | Shows or hides sample names (`--no-names`) | shown |
 | `.color("#d55e00")` | The hue of an alternate call | the theme's ink, a colour no category of a strip takes |
 | `.tree(tree)` | Draws a phylogeny beside the rows and puts them in the order of its tips (`--with-tree`) | none |
@@ -151,7 +151,7 @@ A cell is drawn at a floor width, centred on its base, which at the zoom a cohor
 
 The key names the four states while every cell is one call or a stripe a call, and only the ones the figure holds: a haploid cohort has no heterozygous call to key. Once a pixel is an average of calls that differ, too many to stripe, or a call is a share a diploid cannot make, it keys the steps as a ramp instead, with the reference and no call beside it, titled `alternate copies among a pixel's calls` where a pixel pools sites. Each row's tooltip counts what the window holds of that sample: how many sites it was called at and how many it carries an alternate allele at.
 
-The rows stop at forty and the figure counts the rest, as `+N more`. `tree` sorts them by descent and draws the tree beside them; a sample the tree does not name keeps its row at the bottom, and a tip with no row is counted under the rows. On the command line, `--sample S3,S1` chooses the rows and their order, and with `--with-tree` as well the tree orders the rows chosen.
+The rows stop at forty in the library and the figure counts the rest, as `+N more`. The command line draws up to 1,200, shorter as there are more, and leaves out their names once a row is under seven pixels, unless `--row-height` or `--max-rows` says otherwise. `tree` sorts them by descent and draws the tree beside them; a sample the tree does not name keeps its row at the bottom, and a tip with no row is counted under the rows. On the command line, `--sample S3,S1` chooses the rows and their order, and with `--with-tree` as well the tree orders the rows chosen.
 
 A VCF named on its own is still its calls, a [VariantTrack](#varianttrack), since a VCF of one sample is the common case and a row of its own would repeat its sites. A cohort's says so: `karyon: cohort.vcf.gz is drawn as its calls; --genotypes cohort.vcf.gz draws its 40 samples, a row each`. What the reader takes and refuses is under [VCF genotypes](../guide/formats.md#vcf-genotypes).
 
@@ -339,7 +339,7 @@ The variable columns of an alignment and nothing else, spaced evenly, one row pe
 | `.show_positions(false)` | Shows or hides the position under each column | shown |
 | `.show_counts(false)` | Shows or hides each row's count of differences (`--no-counts`) | shown |
 | `.zebra(false)` | Shows or hides the alternating column tint | shown |
-| `.max_rows(Some(100))` | Caps the sample rows drawn; `None` lifts the cap (`--max-rows`) | `Some(40)` |
+| `.max_rows(Some(100))` | Caps the sample rows drawn; `None` lifts the cap (`--max-rows`) | `Some(40)`; 1,200 on the command line |
 | `.match_color("#e5e7eb")` | Colour of a cell that matches the reference | from the theme |
 | `.tree(tree)` | Draws a phylogeny beside the panel and sorts the rows to match it | none |
 | `.tree_width(120.0)` | Width of the tree strip in pixels | `90` |

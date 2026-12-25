@@ -184,6 +184,19 @@ pub fn names(text: &str) -> Vec<(u64, String)> {
     out.into_iter().collect()
 }
 
+/// Whether the first column names the sequence each pair is on: BEDPE, and a
+/// table whose header says so. One of positions alone names none.
+pub(crate) fn names_a_sequence(text: &str) -> bool {
+    let hashed = hashed_header(text);
+    let Some((_, first)) = hashed.or_else(|| lines(text).next()) else {
+        return false;
+    };
+    let head = fields(first.trim());
+    let numeric = |field: &str| field.trim().parse::<f64>().is_ok();
+    let bedpe = head.len() >= 6 && [1, 2, 4, 5].iter().all(|at| numeric(head[*at]));
+    bedpe || column(&head, SEQUENCE) == Some(0)
+}
+
 /// Reads the pairs with both places on the region's sequence, and what the
 /// header calls their values, where it names them.
 ///

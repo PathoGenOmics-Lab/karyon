@@ -21,7 +21,7 @@ Annotated intervals from BED or GFF3, packed onto as few rows as they need witho
 | | |
 |:--|:--|
 | Rust | `.add_features(features)` on `plot()`; `FeatureTrack::new(features)` |
-| Command line | `--features FILE`, with `--isoforms`, `--row-height`, `--no-names`, `--color`, `--format` |
+| Command line | `--features FILE`, with `--isoforms`, `--row-height`, `--max-rows`, `--no-names`, `--color`, `--format` |
 | Reads | BED, GFF3 or GTF, told apart by their columns: a gene once with the exons of all its transcripts (`read::interval::features`), or each transcript on its own with `--isoforms` (`read::interval::transcripts`); a BED12 row with its blocks and its thick span; a bigBed, its rows over the window as BED cut to the columns its header says are BED's own (`read::bigbed::bed`); a BED, or a GFF3 that says it is one, bgzipped with a `.tbi` or `.csi` beside it, only the rows over the window and every row of the genes over it (`read::tabix`) |
 
 === "Rust"
@@ -85,12 +85,15 @@ A coding span given from its first base to its last, as BED writes one, is drawn
 | `.label("genes")` | Names the track in the left gutter (`--label`) | none |
 | `.row_height(18.0)` | Height of one row of features (`--row-height`) | `14` |
 | `.row_gap(4.0)` | Gap between rows | `3` |
+| `.max_rows(None)` | Rows the features may take before they fold into one for each strand; `None` never folds (`--max-rows`) | `Some(16)` |
 | `.color("#0072b2")` | Colour of features without one of their own (`--color`) | the strand colour |
 | `.show_names(false)` | Shows or hides feature names; hidden names pack tighter (`--no-names`) | shown |
 
 #### Notes
 
 Features that would collide on screen go onto extra rows, and the track grows to fit them. Collisions are measured in pixels and include the room a name takes, so the same features take one row in a wide view and four in a narrow one, and only features in view are packed: a cluster off the left edge cannot push the gene on screen down a row.
+
+A whole genome has more names than a page has room for: four thousand genes packed by name are about 370 rows. Past `max_rows`, and where most features in view are under eight pixels wide, the track folds into one row for each strand. Each stretch is as dark as the share of it the features cover, those wide enough to see are still drawn as arrows, and a line under the track says how to read it. Wide features that overlap, the transcripts of one gene say, always keep their rows.
 
 The arrowhead takes a third of a short feature and never more than 8 pixels of a long one, so an interval stays a bar with a point on it. A feature's colour comes from `Feature::color` first, then the track's `color`, then `strand_color`, the one strand convention across the crate: a figure with a pileup two bands down would otherwise use one colour for forward in one band and for reverse in the next.
 

@@ -21,15 +21,18 @@
 //!
 //! The figure goes to standard output unless `-o` names a file, since a track
 //! plot is usually one step of a pipeline rather than the end of one, and the
-//! same is true on the way in: any track may read `-`, and one of them may. A
+//! same is true on the way in: any track may read `-`, and one of them may. On
+//! a terminal, where nobody reads markup, it goes to a file named for the
+//! place it is of. A
 //! file whose name ends in `.pdf` gets the figure as PDF, converted from the
 //! SVG by [`karyon::Pdf`]; any other name, and standard output, get the SVG.
 
-use karyon::cli::{args, stack};
+use karyon::cli::{args, opened, stack};
 
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod completions;
@@ -45,19 +48,19 @@ const SHORT: &str = "\
 karyon, genomic tracks on one shared coordinate axis
 
 USAGE
-    karyon <PLACE> <FILE>... [options] -o fig.svg
+    karyon [PLACE] <FILE>... [options] -o fig.svg
 
-    karyon rpoB reads.bam genes.gff3 calls.vcf.gz -o rpoB.svg
-    karyon 1 gwas.assoc --threshold genome-wide -o scan.svg
-    karyon tree.nwk --traits samples.tsv --columns lineage -o tree.svg
+    karyon genes.gff3 calls.vcf.gz -o genome.svg
+    karyon rpoB reads.bam genes.gff3 calls.vcf.gz -o rpoB.pdf
+    karyon tree.nwk samples.tsv -o tree.svg
 
-The place comes first: a region as chr1:10,000-20,000, a gene the annotation
-names, or a whole sequence; several places draw a panel each. Trees need none,
-and --windows, --copy-number, --manhattan, --heatmap and a bedGraph or bigWig
-of --coverage alone span the genome. A file is the track its name says, BAM,
-VCF, GFF3, GTF, BED, bedGraph, FASTA, Newick, PAF or PLINK, .gz or not, its
-options after it. A BAM is its depth over a place; --pileup reads.bam draws
-its reads. SVG goes to standard output unless -o names a file; x.pdf is PDF.
+Each file is drawn as what its name says it is: BAM, VCF, GFF3, GTF, BED,
+bedGraph, FASTA, Newick, PAF or PLINK, .gz or not. The place goes first: a
+gene, chr1:10,000-20,000 or a sequence; several draw a panel each. With none,
+the sequence your files share is drawn whole and the full command is printed;
+--windows, --copy-number, --manhattan, --heatmap and a bedGraph or bigWig of
+--coverage alone span the genome. Options go after their file, and a flag before
+it: a BAM is its depth over a place, and --pileup reads.bam its reads.
 
 TRACKS, by what they draw
     signal and sequence   --coverage --windows --methylation --sequence
@@ -922,9 +925,11 @@ TRACK OPTIONS, each describing the track before it, once
                          says so; a ring takes the max. Of a bigWig, also
                          which summary of a zoom level is drawn
     --style <HOW>        area, line or bars for coverage, steps or line for
-                         windows, tick or lollipop for variants, differences
-                         or all for an alignment, stacked or line for
-                         frequencies, triangle or arcs for pairs
+                         windows, differences or all for an alignment, stacked
+                         or line for frequencies, triangle or arcs for pairs,
+                         and lollipop, point, count or tick for variants,
+                         which where it is left out are lollipops while there
+                         is room for their heads, then points or counts
     --log                a log scale, for coverage, for an estimate over time
                          and for the colours of pairs, as a contact map is read
     --max <V>            the top of the scale, pinned, so figures drawn apart
@@ -1061,13 +1066,35 @@ EXAMPLE
 
 fn main() -> ExitCode {
     let stdout = io::stdout();
-    match words(std::env::args_os().skip(1)).and_then(|args| run(&args, &mut stdout.lock())) {
+    let screen = Screen {
+        figure: stdout.is_terminal(),
+        said: io::stderr().is_terminal(),
+        folder: PathBuf::new(),
+    };
+    match words(std::env::args_os().skip(1))
+        .and_then(|args| run_on(&args, &mut stdout.lock(), &screen))
+    {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("karyon: {message}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// What of the program's output a person is looking at, rather than a pipe, a
+/// file or a script's log.
+#[derive(Default)]
+struct Screen {
+    /// Standard output is a terminal, where the text of a figure is no use to
+    /// anyone: thousands of characters of markup, for want of a `-o`. The
+    /// figure goes to a file instead.
+    figure: bool,
+    /// Standard error is, so what was written is said. A script is told
+    /// nothing it did not ask for.
+    said: bool,
+    /// Where a figure given no name is written.
+    folder: PathBuf,
 }
 
 /// The words of the command line as text, or the first that is not UTF-8,
@@ -1090,15 +1117,31 @@ fn words(args: impl IntoIterator<Item = OsString>) -> Result<Vec<String>, String
         .collect()
 }
 
+/// [`run_on`], for a script or a pipe, which is what a test is.
+#[cfg(test)]
+fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
+    run_on(args, out, &Screen::default())
+}
+
 /// Everything `main` does, with the errors still values, and what it prints
 /// written to `out`, which is standard output.
-fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
+fn run_on(args: &[String], out: &mut dyn Write, screen: &Screen) -> Result<(), String> {
     // Nothing at all is someone finding out what this is, and the answer is
     // the help rather than an error telling them to ask for it.
     if args.is_empty() {
         return standard_output(out, SHORT);
     }
-    let request = args::parse(args).map_err(|error| error.to_string())?;
+    // Read through `Disk`, which takes compressed files out of their wrapper
+    // and reads a BAM, and a bgzipped text file with a tabix index beside it,
+    // a window at a time through its index.
+    let mut disk = stack::Disk::default();
+    let request = opened::request(args, &mut disk).map_err(|error| {
+        // A file that is not there has nothing to say of a place, and is why.
+        let mut named = opened::named_on(args).into_iter();
+        let missing = || named.find_map(|name| no_file(&name));
+        let missing = error.is_for_the_files().then(missing).flatten();
+        missing.unwrap_or_else(|| error.to_string())
+    })?;
     let invocation = match request {
         args::Request::Help => return standard_output(out, SHORT),
         args::Request::HelpOn(topic) => {
@@ -1122,12 +1165,13 @@ fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
         _ => return Err("this build of karyon cannot answer that".to_string()),
     };
 
-    // Read through `Disk`, which takes compressed files out of their wrapper
-    // and reads a BAM, and a bgzipped text file with a tabix index beside it,
-    // a window at a time through its index.
-    let mut disk = stack::Disk::default();
-    let svg = stack::build_files(&invocation, &mut disk, |_, _| None)
-        .map_err(|error| error.to_string())?;
+    let drawn = stack::build_files(&invocation, &mut disk, |_, _| None);
+    let svg = drawn.map_err(|error| match &error {
+        stack::BuildError::Open { path, cause, .. } if cause.kind() == io::ErrorKind::NotFound => {
+            no_file(path).unwrap_or_else(|| error.to_string())
+        }
+        _ => error.to_string(),
+    })?;
     // A figure drawn with something its reader should know is still a figure,
     // so what it says goes to standard error and the exit stays nought.
     for note in &disk.notes {
@@ -1145,9 +1189,121 @@ fn run(args: &[String], out: &mut dyn Write) -> Result<(), String> {
             pdf.save(path).map_err(|error| unwritten(path, &error))?
         }
         Some(path) => fs::write(path, svg).map_err(|error| unwritten(path, &error))?,
-        None => standard_output(out, &svg)?,
+        None if screen.figure => {
+            let path = written_beside(&screen.folder, &name_for(&invocation), &svg)?;
+            eprintln!(
+                "karyon: wrote {}; -o names it, as -o fig.svg or -o fig.pdf",
+                path.display()
+            );
+            return Ok(());
+        }
+        None => return standard_output(out, &svg),
+    }
+    if let Some(path) = invocation.output.as_ref().filter(|_| screen.said) {
+        eprintln!("karyon: wrote {}", path.display());
     }
     Ok(())
+}
+
+/// What is said of a file that is not there, with the ones beside where it
+/// would be that are called nearly the same. `None` for one that is.
+fn no_file(name: &str) -> Option<String> {
+    let path = Path::new(name);
+    if path.exists() {
+        return None;
+    }
+    let folder = path
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty());
+    if let Some(folder) = folder.filter(|folder| !folder.exists()) {
+        return Some(format!(
+            "there is no file {name}, nor a folder {}",
+            folder.display()
+        ));
+    }
+    let held: Vec<String> = fs::read_dir(folder.unwrap_or(Path::new(".")))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect();
+    let wanted = path.file_name()?.to_str()?;
+    let near: Vec<String> = opened::nearly(&held, wanted)
+        .into_iter()
+        .map(|near| path.with_file_name(near).display().to_string())
+        .collect();
+    let near = match near.split_last() {
+        None => String::new(),
+        Some((one, [])) => format!("; did you mean {one}?"),
+        Some((last, rest)) => format!("; did you mean {} or {last}?", rest.join(", ")),
+    };
+    Some(format!("there is no file {name}{near}"))
+}
+
+/// What a figure given no name is called: the place it is of, where the line
+/// wrote one, or else its first file, with nothing in it a file name cannot
+/// hold.
+fn name_for(invocation: &args::Invocation) -> String {
+    let place = match (&invocation.named, &invocation.region) {
+        (Some(name), _) => Some(name.clone()),
+        (None, Some(region)) => Some(region.to_string()),
+        (None, None) => None,
+    };
+    let file = || {
+        let files = invocation.files();
+        let name = files.first()?.file_name()?.to_str()?;
+        // `calls.vcf.gz` is `calls`, and `sample.1.bam` is `sample.1`.
+        let name = name.strip_suffix(".gz").unwrap_or(name);
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        Some(stem.to_string())
+    };
+    let name: String = place
+        .or_else(file)
+        .unwrap_or_default()
+        .chars()
+        .map(|c| match c {
+            c if c.is_alphanumeric() || "-_.".contains(c) => c,
+            _ => '_',
+        })
+        .take(80)
+        .collect();
+    let name = name.trim_matches(|c| c == '.' || c == '_' || c == '-');
+    if name.is_empty() { "karyon" } else { name }.to_string()
+}
+
+/// Writes a figure given no name as `name.svg` in `folder`, or as
+/// `name-2.svg` and so on where that is taken: a name nobody wrote is no leave
+/// to write over a file somebody did.
+fn written_beside(folder: &Path, name: &str, svg: &str) -> Result<PathBuf, String> {
+    for at in 1..=999 {
+        let file = match at {
+            1 => format!("{name}.svg"),
+            _ => format!("{name}-{at}.svg"),
+        };
+        let path = folder.join(file);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                return file
+                    .write_all(svg.as_bytes())
+                    .map(|()| path.clone())
+                    .map_err(|error| unwritten(&path, &error))
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(format!(
+                    "{}; name the figure with -o, as -o fig.svg",
+                    unwritten(&path, &error)
+                ))
+            }
+        }
+    }
+    Err(format!(
+        "{name}.svg is taken, and so are the names after it up to {name}-999.svg; name the \
+         figure with -o, as -o fig.svg"
+    ))
 }
 
 /// Why a figure could not be written to `path`: the folder it goes in where
@@ -1186,6 +1342,130 @@ mod tests {
         let mut out = Vec::new();
         run(args, &mut out)?;
         Ok(String::from_utf8(out).expect("karyon prints UTF-8"))
+    }
+
+    /// A folder of its own for a test that writes one, gone when it is done.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            let folder = std::env::temp_dir().join(format!("karyon-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&folder);
+            fs::create_dir_all(&folder).unwrap();
+            Folder(folder)
+        }
+
+        fn holding(self, name: &str, text: &str) -> Folder {
+            fs::write(self.0.join(name), text).unwrap();
+            self
+        }
+
+        fn path(&self, name: &str) -> String {
+            self.0.join(name).display().to_string()
+        }
+
+        fn names(&self) -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(&self.0)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const GENES: &str = "chr1\t.\tgene\t100\t900\t.\t+\t.\tID=g1;Name=one\n";
+
+    /// On a terminal a figure given no name goes to a file, and the text of it
+    /// does not go by on the screen; down a pipe it is what is printed.
+    #[test]
+    fn a_figure_given_no_name_is_a_file_on_a_terminal_and_text_down_a_pipe() {
+        let folder = Folder::new("unnamed").holding("genes.gff3", GENES);
+        let screen = Screen {
+            figure: true,
+            said: true,
+            folder: folder.0.clone(),
+        };
+        let line = |place: &str| [place.to_string(), folder.path("genes.gff3")];
+        let mut out = Vec::new();
+        run_on(&line("chr1:1-1,000"), &mut out, &screen).unwrap();
+        run_on(&line("one"), &mut out, &screen).unwrap();
+        // A second is another file, since nobody said to write over the first.
+        run_on(&line("one"), &mut out, &screen).unwrap();
+        assert!(out.is_empty(), "{}", String::from_utf8_lossy(&out));
+        assert_eq!(
+            folder.names(),
+            ["chr1_1-1000.svg", "genes.gff3", "one-2.svg", "one.svg"]
+        );
+        let written = fs::read_to_string(folder.path("one.svg")).unwrap();
+        assert_eq!(ran(&line("one")).unwrap(), written);
+        assert_eq!(folder.names().len(), 4, "a pipe writes no file");
+    }
+
+    #[test]
+    fn a_figure_given_no_name_is_called_after_its_place_or_its_first_file() {
+        for (line, name) in [
+            ("one genes.gff3", "one"),
+            ("chr1:1,000-2,000 genes.gff3", "chr1_1000-2000"),
+            ("HLA-A*01:01 genes.gff3", "HLA-A_01_01"),
+            ("data/tree.nwk", "tree"),
+            ("sample.1.cov.bedgraph.gz", "sample.1.cov"),
+            ("../..nwk", "karyon"),
+        ] {
+            let args: Vec<String> = line.split_whitespace().map(String::from).collect();
+            let args::Request::Draw(invocation) = args::parse(&args).unwrap() else {
+                panic!("{line}: not a figure");
+            };
+            assert_eq!(name_for(&invocation), name, "{line}");
+        }
+    }
+
+    /// A file that is not there is named, with the one it may have been, in
+    /// place of the system's `No such file or directory (os error 2)`, and
+    /// before anything is said of a place the line does not write either.
+    #[test]
+    fn a_file_that_is_not_there_is_said_with_the_one_beside_it() {
+        let folder = Folder::new("missing").holding("genes.gff3", GENES);
+        let near = format!(
+            "there is no file {}; did you mean {}?",
+            folder.path("gene.gff3"),
+            folder.path("genes.gff3")
+        );
+        for line in [vec!["one".to_string()], vec![]] {
+            let mut line = line;
+            line.push(folder.path("gene.gff3"));
+            assert_eq!(ran(&line).unwrap_err(), near);
+        }
+        let far = [folder.path("reads.bam")];
+        assert_eq!(
+            ran(&far).unwrap_err(),
+            format!("there is no file {}", far[0])
+        );
+        let nowhere = [folder.path("runs/genes.gff3")];
+        assert_eq!(
+            ran(&nowhere).unwrap_err(),
+            format!(
+                "there is no file {}, nor a folder {}",
+                nowhere[0],
+                folder.path("runs")
+            )
+        );
+    }
+
+    /// A line of files alone is drawn, over the sequence they name.
+    #[test]
+    fn a_line_with_no_place_draws_what_its_files_name() {
+        let folder = Folder::new("placeless").holding("genes.gff3", GENES);
+        let file = folder.path("genes.gff3");
+        let alone = ran(std::slice::from_ref(&file)).unwrap();
+        assert_eq!(alone, ran(&["chr1".to_string(), file]).unwrap());
+        assert!(alone.starts_with("<svg"));
     }
 
     #[test]
@@ -1594,7 +1874,7 @@ mod tests {
     fn the_short_help_names_the_tracks_that_need_no_place() {
         let flat = SHORT.split_whitespace().collect::<Vec<_>>().join(" ");
         let said = flat
-            .split_once("Trees need")
+            .split_once("the full command is printed;")
             .expect("the sentence on what needs no place")
             .1
             .split_once("span the genome")
@@ -1631,7 +1911,7 @@ mod tests {
                 other => panic!("{line}: {other:?}"),
             }
         }
-        assert!(flat.contains("A BAM is its depth over a place"), "{flat}");
+        assert!(flat.contains("a BAM is its depth over a place"), "{flat}");
         for line in ["reads.bam", "--coverage reads.bam"] {
             assert!(parsed(line).is_err(), "{line}");
         }

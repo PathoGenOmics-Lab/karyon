@@ -152,7 +152,7 @@
 
 use std::cell::RefCell;
 
-use karyon::cli::{args, stack};
+use karyon::cli::{args, opened, stack};
 use karyon::{Region, Theme, Tree};
 
 // The examples' own files, which the library's examples compile as well, and
@@ -164,7 +164,6 @@ use karyon::{Region, Theme, Tree};
 #[clippy::msrv = "1.74"]
 mod committed;
 mod frame;
-mod opened;
 
 use frame::{answer, framed};
 
@@ -191,7 +190,7 @@ pub unsafe extern "C" fn render(ptr: *const u8, len: usize) -> *mut u8 {
 fn run(mut input: &[u8]) -> Result<String, String> {
     let argv = strings(&mut input).ok_or("the command line is not in the shape this expects")?;
     let mut files = page_files(&mut input)?;
-    let invocation = invocation(&argv)?;
+    let invocation = filled(&argv, &mut files)?;
     let drawn = stack::build_files(&invocation, &mut files, remembered);
     say(&files);
     drawn.map_err(|error| error.to_string())
@@ -247,12 +246,26 @@ fn looked_over(mut input: &[u8]) -> Result<String, String> {
             .ok_or("a file body is not in the shape this expects")?;
     }
     let mut files = page_files(&mut input)?;
-    Ok(opened::look_over(&mut files, &names).told())
+    Ok(opened::look_over(&mut files, &names, opened::WHOLE_IN_A_PAGE).told())
 }
 
-/// A command line, parsed, as a figure to draw.
+/// A command line as a figure to draw, with what it left out filled in from
+/// the files the page holds, as a shell fills it in from the disk.
+fn filled(argv: &[String], files: &mut Page) -> Result<Box<args::Invocation>, String> {
+    drawable(opened::request(argv, files))
+}
+
+/// A command line, parsed as it stands, as a figure to draw.
+#[cfg(test)]
 fn invocation(argv: &[String]) -> Result<Box<args::Invocation>, String> {
-    match args::parse(argv).map_err(|error| error.to_string())? {
+    drawable(args::parse(argv))
+}
+
+/// The figure a request is, or what it is instead.
+fn drawable(
+    request: Result<args::Request, args::ArgError>,
+) -> Result<Box<args::Invocation>, String> {
+    match request.map_err(|error| error.to_string())? {
         args::Request::Draw(invocation) => Ok(invocation),
         // A page has nowhere to print to and no exit code, so the requests
         // that are not a figure are answered as text rather than performed.
@@ -482,7 +495,7 @@ fn commanded(mut input: &[u8]) -> Result<String, String> {
 
 /// Draws a command line over `files`, the way `look` asks.
 fn commanded_over(argv: &[String], files: &mut Page, look: Look) -> Result<String, String> {
-    let mut invocation = invocation(argv)?;
+    let mut invocation = filled(argv, files)?;
     // The page's width and ground where the command did not write its own.
     if invocation.width.is_none() {
         invocation.width = look.width;
@@ -522,18 +535,45 @@ pub unsafe extern "C" fn command_files(ptr: *const u8, len: usize) -> *mut u8 {
     let Some(argv) = strings(&mut input) else {
         return answer(false, "the command line is not in the shape this expects");
     };
-    match invocation(&argv) {
-        Ok(invocation) => framed(true, &names(&invocation.files())),
+    match read_by(&argv) {
+        Ok(files) => framed(true, &names(&files)),
         Err(message) => answer(false, &message),
     }
 }
 
+/// The files a command line reads, each once. One that leaves its place, or
+/// what a table is, to its files reads the same ones, and says so once it has
+/// them.
+fn read_by(argv: &[String]) -> Result<Vec<String>, String> {
+    let read = |invocation: &args::Invocation| {
+        let files = invocation.files();
+        files
+            .iter()
+            .map(|file| file.display().to_string())
+            .collect()
+    };
+    match args::parse(argv) {
+        Err(error) if error.is_for_the_files() => {
+            let placed: Vec<String> = std::iter::once("chr1:1-2".to_string())
+                .chain(argv.iter().cloned())
+                .collect();
+            match args::parse(&placed) {
+                Ok(args::Request::Draw(invocation)) => Ok(read(&invocation)),
+                _ => Some(opened::named_on(argv))
+                    .filter(|files| !files.is_empty())
+                    .ok_or_else(|| error.to_string()),
+            }
+        }
+        request => drawable(request).map(|invocation| read(&invocation)),
+    }
+}
+
 /// A count, then each name.
-fn names(files: &[&std::path::Path]) -> Vec<u8> {
+fn names(files: &[String]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&(files.len() as u32).to_le_bytes());
     for file in files {
-        put_text(&mut out, &file.display().to_string());
+        put_text(&mut out, file);
     }
     out
 }
@@ -559,7 +599,7 @@ pub unsafe extern "C" fn command_region(ptr: *const u8, len: usize) -> *mut u8 {
 fn placed(mut input: &[u8]) -> Result<Vec<u8>, String> {
     let argv = strings(&mut input).ok_or("the command line is not in the shape this expects")?;
     let mut files = page_files(&mut input)?;
-    let invocation = invocation(&argv)?;
+    let invocation = filled(&argv, &mut files)?;
     // A sheet of several places and a circle are drawn whole, and neither
     // runs along a window a page could move.
     if !invocation.more.is_empty() || invocation.circular {
@@ -1383,6 +1423,50 @@ mod tests {
         assert_eq!(out[0], 1);
         let mut rest = &out[5..];
         assert_eq!(strings(&mut rest).unwrap(), ["reads.bam", "genes.gff3"]);
+    }
+
+    /// A command that leaves its place, or what a table is, to its files names
+    /// them to be fetched all the same, and is drawn once the page has them, as
+    /// a shell draws it and saying what a shell says.
+    #[test]
+    fn a_command_is_filled_in_from_the_files_a_page_holds() {
+        extern "C" fn noted(ptr: *const u8, len: usize) -> *mut u8 {
+            notes(ptr, len)
+        }
+        let genes = "c1\t.\tgene\t100\t900\t.\t+\t.\tID=g1;Name=one\n";
+        let files = [
+            ("genes.gff3", genes),
+            ("d.bg", "c1\t0\t1000\t30\n"),
+            ("t.nwk", "((s1:1,s2:1):1,s3:2);"),
+            ("s.tsv", "sample\tsite\ns1\tnorth\ns2\tsouth\ns3\tnorth\n"),
+        ];
+        for (short, whole) in [
+            (
+                &["d.bg", "genes.gff3"][..],
+                &["c1", "d.bg", "genes.gff3"][..],
+            ),
+            (
+                &["genes.gff3", "--color", "red"],
+                &["c1", "genes.gff3", "--color", "red"],
+            ),
+            (&["t.nwk", "s.tsv"], &["t.nwk", "--traits", "s.tsv"]),
+        ] {
+            let (ok, named) = asked(command_files, &packed(short, &[]));
+            assert!(ok, "{short:?}");
+            let named = strings(&mut &named[..]).unwrap();
+            let read: Vec<&str> = short
+                .iter()
+                .copied()
+                .filter(|word| files.iter().any(|(name, _)| name == word))
+                .collect();
+            assert_eq!(named, read, "{short:?}");
+            let drawn = run(&packed(short, &files)).unwrap();
+            let said = String::from_utf8(asked(noted, &[]).1).unwrap();
+            assert!(said.contains(&whole.join(" ")), "{short:?}: {said}");
+            assert_eq!(drawn, run(&packed(whole, &files)).unwrap(), "{short:?}");
+        }
+        let (ok, said) = asked(command_files, &packed(&["--nonsense"], &[]));
+        assert!(!ok, "{said:?}");
     }
 
     /// A circle is drawn here as a shell draws it, in the page's colours, at

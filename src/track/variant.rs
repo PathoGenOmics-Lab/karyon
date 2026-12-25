@@ -83,6 +83,13 @@ pub enum VariantStyle {
     /// A plain vertical tick, ignoring the value. The right choice once the
     /// variants are dense enough that heads would overlap into a smear.
     Tick,
+    /// A small mark at each variant's value, with no stem down to the
+    /// baseline: a thousand allele fractions along a chromosome, whose stems
+    /// would be one block of ink.
+    Point,
+    /// Bars of how many variants fall in each window of round width, stacked
+    /// by category, ignoring the value.
+    Count,
 }
 
 /// A point event at a single base.
@@ -220,7 +227,7 @@ pub struct VariantTrack {
     variants: Vec<Variant>,
     label: Option<String>,
     height: f64,
-    style: VariantStyle,
+    style: Option<VariantStyle>,
     radius: f64,
     max: Option<f64>,
     show_legend: bool,
@@ -239,7 +246,7 @@ impl VariantTrack {
             variants: variants.into(),
             label: None,
             height: 55.0,
-            style: VariantStyle::Lollipop,
+            style: None,
             radius: 4.0,
             max: None,
             show_legend: true,
@@ -284,9 +291,15 @@ impl VariantTrack {
         self
     }
 
-    /// Chooses lollipops or ticks.
+    /// Sets how the variants are drawn, however many of them there are.
+    ///
+    /// Left alone, a track draws lollipops while there is room for their
+    /// heads and changes past it, zoom by zoom: variants with values become
+    /// [`VariantStyle::Point`], and variants without, whose heads would all
+    /// stand in one row, [`VariantStyle::Count`]. The figure says so under
+    /// its band.
     pub fn style(mut self, style: VariantStyle) -> Self {
-        self.style = style;
+        self.style = Some(style);
         self
     }
 
@@ -333,16 +346,60 @@ impl VariantTrack {
         self
     }
 
+    /// Whether the height of a mark is the value of its variant.
+    fn by_value(&self) -> bool {
+        !matches!(self.style, Some(VariantStyle::Tick | VariantStyle::Count))
+    }
+
+    /// Whether any variant carries a value, or the track was given a top to
+    /// measure them against.
+    fn valued(&self) -> bool {
+        self.max.is_some() || self.axis.max.is_some() || self.value_ceiling().is_some()
+    }
+
+    /// How the variants in view are drawn: as [`VariantTrack::style`] says, or
+    /// as lollipops while their heads fit.
+    ///
+    /// Heads with no value stand in one row, which holds a band's width of
+    /// them. Values spread them over the height of the band, which holds
+    /// [`ROWS_OF_HEADS`] times that before heads moved apart send their stems
+    /// across each other. Points take over from there, until they would cover
+    /// the band.
+    fn style_in(&self, scale: &Scale) -> VariantStyle {
+        if let Some(style) = self.style {
+            return style;
+        }
+        let (start, end) = scale.bounds();
+        let heads = self
+            .variants
+            .iter()
+            .filter(|variant| (start..end).contains(&variant.pos))
+            .count();
+        let row = heads as f64 * 2.0 * self.radius;
+        match self.valued() {
+            true if self.covered_by(heads) > scale.width() => VariantStyle::Count,
+            true if row > ROWS_OF_HEADS * scale.width() => VariantStyle::Point,
+            false if row > scale.width() => VariantStyle::Count,
+            _ => VariantStyle::Lollipop,
+        }
+    }
+
+    /// How much of the band, in pixels along it, `points` of them would cover
+    /// laid side by side. Forty thousand allele fractions over a genome were a
+    /// solid bar in two colours, which said neither where the calls were nor
+    /// what they were worth.
+    fn covered_by(&self, points: usize) -> f64 {
+        points as f64 * (2.0 * POINT).powi(2) / self.height
+    }
+
     /// Whether there is a scale worth drawing.
     ///
-    /// Three things have to be true. The stems have to mean something, which
+    /// Three things have to be true. The heights have to be the values, which
     /// rules out [`VariantStyle::Tick`], where every mark is full height by
-    /// design. Some variant has to carry a value, or the ceiling of one is an
+    /// design, and [`VariantStyle::Count`], which has a scale of its own. Some variant has to carry a value, or the ceiling of one is an
     /// invention rather than a measurement. And the caller has to want it.
     fn has_scale(&self) -> bool {
-        self.show_scale
-            && self.style == VariantStyle::Lollipop
-            && (self.max.is_some() || self.value_ceiling().is_some())
+        self.show_scale && self.by_value() && (self.max.is_some() || self.value_ceiling().is_some())
     }
 
     /// Sets the colour used for variants without a category.
@@ -406,7 +463,7 @@ impl VariantTrack {
     /// Whether a call `kept` keeps stands past `ceiling`, which its stem is
     /// drawn up to and no further.
     fn past(&self, ceiling: f64, kept: impl Fn(&Variant) -> bool) -> bool {
-        self.style == VariantStyle::Lollipop
+        self.by_value()
             && self
                 .variants
                 .iter()
@@ -449,18 +506,25 @@ impl VariantTrack {
         slots
     }
 
-    fn legend(&self, theme: &Theme) -> Legend {
+    /// The key: each category as its mark, or as a swatch of its colour where
+    /// `style` draws bars.
+    fn legend(&self, theme: &Theme, style: VariantStyle) -> Legend {
         self.slots()
             .into_iter()
             .fold(Legend::new(), |legend, (category, slot)| {
-                legend.symbol(category, self.ink(theme, slot), theme.symbol(slot))
+                let ink = self.ink(theme, slot);
+                match style {
+                    VariantStyle::Count => legend.key(category, ink),
+                    _ => legend.symbol(category, ink, theme.symbol(slot)),
+                }
             })
     }
 
-    /// Whether the key is drawn: where it is asked for, and not over ticks in
-    /// one colour, which nothing tells apart.
-    fn keyed(&self) -> bool {
-        self.show_legend && !(self.uniform.is_some() && self.style == VariantStyle::Tick)
+    /// Whether the key is drawn: where it is asked for, and not over ticks or
+    /// bars in one colour, which nothing tells apart.
+    fn keyed(&self, style: VariantStyle) -> bool {
+        let shaped = matches!(style, VariantStyle::Lollipop | VariantStyle::Point);
+        self.show_legend && (shaped || self.uniform.is_none())
     }
 
     /// The colour of the category in palette slot `slot`: its own, or the
@@ -474,6 +538,21 @@ impl VariantTrack {
 /// enough to have had them under a key of one.
 const STEMS: f64 = 40.0;
 
+/// How many rows' worth of heads a band of values holds before its lollipops
+/// are drawn without stems.
+const ROWS_OF_HEADS: f64 = 1.25;
+
+/// The width of a row of heads, in pixels, at which a track keeps room for the
+/// numbers beside bars it may come to draw: about the plot of a figure one
+/// column of a journal wide.
+const FEWEST_FOR_BARS: f64 = 300.0;
+
+/// The radius of a [`VariantStyle::Point`], in pixels.
+const POINT: f64 = 1.75;
+
+/// The narrowest window a bar of [`VariantStyle::Count`] counts, in pixels.
+const NARROWEST_BAR: f64 = 4.0;
+
 impl Track for VariantTrack {
     fn noun(&self) -> &str {
         "variant calls"
@@ -485,15 +564,16 @@ impl Track for VariantTrack {
 
     // In the theme it is drawn in, since the words of the key wrap in it.
     fn height_in(&self, scale: &Scale, theme: &Theme) -> f64 {
-        if !self.keyed() {
+        let style = self.style_in(scale);
+        if !self.keyed(style) {
             return self.height;
         }
         // The stems keep the room a key of one row leaves them, up to
         // `STEMS`, however many rows it wraps onto: in a figure the width of
         // a journal's column the second row came out of the stems, which had
         // 17 pixels left to tell a fraction of 0.1 from one of 1.
-        let key = self.legend(theme).height(scale.width(), theme);
-        let row = self.legend(theme).height(f64::INFINITY, theme);
+        let key = self.legend(theme, style).height(scale.width(), theme);
+        let row = self.legend(theme, style).height(f64::INFINITY, theme);
         let stems = (self.height - row - self.radius).clamp(2.0, STEMS);
         self.height.max(key + self.radius + stems)
     }
@@ -506,11 +586,31 @@ impl Track for VariantTrack {
         self.has_scale().then_some(self.title.as_deref()).flatten()
     }
 
+    fn axis_title_in(&self, scale: &Scale) -> Option<&str> {
+        self.axis_title()
+            .filter(|_| self.style_in(scale) != VariantStyle::Count)
+    }
+
     /// Room for the labels of the axis, the `+` of a pinned top a call runs
     /// past among them wherever one does.
     fn y_axis_width(&self, theme: &Theme) -> f64 {
+        // Whether bars are drawn is the window's to say and the window is not
+        // known here, so a track with the variants for them keeps the room a
+        // window of a crowded one would need.
+        let row = match self.valued() {
+            true => self.covered_by(self.variants.len()),
+            false => self.variants.len() as f64 * 2.0 * self.radius,
+        };
+        let bars = self.style == Some(VariantStyle::Count)
+            || self.style.is_none() && row > FEWEST_FOR_BARS;
+        let counts = if self.show_scale && bars {
+            let most = group_thousands((self.variants.len() as u64 / 30).max(100));
+            crate::svg::text_width(&most, theme.font_size - 1.0) + 8.0
+        } else {
+            0.0
+        };
         if !self.has_scale() {
-            return 0.0;
+            return counts;
         }
         let (floor, ceiling) = self.value_range();
         let past = self.past(ceiling, |_| true);
@@ -525,7 +625,60 @@ impl Track for VariantTrack {
             .iter()
             .map(|label| crate::svg::text_width(label, size))
             .fold(0.0f64, f64::max)
+            .max(counts - 8.0)
             + 8.0
+    }
+
+    /// What the marks are, where they are not the lollipops a reader of the
+    /// figure may take them for.
+    fn footnotes(&self, region: &Region, px_per_bp: f64, _theme: &Theme) -> Vec<String> {
+        let scale = Scale::new(region, 0.0, px_per_bp * region.len() as f64);
+        if self.style_in(&scale) != VariantStyle::Count {
+            return Vec::new();
+        }
+        let counts = Counts::of(self, &self.slots(), region, &scale);
+        let total: usize = counts.bars.iter().map(Bar::total).sum();
+        if total == 0 {
+            return Vec::new();
+        }
+        vec![format!(
+            "{} {} counted in windows of {} bases; the tallest bar holds {}",
+            group_thousands(total as u64),
+            if total == 1 { "variant" } else { "variants" },
+            group_thousands(counts.window),
+            group_thousands(counts.most() as u64)
+        )]
+    }
+
+    /// How close a place has to be for every variant to have its own mark.
+    fn notes(&self, region: &Region, px_per_bp: f64, _theme: &Theme) -> Vec<String> {
+        let scale = Scale::new(region, 0.0, px_per_bp * region.len() as f64);
+        let (None, drawn) = (self.style, self.style_in(&scale)) else {
+            return Vec::new();
+        };
+        let heads = self
+            .variants
+            .iter()
+            .filter(|variant| variant.stands_in(region).is_some())
+            .count();
+        let (rows, how) = match drawn {
+            VariantStyle::Count if self.valued() => (
+                ROWS_OF_HEADS,
+                "so bars count them and their values are left out",
+            ),
+            VariantStyle::Count => (1.0, "so bars count them"),
+            VariantStyle::Point => (ROWS_OF_HEADS, "so each is a point"),
+            _ => return Vec::new(),
+        };
+        let fits = rows * scale.width() / (2.0 * self.radius);
+        let span = region.len() as f64 * fits / heads as f64;
+        let step = 10f64.powf(span.max(10.0).log10().floor() - 1.0);
+        vec![format!(
+            "{} variants are too many for a stem and a head each at this width, {how}; a \
+             place of about {} bases gives each its own",
+            group_thousands(heads as u64),
+            group_thousands(((span / step).floor() * step).max(1.0) as u64)
+        )]
     }
 
     fn draw(&self, ctx: &mut DrawContext<'_>) {
@@ -540,6 +693,7 @@ impl Track for VariantTrack {
             ctx.theme.tokens.hairline,
         );
 
+        let style = self.style_in(ctx.scale);
         let slots = self.slots();
         let default_color = self
             .uniform
@@ -566,16 +720,28 @@ impl Track for VariantTrack {
         };
         let (floor, ceiling) = self.value_range();
 
-        let legend = self.legend(ctx.theme);
+        let legend = self.legend(ctx.theme, style);
 
         // Leave room for the legend so a tall stem does not run through it.
-        let legend_room = if self.keyed() && !slots.is_empty() {
+        let legend_room = if self.keyed(style) && !slots.is_empty() {
             legend.height(band.w, ctx.theme)
         } else {
             0.0
         };
         let radius = self.radius * ctx.visual_scale;
         let stem_room = (band.h - legend_room - radius).max(ctx.px(2.0));
+        if style == VariantStyle::Count {
+            let counts = Counts::of(self, &slots, ctx.region, ctx.scale);
+            let room = (band.h - legend_room - 2.0).max(2.0);
+            counts.draw(ctx, room, |slot| match slot {
+                Some(index) => palette[index].0.as_str(),
+                None => default_color.as_str(),
+            });
+            if self.keyed(style) && !slots.is_empty() {
+                legend.draw(ctx.svg, band.x, band.y, band.w, ctx.theme);
+            }
+            return;
+        }
         let y_of = |value: f64| {
             baseline - ((value - floor) / (ceiling - floor)).clamp(0.0, 1.0) * stem_room
         };
@@ -693,7 +859,7 @@ impl Track for VariantTrack {
                 Some((ctx.scale.x_center(pos), top))
             })
             .collect();
-        let moved = if self.style == VariantStyle::Lollipop {
+        let moved = if style == VariantStyle::Lollipop {
             apart(&heads, radius, band.x, band.right())
         } else {
             Vec::new()
@@ -703,6 +869,9 @@ impl Track for VariantTrack {
         let lettered = ctx.scale.px_per_bp() >= crate::track::sequence::LETTER_PX;
         let letter_size = ctx.theme.font_size - 1.0;
         let mut at = 0;
+        // Points are named while a pointer can tell one from the next.
+        let named = heads.len() as f64 <= 4.0 * band.w;
+        let mut pointed: BTreeSet<(i64, i64, usize)> = BTreeSet::new();
 
         for variant in &self.variants {
             let Some(pos) = variant.stands_in(ctx.region) else {
@@ -717,7 +886,32 @@ impl Track for VariantTrack {
                 None => default_color.as_str(),
             };
 
-            match self.style {
+            match style {
+                VariantStyle::Count => unreachable!("bars are drawn above"),
+                VariantStyle::Point => {
+                    let top = variant
+                        .value
+                        .filter(|value| value.is_finite())
+                        .map_or(baseline - stem_room, y_of);
+                    // Whole at the baseline too, where the band ends.
+                    let top = top.min(baseline - POINT);
+                    // Two in one colour on one pixel are one mark.
+                    let pixel = (x.round() as i64, top.round() as i64);
+                    if !pointed.insert((pixel.0, pixel.1, slot.unwrap_or(usize::MAX))) {
+                        continue;
+                    }
+                    let symbol = slot
+                        .and_then(|index| palette.get(index))
+                        .map_or(Symbol::Circle, |(_, symbol)| *symbol);
+                    if named {
+                        ctx.svg
+                            .begin_titled(&tooltip(variant, self.title.as_deref()));
+                    }
+                    ctx.svg.symbol(x, top, POINT, symbol, color);
+                    if named {
+                        ctx.svg.end_group();
+                    }
+                }
                 VariantStyle::Tick => {
                     // The column, not the coordinate: the mark is a hairline and
                     // its own width is what decides whether two of them are one.
@@ -835,9 +1029,171 @@ impl Track for VariantTrack {
             }
         }
 
-        if self.keyed() && !slots.is_empty() {
+        if self.keyed(style) && !slots.is_empty() {
             legend.draw(ctx.svg, band.x, band.y, band.w, ctx.theme);
         }
+    }
+}
+
+/// The variants of one window, counted by category.
+struct Bar {
+    /// The first base of the window in view, 0-based.
+    start: u64,
+    /// One past its last base in view.
+    end: u64,
+    /// How many each category of the track's slots has, and last those with
+    /// no category.
+    held: Vec<usize>,
+}
+
+impl Bar {
+    fn total(&self) -> usize {
+        self.held.iter().sum()
+    }
+}
+
+/// The variants in view counted in windows of a round width, which is what
+/// [`VariantStyle::Count`] draws.
+struct Counts<'a> {
+    window: u64,
+    bars: Vec<Bar>,
+    categories: Vec<&'a str>,
+}
+
+impl<'a> Counts<'a> {
+    /// The windows of 1, 2 or 5 times a power of ten bases that come out at
+    /// [`NARROWEST_BAR`] pixels or wider, each starting at a multiple of its
+    /// width whatever the figure's place, so the bars of two figures of one
+    /// zoom are bars of the same windows.
+    fn of(
+        track: &VariantTrack,
+        slots: &[(&'a str, usize)],
+        region: &Region,
+        scale: &Scale,
+    ) -> Self {
+        let least = (NARROWEST_BAR * scale.bp_per_px()).max(1.0);
+        let power = 10f64.powf(least.log10().floor());
+        let window = [1.0, 2.0, 5.0, 10.0]
+            .iter()
+            .map(|times| times * power)
+            .find(|window| *window >= least * (1.0 - 1e-9))
+            .unwrap_or(10.0 * power)
+            .round() as u64;
+        let mut held: std::collections::BTreeMap<u64, Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for variant in &track.variants {
+            let Some(pos) = variant.stands_in(region) else {
+                continue;
+            };
+            let slot = variant
+                .category
+                .as_deref()
+                .and_then(|name| slots.iter().position(|(category, _)| *category == name))
+                .unwrap_or(slots.len());
+            held.entry(pos / window)
+                .or_insert_with(|| vec![0; slots.len() + 1])[slot] += 1;
+        }
+        Counts {
+            window,
+            bars: held
+                .into_iter()
+                .map(|(at, held)| Bar {
+                    start: (at * window).max(region.start()),
+                    end: (at + 1).saturating_mul(window).min(region.end()),
+                    held,
+                })
+                .collect(),
+            categories: slots.iter().map(|(category, _)| *category).collect(),
+        }
+    }
+
+    /// The most variants any window holds.
+    fn most(&self) -> usize {
+        self.bars.iter().map(Bar::total).max().unwrap_or(0)
+    }
+
+    /// Draws the bars over the baseline of the band, `room` pixels to the
+    /// tallest, under a scale of whole numbers.
+    fn draw<'c>(
+        &self,
+        ctx: &mut DrawContext<'_>,
+        room: f64,
+        color: impl Fn(Option<usize>) -> &'c str,
+    ) {
+        let baseline = ctx.band.bottom();
+        let most = self.most();
+        if most == 0 {
+            return;
+        }
+        let axis = QuantitativeAxis::new();
+        let (_, ceiling) = axis.nice(0.0, most as f64);
+        let y_of = |count: f64| baseline - count / ceiling * room;
+        let size = ctx.theme.font_size - 1.0;
+        // Under the bars, and at whole numbers alone: no window holds half a
+        // variant.
+        let ticks: Vec<f64> = axis
+            .values(0.0, ceiling)
+            .into_iter()
+            .filter(|tick| tick.fract() == 0.0)
+            .collect();
+        for tick in legible_ticks(&ticks, y_of, size) {
+            let y = y_of(tick);
+            if tick > 0.0 {
+                ctx.svg.line(
+                    ctx.band.x,
+                    y,
+                    ctx.band.right(),
+                    y,
+                    &ctx.theme.rule,
+                    ctx.theme.tokens.hairline,
+                );
+            }
+            let label = group_thousands(tick as u64);
+            if crate::svg::text_width(&label, size) + 4.0 <= ctx.axis.w {
+                ctx.svg.text(
+                    ctx.axis.right() - 4.0,
+                    (y + size * 0.35).min(baseline),
+                    &label,
+                    &ctx.theme.muted,
+                    size,
+                    Anchor::End,
+                );
+            }
+        }
+        for bar in &self.bars {
+            let left = ctx.scale.x(bar.start);
+            // A gap between neighbours, which a window cut off by the edge of
+            // the figure may be too narrow for.
+            let width = (ctx.scale.x(bar.end) - left - 0.5).max(0.5);
+            ctx.svg.begin_titled(&self.said(bar));
+            let mut below = 0usize;
+            for (slot, held) in bar.held.iter().enumerate().filter(|(_, held)| **held > 0) {
+                let (from, to) = (y_of(below as f64), y_of((below + held) as f64));
+                let known = (slot < self.categories.len()).then_some(slot);
+                ctx.svg.rect(left, to, width, from - to, color(known));
+                below += held;
+            }
+            ctx.svg.end_group();
+        }
+    }
+
+    /// What a reader pointing at a bar is told: where the window is, how many
+    /// variants it holds, and how many of each category.
+    fn said(&self, bar: &Bar) -> String {
+        let total = bar.total();
+        let mut text = format!(
+            "{} {}, {}-{}",
+            group_thousands(total as u64),
+            if total == 1 { "variant" } else { "variants" },
+            group_thousands(bar.start.saturating_add(1)),
+            group_thousands(bar.end)
+        );
+        for (category, held) in self.categories.iter().zip(&bar.held) {
+            if *held > 0 && !category.is_empty() {
+                text.push_str(&format!(", {held} {category}"));
+            }
+        }
+        text
     }
 }
 
@@ -889,8 +1245,9 @@ impl Beside {
 /// four pixels a pixel apart, and the figure said nothing. Heads that touch,
 /// and those that touch them, are laid in a row a head and a pixel apart,
 /// in the order of their calls, centred where their calls are on average,
-/// and kept inside the band; a head that touches none stays where it was, so
-/// a figure with no heads that touch is drawn as it always was. A row moved
+/// and kept inside the band, unless that carries one of them past
+/// [`MOST_LEAN`]; a head that touches none stays where it was, so a figure
+/// with no heads that touch is drawn as it always was. A row moved
 /// onto another head takes that one in and is laid out again. Heads too many
 /// for the band to hold in a row are left where they are, which is the
 /// density ticks are for, and so is a band so crowded that a head has
@@ -978,7 +1335,68 @@ fn apart(heads: &[(f64, f64)], radius: f64, left: f64, right: f64) -> Vec<f64> {
             }
         }
     }
+    let far = |at: &usize| (drawn[*at] - heads[*at].0).abs() > MOST_LEAN * pitch;
+    let long: BTreeSet<usize> = (0..heads.len())
+        .filter(far)
+        .map(|at| root(&mut group, at))
+        .collect();
+    if !long.is_empty() {
+        let loose = (0..heads.len())
+            .filter(|at| long.contains(&root(&mut group, *at)))
+            .collect();
+        beside(heads, &mut drawn, loose, radius, (left, right));
+    }
     drawn
+}
+
+/// How far a head is drawn from its call, in heads. Past it a stem lies over
+/// its neighbours, and says less of where its call is than a head under
+/// another does.
+const MOST_LEAN: f64 = 3.0;
+
+/// Puts each of the heads `loose` in the nearest free place to its call, at
+/// its own height, among the others as `drawn` has them; one with no place
+/// near enough stays at its call, under what is there.
+///
+/// For a row of [`apart`] that grew long: heads of a dozen heights, each
+/// touching the next, were laid out as if they were all of one, and the last
+/// of them stood eighty pixels from its call.
+fn beside(
+    heads: &[(f64, f64)],
+    drawn: &mut [f64],
+    mut loose: Vec<usize>,
+    radius: f64,
+    (left, right): (f64, f64),
+) {
+    let width = 2.0 * radius;
+    let column = |x: f64| (x / width).floor() as i64;
+    let mut placed: std::collections::BTreeMap<i64, Vec<(f64, f64)>> =
+        std::collections::BTreeMap::new();
+    let held: BTreeSet<usize> = loose.iter().copied().collect();
+    for at in (0..heads.len()).filter(|at| !held.contains(at)) {
+        let head = (drawn[at], heads[at].1);
+        placed.entry(column(head.0)).or_default().push(head);
+    }
+    loose.sort_by(|a, b| heads[*a].0.total_cmp(&heads[*b].0).then(a.cmp(b)));
+    let steps = (MOST_LEAN * (width + 1.0)).floor() as i64;
+    for at in loose {
+        let (x, y) = heads[at];
+        let free = |near: &f64| {
+            let inside = *near >= left + radius && *near <= right - radius;
+            let clear = |head: &(f64, f64)| (head.0 - near).hypot(head.1 - y) >= width;
+            inside
+                && placed
+                    .range(column(*near) - 1..=column(*near) + 1)
+                    .all(|(_, column)| column.iter().all(clear))
+        };
+        let offsets = (1..=steps).flat_map(|step| [step as f64, -step as f64]);
+        let near = std::iter::once(x)
+            .chain(offsets.map(|offset| x + offset))
+            .find(free)
+            .unwrap_or(x);
+        drawn[at] = near;
+        placed.entry(column(near)).or_default().push((near, y));
+    }
 }
 
 /// What a reader hovering one mark is told.
@@ -1121,7 +1539,9 @@ mod tests {
         let region = Region::new("chr1", 0, 400).unwrap();
         let room = |track: &VariantTrack, width: f64| {
             let scale = Scale::new(&region, 0.0, width);
-            let key = track.legend(&theme).height(width, &theme);
+            let key = track
+                .legend(&theme, VariantStyle::Lollipop)
+                .height(width, &theme);
             track.height(&scale) - key - track.radius
         };
         let wide = room(&track, 900.0);
@@ -1656,6 +2076,34 @@ mod tests {
         assert_eq!(left, throng.iter().map(|(x, _)| *x).collect::<Vec<_>>());
     }
 
+    /// A row that would carry a head far from its call is not laid out: its
+    /// heads go to the nearest free place each, none of them farther than a
+    /// few heads away, and one with no such place stays at its call.
+    #[test]
+    fn no_head_is_drawn_far_from_its_call() {
+        // Thirty heads three pixels apart at three heights: each touches the
+        // next, and together they are a row of 261 pixels for 87.
+        let heads: Vec<(f64, f64)> = (0..30)
+            .map(|at| (200.0 + 3.0 * at as f64, 20.0 + 7.0 * (at % 3) as f64))
+            .collect();
+        let moved = apart(&heads, 4.0, 0.0, 800.0);
+        for (at, (x, _)) in heads.iter().enumerate() {
+            assert!((moved[at] - x).abs() <= 27.0, "{at}: {moved:?}");
+        }
+        let covered =
+            |a: usize, b: usize| (moved[a] - moved[b]).hypot(heads[a].1 - heads[b].1) < 8.0 - 1e-9;
+        for a in 0..heads.len() {
+            let under = (0..a).filter(|b| covered(a, *b)).count();
+            assert!(under == 0 || moved[a] == heads[a].0, "{a}: {moved:?}");
+        }
+        assert_ne!(moved, heads.iter().map(|(x, _)| *x).collect::<Vec<_>>());
+        // Forty on one call cannot all have a place, and the rest stay on it.
+        let stack = vec![(200.0, 50.0); 40];
+        let moved = apart(&stack, 4.0, 0.0, 800.0);
+        assert!(moved.iter().all(|x| (x - 200.0).abs() <= 27.0));
+        assert!(moved.iter().filter(|x| **x == 200.0).count() > 30);
+    }
+
     /// A mark says the change it is, after where it is: `761,139 C>T`. An
     /// allele longer than twelve bases is its first twelve and how many more,
     /// as a genotype's tooltip spells it.
@@ -1811,6 +2259,158 @@ mod tests {
             "lollipops must not fold: {} heads",
             lollipops.matches("<circle").count()
         );
+    }
+
+    /// `count` variants evenly along a hundred kilobases, each with what
+    /// `value` gives it, in two categories turn about.
+    fn spread(count: u64, value: Option<f64>) -> Vec<Variant> {
+        (0..count)
+            .map(|at| {
+                let variant = Variant::new(at * 100_000 / count).category(if at % 4 == 0 {
+                    "deletion"
+                } else {
+                    "substitution"
+                });
+                match value {
+                    Some(value) => variant.value(value),
+                    None => variant,
+                }
+            })
+            .collect()
+    }
+
+    fn drawn(region: &str, track: VariantTrack) -> (String, Vec<String>, Vec<String>) {
+        let figure = Figure::new(Region::parse(region).unwrap())
+            .show_region_label(false)
+            .push(track);
+        (figure.to_svg(), figure.footnotes(), figure.notes())
+    }
+
+    /// The number each bar's tooltip opens with, `14 variants, 1-20,000`.
+    fn counted(svg: &str) -> Vec<usize> {
+        svg.split("<title>")
+            .skip(1)
+            .filter_map(|rest| {
+                let (number, after) = rest.split_once(' ')?;
+                after.starts_with("variant").then(|| number.parse().ok())?
+            })
+            .collect()
+    }
+
+    /// Two thousand heads in one row are a solid bar of ink that says nothing
+    /// of where the variants are, so past a row of them they are counted, and
+    /// the figure says in what windows.
+    #[test]
+    fn more_heads_than_a_row_holds_are_counted() {
+        let (svg, foot, notes) = drawn("chr1:1-100000", VariantTrack::new(spread(2_000, None)));
+        let bars = counted(&svg);
+        assert_eq!(bars.iter().sum::<usize>(), 2_000, "a variant in no bar");
+        assert!(bars.len() > 40, "{} bars", bars.len());
+        let most = bars.iter().max().unwrap();
+        assert_eq!(
+            foot,
+            [format!(
+                "2,000 variants counted in windows of 500 bases; the tallest bar holds {most}"
+            )]
+        );
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        // The heads are gone and the key is swatches, so nothing is a circle.
+        assert!(!svg.contains("<circle"), "{svg}");
+        assert!(groups_balance(&svg));
+
+        // Close enough for the heads, the same track is lollipops, and says
+        // nothing of windows.
+        let (svg, foot, notes) = drawn("chr1:1-2000", VariantTrack::new(spread(2_000, None)));
+        assert!(svg.contains("<title>variant, 1,"), "{svg}");
+        assert!(foot.is_empty() && notes.is_empty(), "{foot:?} {notes:?}");
+    }
+
+    /// A bar is as tall as its count, the categories in it stacked, and the
+    /// place the note says is close enough is.
+    #[test]
+    fn a_bar_is_its_count_and_the_note_names_a_span_that_fits() {
+        let mut variants = vec![Variant::new(10).category("deletion"); 30];
+        variants.extend(vec![Variant::new(20).category("substitution"); 10]);
+        variants.extend(vec![Variant::new(50_010).category("substitution"); 20]);
+        let track = VariantTrack::new(variants).style(VariantStyle::Count);
+        let (svg, foot, _) = drawn("chr1:1-100000", track);
+        assert_eq!(counted(&svg), [40, 20]);
+        assert!(
+            svg.contains("40 variants, 1-500, 30 deletion, 10 substitution"),
+            "{svg}"
+        );
+        assert_eq!(foot.len(), 1);
+        let heights: Vec<f64> = svg
+            .split("<title>")
+            .skip(1)
+            .filter(|rest| rest.contains(" variants, "))
+            .map(|bar| {
+                bar.split("</g>")
+                    .next()
+                    .unwrap()
+                    .split(" height=\"")
+                    .skip(1)
+                    .map(|rest| rest.split('"').next().unwrap().parse::<f64>().unwrap())
+                    .sum()
+            })
+            .collect();
+        assert!((heights[0] - 2.0 * heights[1]).abs() < 0.01, "{heights:?}");
+
+        let (_, _, notes) = drawn("chr1:1-100000", VariantTrack::new(spread(2_000, None)));
+        let span: u64 = notes[0]
+            .split("about ")
+            .nth(1)
+            .and_then(|rest| rest.split(" bases").next())
+            .unwrap()
+            .replace(',', "")
+            .parse()
+            .unwrap();
+        let (svg, ..) = drawn(
+            &format!("chr1:1-{span}"),
+            VariantTrack::new(spread(2_000, None)),
+        );
+        assert!(
+            svg.contains("<title>variant, "),
+            "{span} bases are still counted"
+        );
+    }
+
+    /// Values too many for stems keep their heights as points, one each, and
+    /// a style asked for is drawn however many there are.
+    #[test]
+    fn values_too_many_for_stems_are_points_and_a_style_asked_for_is_kept() {
+        let track = || VariantTrack::new(spread(400, Some(0.5))).show_legend(false);
+        let stems = |svg: &str| svg.matches("stroke-width=\"1.2\"").count();
+        let (svg, foot, notes) = drawn("chr1:1-100000", track());
+        assert_eq!(stems(&svg), 0);
+        assert_eq!(svg.matches("<title>variant, ").count(), 400);
+        assert!(foot.is_empty(), "{foot:?}");
+        assert_eq!(notes.len(), 1);
+
+        // Past what the band holds of points they are counted, and the axis
+        // is no longer what the values were of.
+        let crowd = |many| {
+            VariantTrack::new(spread(many, Some(0.5)))
+                .label("calls")
+                .axis_title("AF")
+        };
+        let (svg, foot, notes) = drawn("chr1:1-100000", crowd(8_000));
+        assert_eq!(counted(&svg).iter().sum::<usize>(), 8_000);
+        assert!(!svg.contains(">AF</text>"), "{svg}");
+        assert_eq!(foot.len(), 1);
+        assert!(notes[0].contains("their values are left out"), "{notes:?}");
+        let (svg, foot, _) = drawn("chr1:1-100000", crowd(1_000));
+        assert!(svg.contains(">AF</text>") && foot.is_empty(), "{foot:?}");
+        let (svg, ..) = drawn("chr1:1-100000", crowd(8_000).style(VariantStyle::Point));
+        assert!(svg.contains(">AF</text>"), "{svg}");
+
+        let (svg, _, notes) = drawn("chr1:1-100000", track().style(VariantStyle::Lollipop));
+        assert_eq!(stems(&svg), 400);
+        assert!(notes.is_empty(), "{notes:?}");
+
+        let (svg, _, notes) = drawn("chr1:1-100000", track().style(VariantStyle::Count));
+        assert_eq!(counted(&svg).iter().sum::<usize>(), 400);
+        assert!(notes.is_empty(), "{notes:?}");
     }
 
     #[test]

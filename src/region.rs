@@ -123,8 +123,10 @@ impl Region {
         if seq.is_empty() {
             return Err(invalid("sequence name is empty"));
         }
+        // `100..200` is how a GenBank record and several browsers write a span.
         let (start, end) = span
-            .split_once('-')
+            .split_once("..")
+            .or_else(|| span.split_once('-'))
             .ok_or_else(|| invalid("expected start-end after the colon"))?;
 
         let number = |raw: &str| -> Result<u64, Error> {
@@ -298,6 +300,21 @@ mod tests {
             "chr1:2k-1k",
             "chr1:+1k-2k",
         ] {
+            assert!(Region::parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn parse_reads_a_span_written_with_two_points() {
+        for written in ["chr1:1,000..2,000", "chr1:1k..2k", "chr1:1000 .. 2000"] {
+            let region = Region::parse(written).unwrap();
+            assert_eq!(
+                region,
+                Region::parse("chr1:1000-2000").unwrap(),
+                "{written}"
+            );
+        }
+        for wrong in ["chr1:..20", "chr1:10..", "chr1:1..2..3", "chr1:1...20"] {
             assert!(Region::parse(wrong).is_err(), "{wrong}");
         }
     }

@@ -777,6 +777,20 @@ fn in_place(shell: Shell, command: &str, flag: Option<&str>) -> String {
     }
 }
 
+impl BuildError {
+    /// The flag whose file held nothing in the place, for the errors that say
+    /// so: the track's own, or the one that names a second file of it.
+    fn track(&self) -> Option<&'static str> {
+        match self {
+            BuildError::Empty { track, .. }
+            | BuildError::Absent { track, .. }
+            | BuildError::Elsewhere { track, .. }
+            | BuildError::Unmarked { track, .. } => Some(track),
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -1421,7 +1435,7 @@ pub fn build_sheet(
     let consequences = RefCell::new(Consequences::default());
     let (legend, names, figures, letters, empty, held) = loop {
         // The panels nothing was drawn in, and the sequences of the others.
-        let mut empty: Vec<Bare> = Vec::new();
+        let mut empty: Vec<Lacking> = Vec::new();
         let mut held: Vec<String> = Vec::new();
         let mut legend = crate::track::legend::Legend::new();
         let mut names = Vec::with_capacity(places.len());
@@ -1460,10 +1474,10 @@ pub fn build_sheet(
             letters = letters.max(panel.letters);
             gather(&mut legend, &panel.built.legend);
             figures.push(panel.built.figure);
-            match panel.bare {
-                Some(bare) => empty.push(bare),
-                None => held.push(panel.sequence),
+            if panel.lacking.iter().all(|lacking| !lacking.bare) {
+                held.push(panel.sequence);
             }
+            empty.extend(panel.lacking);
         }
         if !consequences.borrow_mut().settle() {
             break (legend, names, figures, letters, empty, held);
@@ -1478,16 +1492,42 @@ pub fn build_sheet(
     // sequence, and a name written wrong where none does: `chrX` against files
     // on `NC_000962.3` said there were no features and no calls there.
     let whole = held.is_empty();
-    for bare in empty {
-        let sequence = bare.region.seq();
-        let known = !whole
-            && (bare.gene
-                || held.iter().any(|held| held == sequence)
-                || on_file(sequence, invocation, &mut kept));
-        if !known {
-            let spec = &invocation.tracks[bare.track];
-            return Err(explained(bare.error, spec, Some(&bare.region), &mut kept));
+    // And a track with nothing in one place is a finding where its own file
+    // knows the sequence. Asked of every file but its own, calls on `1` under
+    // reads on `chr1` were `no variants here` in every panel, over genes the
+    // file held calls in. One that drew something in another panel names its
+    // sequences as the figure does, and is not read again to be asked.
+    let drew = |track: usize| {
+        empty
+            .iter()
+            .filter(|lacking| lacking.track == track)
+            .count()
+            < places.len()
+    };
+    let spoke: Vec<bool> = (0..invocation.tracks.len()).map(drew).collect();
+    let mut heard: Vec<(usize, String)> = Vec::new();
+    for lacking in empty {
+        let sequence = lacking.region.seq();
+        let spec = &invocation.tracks[lacking.track];
+        let known = !lacking.bare
+            || !whole
+                && (lacking.gene
+                    || held.iter().any(|held| held == sequence)
+                    || on_file(sequence, invocation, &mut kept));
+        let asked = (lacking.track, sequence.to_string());
+        let spoken = known
+            && (spoke[lacking.track]
+                || heard.contains(&asked)
+                || speaks_of(spec, sequence, &held, invocation, &mut kept));
+        if !spoken {
+            return Err(explained(
+                lacking.error,
+                spec,
+                Some(&lacking.region),
+                &mut kept,
+            ));
         }
+        heard.push(asked);
     }
     settle_shades(invocation, &shading.fates, &mut kept)?;
     note_letters(&mut kept, letters);
@@ -1630,6 +1670,106 @@ const ARCS: usize = 1_000;
 
 /// The whitespace round a circle, which `--width` takes off its side.
 const CIRCLE_MARGIN: f64 = 14.0;
+
+/// The height, in pixels, the rows of a tree are fitted into where they would
+/// run past it: a page, at the width a figure is drawn at.
+const PAGE: f64 = 1_300.0;
+
+/// The same for a row a sample under a genome, which shares its page with the
+/// tracks over it.
+const HALF_PAGE: f64 = 700.0;
+
+/// How tall a tree draws the row of a tip.
+const TIP_ROW: f64 = 15.0;
+
+/// The same for two trees drawn facing each other.
+const FACED_ROW: f64 = 16.0;
+
+/// The shortest row whose name can be read.
+const LEGIBLE: f64 = 7.0;
+
+/// The shortest row a mark's shape can be told in.
+const SHAPED: f64 = 7.0;
+
+/// The most rows a cohort is drawn with, a pixel each, before the rest are
+/// counted under it.
+const MOST_ROWS: usize = 1_200;
+
+/// How tall each of `rows` rows is so that they fit in `room`, and whether
+/// their names are written: as tall as `natural` where they fit already, as
+/// short as a name can be read at while that is enough, and past that as short
+/// as it takes, without the names.
+fn fitted(rows: usize, natural: f64, room: f64, names: bool) -> (f64, bool) {
+    let each = room / rows.max(1) as f64;
+    if each >= natural {
+        (natural, names)
+    } else if names && each >= LEGIBLE {
+        (each, true)
+    } else {
+        (each.clamp(1.0, natural), false)
+    }
+}
+
+/// How the rows of a cohort are drawn where nobody said: every sample, in
+/// rows short enough to fit. Forty were drawn and the rest counted, which of
+/// a cohort of two hundred drew the first fifth in the order of the file, as
+/// if it were the cohort.
+struct Cohort {
+    /// The height of a row and the gap under it.
+    row: f64,
+    gap: f64,
+    names: bool,
+    cap: Option<usize>,
+}
+
+impl Cohort {
+    /// The rows of `spec`, `rows` of them, of a track whose own are `row`
+    /// high and `gap` apart; what the command line asked for is left to it.
+    fn new(spec: &TrackSpec, rows: usize, row: f64, gap: f64, files: &mut dyn Files) -> Self {
+        let mut cohort = Cohort {
+            row: spec.row_height.unwrap_or(row),
+            gap,
+            names: !spec.no_names,
+            cap: spec.max_rows.map_or(Some(MOST_ROWS), |cap| cap.rows()),
+        };
+        if spec.row_height.is_some() || spec.max_rows.is_some() {
+            return cohort;
+        }
+        let (each, names) = fitted(rows, row + gap, HALF_PAGE, cohort.names);
+        if each < row + gap {
+            // A gap of two pixels in a row of four is half of the figure.
+            cohort.gap = match each {
+                each if each >= LEGIBLE => gap,
+                each if each >= 4.0 => gap.min(0.5),
+                _ => 0.0,
+            };
+            cohort.row = each - cohort.gap;
+        }
+        if cohort.names && !names {
+            let what = if spec.kind == Kind::Msa {
+                "sequences"
+            } else {
+                "samples"
+            };
+            files.note(&unnamed(spec, rows, what, row));
+        }
+        cohort.names = names;
+        cohort
+    }
+}
+
+/// Says that rows are too short for their names, and what writes them.
+fn unnamed(spec: &TrackSpec, rows: usize, what: &str, natural: f64) -> String {
+    format!(
+        "--{}: {} {what} are too many to name on a page, so their rows are drawn without; \
+         --row-height {natural} names each",
+        spec.kind.flag(),
+        crate::track::axis::group_thousands(rows as u64),
+    )
+}
+
+/// How much radius a ring of variants takes where it counts them.
+const COUNTED_RING: f64 = 26.0;
 
 /// The most named features a ring writes the names of. Past this a ring of
 /// annotation drawn with names is a wheel of unreadable text, which is why
@@ -2170,16 +2310,35 @@ fn ring_of(
                 .iter()
                 .map(|variant| (variant.pos, slot(variant.category.as_ref())))
                 .collect();
+            let mut ring = crate::MarkerRing::categorised(marks);
+            let counted = ring.counted(region.len());
             // In one colour a tick on a ring has no shape left to say its
             // consequence by, so no consequence is keyed.
             if spec.color.is_none() {
                 for (index, category) in ranked.iter().enumerate() {
-                    legend = legend.line(category.clone(), theme.color(index));
+                    let color = theme.color(index);
+                    legend = match counted {
+                        Some(_) => legend.key(category.clone(), color),
+                        None => legend.line(category.clone(), color),
+                    };
                 }
             }
-            let mut ring = crate::MarkerRing::categorised(marks);
             if let Some(color) = &spec.color {
                 ring = ring.colors(vec![color.clone()]);
+            }
+            // Ticks need no height to be told apart and bars do, and a bar is
+            // read off what the key says the tallest holds.
+            if let Some(counted) = counted {
+                let group = crate::track::axis::group_thousands;
+                let (window, most) = (group(counted.window), counted.most());
+                notes.push(format!(
+                    "{} variants are too many for a tick each round the circle, so bars count \
+                     them in windows of {window} bases",
+                    group(variants.len() as u64),
+                ));
+                ring = ring.thickness(COUNTED_RING);
+                let name = label.as_deref().unwrap_or("variants");
+                label = Some(format!("{name} per {window} bases, at most {most}"));
             }
             if let Some(height) = spec.height {
                 ring = ring.thickness(height);
@@ -2296,26 +2455,31 @@ struct One {
     letters: Option<u64>,
     /// The sequence it is drawn over.
     sequence: String,
-    /// Where none of its tracks had anything in its place.
-    bare: Option<Bare>,
+    /// The tracks with nothing in its place, for a sheet to settle. A figure
+    /// of one place has settled its own, and gives none.
+    lacking: Vec<Lacking>,
 }
 
-/// A panel nothing was drawn in.
-struct Bare {
+/// A track with nothing in the place it was drawn over.
+struct Lacking {
     region: Region,
     /// Whether a gene of an annotation placed it, which names its sequence.
     gene: bool,
-    /// The first of its tracks with nothing there, by its place in the command
-    /// line, and what a figure of this place alone is refused with.
+    /// Whether no track of the place had anything in it.
+    bare: bool,
+    /// The track, by its place in the command line, and what the figure is
+    /// refused with where nothing there is not a finding.
     track: usize,
     error: BuildError,
 }
 
 /// The same, for a panel of a sheet of several places where `sheet` is
-/// given: a track with nothing in the place is drawn as a band that says so
-/// rather than refusing the figure, and what became of each shade is put in
-/// `sheet` for the sheet to settle once every panel has had it, beside where
-/// each gene to shade is, which the first panel looks up for them all.
+/// given. A track with nothing in the place is drawn as a band that says so,
+/// in a figure of one place as in a panel of several, where another track has
+/// something there and [`speaks_of`] says its file knows the sequence. A
+/// figure of one place settles that here, and a sheet once every panel is
+/// drawn, as it does what became of each shade, which is put in `sheet` beside
+/// where each gene to shade is, looked up by the first panel for them all.
 fn build_one(
     invocation: &Invocation,
     files: &mut dyn Files,
@@ -2325,7 +2489,7 @@ fn build_one(
     sheet: Option<&mut Shading>,
     consequences: Option<&RefCell<Consequences>>,
 ) -> Result<One, BuildError> {
-    let tolerant = sheet.is_some();
+    let alone = sheet.is_none();
     let mut kept = KeptStdin { files, stdin: None };
     let files: &mut dyn Files = &mut kept;
     if invocation.genome_wide() && window.is_none() {
@@ -2333,7 +2497,7 @@ fn build_one(
             built,
             letters: None,
             sequence: String::new(),
-            bare: None,
+            lacking: Vec::new(),
         });
     }
     // A figure of phylogenies and variable-site panels names no region, and
@@ -2479,10 +2643,10 @@ fn build_one(
             )
         })
     });
-    // Whether any track read over the place had something in it, and the first
+    // Whether any track read over the place had something in it, and those
     // that had not.
     let mut drew = false;
-    let mut lacking = None;
+    let mut lacking: Vec<(usize, BuildError)> = Vec::new();
     for (index, spec) in invocation.tracks.iter().enumerate() {
         // The ruler is the one track that reads nothing, and the one the plot
         // has to be told about so it does not append a second.
@@ -2563,9 +2727,11 @@ fn build_one(
                 }
                 match (again, error) {
                     (Some(built), _) => built,
-                    // One place of several with nothing on it is a finding,
-                    // a gene with no calls, and refused it took every other
-                    // panel of the figure with it.
+                    // A place with nothing on it is a finding, a gene with no
+                    // calls, and refused it took the reads and the genes of
+                    // the figure with it. A second file of the track with
+                    // nothing in it is not, in a figure of one place: the scan
+                    // is there, and its table of linkage is the wrong one.
                     (None, error) => {
                         let said = match &error {
                             BuildError::Empty { wanted, .. }
@@ -2578,7 +2744,8 @@ fn build_one(
                             }
                             _ => None,
                         };
-                        let Some(said) = said.filter(|_| tolerant) else {
+                        let own = !alone || error.track() == Some(spec.kind.flag());
+                        let Some(said) = said.filter(|_| own) else {
                             return Err(explained(error, spec, known, files));
                         };
                         lacks = Some(error);
@@ -2591,11 +2758,24 @@ fn build_one(
             }
         };
         match lacks {
-            Some(error) => lacking = lacking.or(Some((index, error))),
+            Some(error) => lacking.push((index, error)),
             // A tree is drawn whatever the place, so it says nothing of it.
             None => drew |= !spec.kind.takes_no_place(),
         }
         plot = plot.add_boxed(built);
+    }
+    if alone {
+        for (index, error) in lacking.drain(..) {
+            let spec = &invocation.tracks[index];
+            let finding = drew && speaks_of(spec, region.seq(), &[], invocation, files);
+            let error = explained(error, spec, known, files);
+            if !finding {
+                return Err(error);
+            }
+            // Said here with where the rows of the file are, which the band
+            // has no room for and which tells a place written wrong.
+            files.note(&error.to_string());
+        }
     }
     // After the ruler, which closing the plot puts in, so the key is not taken
     // for a track measured against it.
@@ -2655,13 +2835,9 @@ fn build_one(
     gather(&mut legend, &key);
     // What a track left off the page at this zoom, as bases of a read too
     // narrow for their letters, said to the person drawing it and not drawn
-    // into the figure, which goes into the paper as it is.
-    for note in figure.notes() {
-        files.note(&note);
-    }
-    // And what the figure writes under a track, which goes into the paper
-    // with it, said here as well.
-    for note in figure.footnotes() {
+    // into the figure, which goes into the paper as it is, and what a track
+    // with nothing of the kind to say writes under its band, which does.
+    for note in figure.said() {
         files.note(&note);
     }
     // And where a read is drawn whole with bases too narrow for their
@@ -2697,17 +2873,21 @@ fn build_one(
         },
         letters,
         sequence: region.seq().to_string(),
-        bare: lacking.filter(|_| !drew).map(|(track, error)| Bare {
-            region: region.clone(),
-            gene: gene.is_some(),
-            track,
-            error,
-        }),
+        lacking: lacking
+            .into_iter()
+            .map(|(track, error)| Lacking {
+                region: region.clone(),
+                gene: gene.is_some(),
+                bare: !drew,
+                track,
+                error,
+            })
+            .collect(),
     })
 }
 
-/// A track of one place of several that has nothing there: the band it would
-/// have been, under the label it would have had, saying so.
+/// A track that has nothing in the place: the band it would have been, under
+/// the label it would have had, saying so.
 struct Nothing {
     label: Option<String>,
     said: String,
@@ -4170,6 +4350,87 @@ fn on_file(sequence: &str, invocation: &Invocation, files: &mut dyn Files) -> bo
         .is_ok_and(|placed| placed.gene.is_none())
 }
 
+/// Whether nothing in a window on `sequence` is a finding for the track,
+/// which it is where the track's own file knows the sequence: by a length it
+/// states or a row on it, by naming another sequence of the figure, one of
+/// `others`, or by naming its sequences the way the figure does, as peaks on
+/// `chr2` and `chr3` say there are none on `chr1`. Calls on `1` say nothing
+/// of `chr1`, nor calls on another genome of this one.
+fn speaks_of(
+    spec: &TrackSpec,
+    sequence: &str,
+    others: &[String],
+    invocation: &Invocation,
+    files: &mut dyn Files,
+) -> bool {
+    let mut own = invocation.clone();
+    own.tracks = vec![TrackSpec {
+        second: None,
+        ..spec.clone()
+    }];
+    // The names first, which an index gives without its file being read.
+    let held: Vec<(String, usize)> = sequences_of(spec, files)
+        .into_iter()
+        .map(|name| (renamed(invocation, name), 0))
+        .collect();
+    let named = |wanted: &str| held.iter().any(|(name, _)| name == wanted);
+    if named(sequence) || others.iter().any(|other| named(other)) {
+        return true;
+    }
+    if on_file(sequence, &own, files) || others.iter().any(|other| on_file(other, &own, files)) {
+        return true;
+    }
+    held.iter().any(|(name, _)| named_alike(name, sequence))
+        && rename_for(&held, sequence, false).is_none()
+}
+
+/// The sequences a track's own file names, in its header, its index or its
+/// rows. None for a file that cannot be read again, as a pipe cannot.
+fn sequences_of(spec: &TrackSpec, files: &mut dyn Files) -> Vec<String> {
+    let Some(source @ Source::Path(_)) = spec.source.as_ref() else {
+        return Vec::new();
+    };
+    if let Ok(Some(held)) = files.sequences(source) {
+        return held.into_iter().map(|(name, _)| name).collect();
+    }
+    let counted = bcf_rows(files, source).or_else(|| {
+        through_index(spec.kind)
+            .then(|| indexed(files, source).ok())
+            .flatten()
+            .and_then(|found| found.counted())
+    });
+    let rows = counted.unwrap_or_else(|| {
+        files
+            .text(source)
+            .map(|text| rows_on(spec.kind, &text))
+            .unwrap_or_default()
+    });
+    rows.into_iter().map(|(name, _)| name).collect()
+}
+
+/// Whether two sequences are named the way one genome names its own:
+/// chromosomes by number, both with a `chr` or both without, or one word and
+/// a number, as `contig_3` and `contig_12`. Not two accessions, `NC_000962.3`
+/// and `NC_000913.3`, which are as likely two genomes, or two versions of one.
+fn named_alike(one: &str, other: &str) -> bool {
+    let prefixed = |name: &str| name.to_ascii_lowercase().starts_with("chr");
+    if numbered(one) || numbered(other) {
+        return numbered(one) && numbered(other) && prefixed(one) == prefixed(other);
+    }
+    let accession = |name: &str| {
+        name.rsplit_once('.').is_some_and(|(stem, version)| {
+            let digits = stem.trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '_');
+            !version.is_empty()
+                && version.chars().all(|c| c.is_ascii_digit())
+                && !digits.is_empty()
+                && digits.chars().all(|c| c.is_ascii_digit())
+        })
+    };
+    let word = |name: &str| name.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
+    let (a, b) = (word(one), word(other));
+    a > 0 && one.get(..a) == other.get(..b) && !accession(one) && !accession(other)
+}
+
 /// What [`survey`] reads a figure's files for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asked {
@@ -5225,7 +5486,7 @@ fn nowhere(
 
 /// The three of `names` nearest `name`: within two edits, or the same
 /// letters in another case, closest first.
-fn near_names(names: &[String], name: &str) -> Vec<String> {
+pub(crate) fn near_names(names: &[String], name: &str) -> Vec<String> {
     let mut near: Vec<(usize, &String)> = names
         .iter()
         .filter_map(|candidate| {
@@ -5399,6 +5660,7 @@ fn strip(
     sheet: Option<&(read::sheet::Sheet, String)>,
     rows: &[String],
     colors: &[(String, Vec<(String, String)>)],
+    theme: &Theme,
 ) -> Result<Option<Traits>, BuildError> {
     let Some((held, path)) = sheet else {
         return Ok(None);
@@ -5442,7 +5704,16 @@ fn strip(
         Traits::from_sheet(held).strips(wanted),
         |traits, (key, chosen)| traits.colors(key, chosen.iter().cloned()),
     );
-    Ok(Some(traits))
+    // As short as the rows of a cohort are fitted to, for a tree as well, so
+    // that a lineage is one colour beside the tree and beside its calls.
+    let drawn = spec.max_rows.and_then(|cap| cap.rows());
+    let drawn = drawn.map_or(rows.len(), |cap| cap.min(rows.len()));
+    let each = spec.row_height.unwrap_or(HALF_PAGE / drawn.max(1) as f64);
+    Ok(Some(if each < SHAPED {
+        traits.shaded(theme)
+    } else {
+        traits
+    }))
 }
 
 /// Refuses a `--colors` that would paint nothing: a column no `--traits`
@@ -8410,7 +8681,69 @@ fn rows_on(kind: Kind, text: &str) -> Vec<(String, usize)> {
     if kind == Kind::Manhattan {
         return read::point::association_sequences(text);
     }
+    if names_positions_alone(kind, text) {
+        return Vec::new();
+    }
     sequence_column(kind).map_or_else(Vec::new, |column| sequences_named(text, column))
+}
+
+/// Whether a table keeps positions in the column others of its kind keep the
+/// sequence in: pairs under `pos1` and `pos2`, and a genetic map of one
+/// chromosome that leaves the chromosome out.
+fn names_positions_alone(kind: Kind, text: &str) -> bool {
+    match kind {
+        Kind::Pairs => !read::pairs::names_a_sequence(text),
+        Kind::Recombination => !read::recombination::names_a_sequence(text),
+        _ => false,
+    }
+}
+
+/// The sequences a track's file has rows on, each once and in the order the
+/// file first names them, with how long each is: what the header says, or as
+/// far as the rows reach. A file of no rows has the ones its header names.
+pub(crate) fn sequences_in(kind: Kind, text: &str) -> Vec<(String, u64)> {
+    if matches!(kind, Kind::Synteny | Kind::Dotplot) {
+        return paf_query_lengths(text);
+    }
+    let stated = sequence_lengths(text);
+    let mut found: Vec<(String, u64)> = Vec::new();
+    if kind == Kind::Manhattan {
+        found = read::point::association_reaches(text);
+    } else if let Some(column) =
+        sequence_column(kind).filter(|_| !names_positions_alone(kind, text))
+    {
+        let mut held = std::collections::BTreeMap::<String, usize>::new();
+        for (_, line) in read::lines(text) {
+            let cols = read::columns(line);
+            let start = column.position.iter().find_map(|at| {
+                let start = cols.get(*at)?.trim().parse::<u64>().ok()?;
+                Some((*at, start))
+            });
+            // SAM writes a read that aligned nowhere as one on `*`.
+            let name = cols.get(column.name).map_or("", |name| name.trim());
+            let (Some((at, start)), true) = (start, cols.len() >= column.width && name != "*")
+            else {
+                continue;
+            };
+            let end = row_end(kind, &cols, at).map_or(start, |end| end.max(start));
+            match held.get(name) {
+                Some(&seen) => found[seen].1 = found[seen].1.max(end),
+                None => {
+                    held.insert(name.to_string(), found.len());
+                    found.push((name.to_string(), end));
+                }
+            }
+        }
+    }
+    if found.is_empty() {
+        return stated;
+    }
+    for (name, length) in stated {
+        if let Some(held) = found.iter_mut().find(|(seen, _)| *seen == name) {
+            held.1 = held.1.max(length);
+        }
+    }
+    found
 }
 
 /// Where a file's rows lie, as a refusal says it after the sequence they are
@@ -8651,7 +8984,7 @@ fn listed_as(held: &[(String, usize)], things: &str) -> String {
 }
 
 /// [`listed`], for names with no count of their own.
-fn listed_names(names: &[String]) -> String {
+pub(crate) fn listed_names(names: &[String]) -> String {
     let held: Vec<(String, usize)> = names.iter().map(|name| (name.clone(), 0)).collect();
     listed(&held)
 }
@@ -9047,6 +9380,9 @@ fn built(
             if let Some(px) = spec.row_height {
                 track = track.row_height(px);
             }
+            if let Some(cap) = spec.max_rows {
+                track = track.max_rows(cap.rows());
+            }
             if spec.no_names {
                 track = track.show_names(false);
             }
@@ -9086,12 +9422,12 @@ fn built(
             };
             // In one colour a consequence is told by its shape alone, and the
             // shapes come round again: a fifth consequence was drawn and keyed
-            // as the first, and the figure said the two were one. Ticks have
-            // no shape, and key none.
+            // as the first, and the figure said the two were one. Ticks and
+            // bars have no shape, and key none.
             if let Some(color) = spec
                 .color
                 .as_ref()
-                .filter(|_| spec.style != Some(Style::Tick))
+                .filter(|_| !matches!(spec.style, Some(Style::Tick | Style::Count)))
             {
                 let mut shapes = Vec::new();
                 for slot in 0..ranked.len() {
@@ -9189,17 +9525,13 @@ fn built(
                 return Err(empty("genotypes"));
             }
             let names = found.samples.clone();
-            let mut track = GenotypeTrack::new(found.samples, found.sites);
-            if let Some(px) = spec.row_height {
-                track = track.row_height(px);
-            }
-            if let Some(cap) = spec.max_rows {
-                track = track.max_rows(cap.rows());
-            }
-            if spec.no_names {
-                track = track.show_names(false);
-            }
-            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors)? {
+            let cohort = Cohort::new(spec, names.len(), 11.0, 1.0, files);
+            let mut track = GenotypeTrack::new(found.samples, found.sites)
+                .row_height(cohort.row)
+                .row_gap(cohort.gap)
+                .max_rows(cohort.cap)
+                .show_names(cohort.names);
+            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors, theme)? {
                 gather(legend, &traits.legend(theme));
                 track = track.traits(traits);
             }
@@ -9345,7 +9677,7 @@ fn built(
             let leaves = tree.leaf_names();
             // Joined onto the tips by `TreeTrack::traits`, as a library caller
             // joins one, once the track is made.
-            let held = strip(spec, sheet.as_ref(), &leaves, context.colors)?;
+            let held = strip(spec, sheet.as_ref(), &leaves, context.colors, theme)?;
 
             // Mutations are branch data the file keeps under a key, and
             // asking who carries one is a question about the shape of the tree.
@@ -9395,6 +9727,7 @@ fn built(
                 }
             }
 
+            let tips = tree.leaf_count();
             let mut track = TreeTrack::new(tree);
             // Named before anything else is asked of the track, so a name that
             // is not in the file stops the figure rather than quietly drawing
@@ -9535,8 +9868,18 @@ fn built(
             if let Some(cap) = spec.max_rows {
                 track = track.max_rows(cap.rows());
             }
+            // A tree on a circle has a size of its own, and one folded to so
+            // many rows has been fitted already.
+            let stacked = spec.projection.is_none()
+                || spec.projection == Some(crate::TreeProjection::Rectangular);
             if let Some(px) = spec.row_height {
                 track = track.row_height(px);
+            } else if stacked && spec.max_rows.is_none() {
+                let (each, named) = fitted(tips, TIP_ROW, PAGE, true);
+                track = track.row_height(each).show_tips(named);
+                if !named {
+                    files.note(&unnamed(spec, tips, "tips", TIP_ROW));
+                }
             }
             gather(legend, &track.legend(theme));
             // What the tree was asked for and does not draw is said under
@@ -9560,6 +9903,7 @@ fn built(
             let (other, right_path) = fetch("against", source, files)?;
             let left = read_tree("--tanglegram", &path, &text, parsed, files)?;
             let right = read_tree("--against", &right_path, &other, parsed, files)?;
+            let tips = left.leaf_count().max(right.leaf_count());
             // Named, because two phylogenies side by side with nothing over
             // them do not say which is which, and which is which is the whole
             // of what a tanglegram is read for.
@@ -9567,6 +9911,12 @@ fn built(
                 TanglegramTrack::new(left, right).names(shortened(&path), shortened(&right_path));
             if let Some(px) = spec.row_height {
                 track = track.row_height(px);
+            } else {
+                let (each, named) = fitted(tips, FACED_ROW, PAGE, true);
+                track = track.row_height(each).show_tips(named);
+                if !named {
+                    files.note(&unnamed(spec, tips, "tips", FACED_ROW));
+                }
             }
             Box::new(named(track, label, TanglegramTrack::label))
         }
@@ -9779,7 +10129,7 @@ fn built(
             if spec.no_names {
                 track = track.show_names(false);
             }
-            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors)? {
+            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors, theme)? {
                 gather(legend, &traits.legend(theme));
                 track = track.traits(traits);
             }
@@ -9856,7 +10206,7 @@ fn built(
             if spec.no_names {
                 track = track.show_names(false);
             }
-            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors)? {
+            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors, theme)? {
                 gather(legend, &traits.legend(theme));
                 track = track.traits(traits);
             }
@@ -9944,7 +10294,7 @@ fn built(
             if spec.no_names {
                 track = track.show_names(false);
             }
-            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors)? {
+            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors, theme)? {
                 gather(legend, &traits.legend(theme));
                 track = track.traits(traits);
             }
@@ -10030,16 +10380,13 @@ fn built(
             if let Some(display) = spec.style.and_then(Style::msa) {
                 track = track.display(display);
             }
-            if let Some(px) = spec.row_height {
-                track = track.row_height(px);
-            }
-            if let Some(cap) = spec.max_rows {
-                track = track.max_rows(cap.rows());
-            }
-            if spec.no_names {
-                track = track.show_names(false);
-            }
-            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors)? {
+            let cohort = Cohort::new(spec, names.len(), 12.0, 1.0, files);
+            track = track
+                .row_height(cohort.row)
+                .row_gap(cohort.gap)
+                .max_rows(cohort.cap)
+                .show_names(cohort.names);
+            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors, theme)? {
                 gather(legend, &traits.legend(theme));
                 track = track.traits(traits);
             }
@@ -10056,16 +10403,13 @@ fn built(
             if spec.no_counts {
                 track = track.show_counts(false);
             }
-            if let Some(px) = spec.row_height {
-                track = track.row_height(px);
-            }
-            if let Some(cap) = spec.max_rows {
-                track = track.max_rows(cap.rows());
-            }
-            if spec.no_names {
-                track = track.show_names(false);
-            }
-            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors)? {
+            let cohort = Cohort::new(spec, names.len(), 15.0, 2.0, files);
+            track = track
+                .row_height(cohort.row)
+                .row_gap(cohort.gap)
+                .max_rows(cohort.cap)
+                .show_names(cohort.names);
+            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors, theme)? {
                 gather(legend, &traits.legend(theme));
                 track = track.traits(traits);
             }
@@ -10130,13 +10474,12 @@ fn built(
             if let Some(max) = spec.max {
                 track = track.max(max);
             }
-            if let Some(px) = spec.row_height {
-                track = track.row_height(px);
-            }
-            if spec.no_names {
-                track = track.show_row_names(false);
-            }
-            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors)? {
+            let cohort = Cohort::new(spec, names.len(), 11.0, 1.0, files);
+            track = track
+                .row_height(cohort.row)
+                .row_gap(cohort.gap)
+                .show_row_names(cohort.names);
+            if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors, theme)? {
                 gather(legend, &traits.legend(theme));
                 track = track.traits(traits);
             }
@@ -10648,13 +10991,12 @@ fn heatmap(
     if let Some(max) = spec.max {
         track = track.max(max);
     }
-    if let Some(px) = spec.row_height {
-        track = track.row_height(px);
-    }
-    if spec.no_names {
-        track = track.show_row_names(false);
-    }
-    if let Some(traits) = strip(spec, sheet, &names, colors)? {
+    let cohort = Cohort::new(spec, names.len(), 11.0, 1.0, files);
+    track = track
+        .row_height(cohort.row)
+        .row_gap(cohort.gap)
+        .show_row_names(cohort.names);
+    if let Some(traits) = strip(spec, sheet, &names, colors, theme)? {
         gather(legend, &traits.legend(theme));
         track = track.traits(traits);
     }
@@ -14609,7 +14951,7 @@ chr2\t300\t.\tA\tG\t.\t.\t.
         let held = [("d.bedgraph", "NC_1.3\t0\t10000\t4\n")];
         for word in [
             "NC_1.3:7.5-7.6",
-            "NC_1.3:7610..7630",
+            "NC_1.3:7610...7630",
             "NC_1.3:7610\u{2013}7630",
             "NC_1.3:7,610-7,630:+",
             "NC_1.3:geneA",
@@ -14626,7 +14968,7 @@ chr2\t300\t.\tA\tG\t.\t.\t.
                 )
             );
         }
-        for word in ["chr9:7610..7630", "chr9:7610"] {
+        for word in ["chr9:7610...7630", "chr9:7610"] {
             let said = drawn_from(&format!("{word} d.bedgraph"), &held)
                 .unwrap_err()
                 .to_string();
@@ -16026,7 +16368,8 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
     /// Several places are one panel each, the same tracks over each, the
     /// title over them all and the key once under them. A track with nothing
     /// in one place is a band there that says so, where it refused the whole
-    /// figure; alone, a place with nothing on a track is refused as before.
+    /// figure, and so it is in a figure of that place alone; a figure with
+    /// nothing in any track is refused as before.
     #[test]
     fn several_places_are_panels_of_the_same_tracks() {
         let genome = format!(">chr1\n{}\n", "ACGT".repeat(12_500));
@@ -16051,8 +16394,229 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
         assert!(svg.contains(">rpoB</text>") && svg.contains(">katG</text>"));
         assert_eq!(svg.matches(">no variants here</text>").count(), 1);
         assert_eq!(svg.matches(">T</text>").count(), 1, "the key once: {svg}");
-        let alone = drawn_from("katG genes.gff3 calls.vcf", &held).unwrap_err();
-        assert!(alone.to_string().contains("no variants"), "{alone}");
+        let alone = drawn_from("katG genes.gff3 calls.vcf", &held).unwrap();
+        assert_eq!(alone.matches(">no variants here</text>").count(), 1);
+        let bare = drawn_from("chr1:20,001-21,000 calls.vcf", &held).unwrap_err();
+        assert!(bare.to_string().contains("no variants"), "{bare}");
+    }
+
+    /// A gene with no calls is most genes of most files, and the figure of one
+    /// was refused, its reads and its annotation with it. It is drawn, and the
+    /// band of the calls says there are none, where the file knows the
+    /// sequence: by a row on it, a length in its header, or names of the same
+    /// kind. Where it does not, in one place or in several, the figure is
+    /// refused with what the file does name: calls on `1` were `no variants
+    /// here` over every gene of a figure on `chr1`.
+    /// Rows as tall as a track draws them while they fit, as short as a name
+    /// can be read at next, and without names past that.
+    #[test]
+    fn rows_are_fitted_to_a_page() {
+        assert_eq!(fitted(40, 15.0, 1_300.0, true), (15.0, true));
+        assert_eq!(fitted(130, 15.0, 1_300.0, true), (10.0, true));
+        assert_eq!(fitted(200, 15.0, 1_300.0, true), (6.5, false));
+        assert_eq!(fitted(130, 15.0, 1_300.0, false), (10.0, false));
+        assert_eq!(fitted(100_000, 15.0, 1_300.0, true), (1.0, false));
+        assert_eq!(fitted(0, 15.0, 1_300.0, true), (15.0, true));
+    }
+
+    /// A line a sample, each with the same `cells`.
+    fn rows_of(samples: &[String], cells: &str) -> String {
+        samples
+            .iter()
+            .map(|name| format!("{name}\t{cells}\n"))
+            .collect()
+    }
+
+    /// Two hundred samples are two hundred rows, in a figure no taller than
+    /// a page, and a tree of four hundred tips is one too. Forty of the
+    /// samples were drawn, and the tree was six thousand pixels tall.
+    #[test]
+    fn a_large_cohort_and_a_large_tree_are_drawn_whole() {
+        let samples: Vec<String> = (0..200).map(|at| format!("s{at:03}")).collect();
+        let mut vcf = String::from("##fileformat=VCFv4.2\n");
+        vcf += "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t";
+        vcf += &samples.join("\t");
+        for (at, pos) in [100, 400, 700].into_iter().enumerate() {
+            let calls: Vec<&str> = (0..200)
+                .map(|row| if row % (at + 2) == 0 { "1" } else { "0" })
+                .collect();
+            vcf += &format!("\nchr1\t{pos}\t.\tA\tG\t.\t.\t.\tGT\t{}", calls.join("\t"));
+        }
+        vcf.push('\n');
+        let fasta: String = samples
+            .iter()
+            .enumerate()
+            .map(|(at, name)| format!(">{name}\nACG{}ACGT\n", if at % 3 == 0 { "A" } else { "T" }))
+            .collect();
+        let matrix = format!("sample\t100\t400\n{}", rows_of(&samples, "0.1\t0.9"));
+        let windows = format!(
+            "#chrom\tstart\tend\t{}\nchr1\t0\t500\t{}\n",
+            samples.join("\t"),
+            vec!["3"; 200].join("\t")
+        );
+        let mut tree = String::from("t0:1");
+        for at in 1..400 {
+            tree = format!("({tree},t{at}:1):1");
+        }
+        tree.push(';');
+        let held = [
+            ("cohort.vcf", vcf.as_str()),
+            ("a.fa", fasta.as_str()),
+            ("t.nwk", tree.as_str()),
+            ("m.tsv", matrix.as_str()),
+            ("h.tsv", windows.as_str()),
+        ];
+        let tall = |svg: &str| -> f64 {
+            let size = svg.split("viewBox=\"").nth(1).unwrap();
+            size.split('"')
+                .next()
+                .unwrap()
+                .split(' ')
+                .nth(3)
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        let place = "chr1:1-1,000 --genotypes cohort.vcf";
+        for (line, last) in [
+            (place, "s199"),
+            ("--msa a.fa", "s199"),
+            ("--snps a.fa", "s199"),
+        ] {
+            let svg = drawn_from(line, &held).unwrap();
+            assert!(tall(&svg) < 900.0, "{line}: {}", tall(&svg));
+            assert!(svg.contains(last), "{line}: {last} is not drawn");
+            assert!(
+                !svg.contains("more</text>") && !svg.contains("not shown"),
+                "{line}"
+            );
+            assert!(
+                !svg.contains(">s000</text>"),
+                "{line}: a name in a row of 3 px"
+            );
+            // What the command line says goes over what fits.
+            let svg = drawn_from(&format!("{line} --row-height 11"), &held).unwrap();
+            assert!(svg.contains(&format!(">{last}</text>")), "{line}");
+            assert!(tall(&svg) > 2_200.0, "{line}: {}", tall(&svg));
+            let svg = drawn_from(&format!("{line} --max-rows 30"), &held).unwrap();
+            // A row of an alignment read against its first is 199 of them.
+            let rest = svg.contains(">+170 more</text>")
+                || svg.contains(">+169 more</text>")
+                || svg.contains(">+170 sequences not shown</text>");
+            assert!(rest, "{line}");
+            assert!(svg.contains(">s000</text>"), "{line}");
+        }
+        // Tables of samples have no cap to move, and two trees facing each
+        // other stop at four pixels a row.
+        let sites = ["--matrix m.tsv", "--heatmap h.tsv"];
+        for line in sites {
+            let line = format!("chr1:1-1,000 {line}");
+            let svg = drawn_from(&line, &held).unwrap();
+            assert!(tall(&svg) < 900.0, "{line}: {}", tall(&svg));
+            assert!(
+                svg.contains("s199") && !svg.contains(">s199</text>"),
+                "{line}"
+            );
+            let svg = drawn_from(&format!("{line} --row-height 11"), &held).unwrap();
+            assert!(svg.contains(">s199</text>"), "{line}");
+        }
+        let svg = drawn_from("--tanglegram t.nwk --against t.nwk", &held).unwrap();
+        assert!(tall(&svg) < 1_800.0, "{}", tall(&svg));
+        assert!(!svg.contains(">t0</text>"));
+        let svg = drawn_from("--tree t.nwk", &held).unwrap();
+        assert!(tall(&svg) < 1_400.0, "{}", tall(&svg));
+        assert!(!svg.contains(">t0</text>"));
+        let svg = drawn_from("--tree t.nwk --row-height 15", &held).unwrap();
+        assert!(svg.contains(">t0</text>") && tall(&svg) > 6_000.0);
+        // A circle has a size of its own, and keeps its names.
+        let round = drawn_from("--tree t.nwk --projection circular", &held).unwrap();
+        assert_eq!(tall(&round), {
+            let asked = "--tree t.nwk --projection circular --row-height 15";
+            tall(&drawn_from(asked, &held).unwrap())
+        });
+    }
+
+    #[test]
+    fn nothing_in_a_window_is_said_only_where_the_file_knows_the_sequence() {
+        let calls = |header: &str, sequence: &str| {
+            format!(
+                "##fileformat=VCFv4.2\n{header}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+                 {sequence}\t10500\t.\tA\tG\t.\t.\t.\n"
+            )
+        };
+        let none = "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=50000>\n\
+                    #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+        let own = calls("", "chr1");
+        let headed = calls("##contig=<ID=chr1,length=50000>\n", "plasmid");
+        let next = calls("", "chr2");
+        let number = calls("", "1");
+        let other = calls("", "NC_000913.3");
+        let held = [
+            ("genes.gff3", GENES),
+            ("own.vcf", own.as_str()),
+            ("headed.vcf", headed.as_str()),
+            ("next.vcf", next.as_str()),
+            ("none.vcf", none),
+            ("number.vcf", number.as_str()),
+            ("other.vcf", other.as_str()),
+            ("empty.bed", ""),
+        ];
+        for file in ["own.vcf", "headed.vcf", "next.vcf", "none.vcf"] {
+            for places in ["katG", "katG chr1:20,001-21,000"] {
+                let svg = drawn_from(&format!("{places} genes.gff3 {file}"), &held)
+                    .unwrap_or_else(|error| panic!("{places} {file}: {error}"));
+                let said = svg.matches(">no variants here</text>").count();
+                assert_eq!(said, places.split(' ').count(), "{places} {file}");
+                assert!(svg.contains(">katG</text>"), "{places} {file}");
+            }
+        }
+        for (file, said) in [
+            (
+                "number.vcf",
+                "though the file holds 1 on 1, at 10,500; if 1 is chr1, add --rename 1=chr1",
+            ),
+            (
+                "other.vcf",
+                "though the file holds 1 on NC_000913.3, at 10,500",
+            ),
+        ] {
+            for places in ["katG", "rpoB katG"] {
+                let refused = drawn_from(&format!("{places} genes.gff3 {file}"), &held)
+                    .unwrap_err()
+                    .to_string();
+                assert!(refused.contains(said), "{places} {file}: {refused}");
+            }
+        }
+        let renamed = "katG genes.gff3 number.vcf --rename 1=chr1";
+        let svg = drawn_from(renamed, &held).unwrap();
+        assert!(svg.contains(">no variants here</text>"));
+        // A file with no rows and no header names nothing, and is as likely
+        // the wrong one.
+        let refused = drawn_from("katG genes.gff3 --features empty.bed", &held).unwrap_err();
+        assert!(matches!(refused, BuildError::Empty { .. }), "{refused}");
+    }
+
+    #[test]
+    fn sequences_of_one_genome_are_told_from_those_of_two() {
+        let both = |one, other| (named_alike(one, other), named_alike(other, one));
+        for (one, other) in [
+            ("chr1", "chr2"),
+            ("1", "X"),
+            ("contig_3", "contig_12"),
+            ("NODE_1_length_900_cov_3.25", "NODE_2_length_80_cov_1.5"),
+        ] {
+            assert_eq!(both(one, other), (true, true), "{one} {other}");
+        }
+        for (one, other) in [
+            ("chr1", "1"),
+            ("chr1", "NC_000962.3"),
+            ("NC_000962.3", "NC_000913.3"),
+            ("NC_000962.3", "NC_000962.2"),
+            ("Chromosome", "plasmid"),
+            ("chr1", "Chromosome"),
+        ] {
+            assert_eq!(both(one, other), (false, false), "{one} {other}");
+        }
     }
 
     /// A place on a sequence no file names is a name written wrong, and drew a
@@ -18941,6 +19505,67 @@ chr1\t100\trs1\tC\tT\t.\t.\t.\tGT\t0/1\t1/1\t0/0\t./.
 chr1\t400\t.\tA\tG\t.\t.\t.\tGT\t0/0\t0/1\t0/0\t1/1
 chr1\t700\t.\tG\tA\t.\t.\t.\tGT\t1/1\t0/0\t0/1\t0/0
 ";
+
+    /// Seven lineages beside a few tips are colours and shapes, and beside
+    /// more tips than a page has room to draw a shape for, seven colours: a
+    /// shape three pixels high is a dot. Rows made taller get their shapes.
+    #[test]
+    fn a_long_column_beside_short_rows_is_told_by_shades() {
+        let of = |tips: usize| {
+            let names: Vec<String> = (0..tips).map(|at| format!("s{at}:1")).collect();
+            let rows: String = (0..tips)
+                .map(|at| format!("s{at}\tL{}\n", at % 7))
+                .collect();
+            (
+                format!("({});", names.join(",")),
+                format!("sample\tlineage\n{rows}"),
+            )
+        };
+        let colours = |line: &str, tips: usize| {
+            let (tree, sheet) = of(tips);
+            let held = [("t.nwk", tree.as_str()), ("s.tsv", sheet.as_str())];
+            let (svg, notes) = drawn_noting(line, &held);
+            let shaped = notes.iter().any(|note| note.contains("shape as well"));
+            let pale = crate::theme::mix(Theme::light().color(0), "#ffffff", 0.55);
+            (shaped, svg.unwrap().contains(&pale))
+        };
+        let line = "t.nwk --traits s.tsv";
+        assert_eq!(colours(line, 30), (true, false));
+        assert_eq!(colours(line, 300), (false, true));
+        assert_eq!(
+            colours("t.nwk --traits s.tsv --row-height 12", 300),
+            (true, false)
+        );
+    }
+
+    /// More calls than a circle has room to tick are counted, and the key
+    /// says over how many bases and what the tallest bar holds.
+    #[test]
+    fn a_ring_of_many_calls_says_what_its_bars_count() {
+        let calls = |many: usize| {
+            let rows: String = (0..many)
+                .map(|at| format!("c1\t{}\t.\tA\tG\t.\t.\t.\n", at * 100 + 1))
+                .collect();
+            format!(
+                "##fileformat=VCFv4.2\n##contig=<ID=c1,length=100000>\n\
+                 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n{rows}"
+            )
+        };
+        let (many, few) = (calls(1_000), calls(200));
+        let (svg, notes) = drawn_noting("c1 many.vcf --circular", &[("many.vcf", &many)]);
+        let svg = svg.unwrap();
+        assert!(
+            svg.contains(">many per 500 bases, at most 5</text>"),
+            "{svg}"
+        );
+        assert!(
+            notes[0].starts_with("1,000 variants are too many for a tick each"),
+            "{notes:?}"
+        );
+        let (svg, notes) = drawn_noting("c1 few.vcf --circular", &[("few.vcf", &few)]);
+        assert!(svg.unwrap().contains(">few</text>"));
+        assert!(notes.is_empty(), "{notes:?}");
+    }
 
     /// A cohort whose calls at two sites five bases apart differ is drawn a
     /// stripe a site where the two share a pixel, and the line under the
