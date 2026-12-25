@@ -2516,7 +2516,7 @@ fn along(axis: ((f64, f64), (f64, f64)), point: (f64, f64)) -> Option<f64> {
     let (dx, dy) = (axis.1 .0 - axis.0 .0, axis.1 .1 - axis.0 .1);
     let length = dx.hypot(dy);
     (length > 0.0)
-        .then(|| ((point.0 - axis.0 .0) * dx + (point.1 - axis.0 .1) * dy) / (length * length))
+        .then_some(((point.0 - axis.0 .0) * dx + (point.1 - axis.0 .1) * dy) / (length * length))
 }
 
 /// How far a number written for a person may sit from the number it came from.
