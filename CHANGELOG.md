@@ -2261,6 +2261,10 @@ list of what was added.
 
 ### Fixed
 
+- The gridlines of a `CoverageTrack` go under its profile. They were drawn after
+  it, so each ruled a line through the fill and through the outline where that
+  dips, while every other track with a scale drew its own underneath. A
+  reference line, which is there to be read against, stays on top.
 - Every card of the site's gallery shows a small figure of its own, whole, in the
   page's light or dark. They showed the corner of a large one, half a title and
   the left end of a track, and three cards of one page showed the same corner.
