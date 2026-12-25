@@ -49,7 +49,7 @@ use crate::style::{legible_ticks, Emphasis, QuantitativeAxis};
 use crate::svg::{num, text_width, Anchor};
 use crate::theme::{mix, Theme};
 use crate::track::window::Window;
-use crate::track::{unbroken, DrawContext, Extent, Track};
+use crate::track::{unbroken, DrawContext, Extent, Rect, Track};
 
 /// How a coverage track is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -900,6 +900,13 @@ impl Track for CoverageTrack {
             placed.push(Some((x, y_of(low), y_of(high))));
         }
 
+        // The gridlines go under the profile: drawn after it, each ruled a
+        // line through the fill, and through the outline where that dips.
+        let clipped = !cut.is_empty();
+        if self.show_max {
+            self.draw_grid(ctx, floor, ceiling, visual_ceiling, clipped);
+        }
+
         // The profile runs along the one value of each column, or along the
         // lowest of a column drawn as a spread, with a pale wash from there
         // up to its highest: the track looks as it always does, and only a
@@ -987,7 +994,6 @@ impl Track for CoverageTrack {
         // were a flat top, and the outline just stopped. A stroke in the
         // alert colour along the top of every column cut short says the
         // profile went on, and the top label says by how much it may have.
-        let clipped = !cut.is_empty();
         let rule = ctx.theme.tokens.stroke * 1.25;
         for (from, to) in cut {
             ctx.svg.line(
@@ -1126,14 +1132,22 @@ impl CoverageTrack {
             .any(|value| value.is_finite() && value > pin)
     }
 
-    /// Draws the value axis in the strip the figure reserved for it.
+    /// Where a value stands in `band`, on a scale from `floor` to
+    /// `visual_ceiling`.
+    fn y_of(&self, band: Rect, floor: f64, visual_ceiling: f64) -> impl Fn(f64) -> f64 + '_ {
+        let floor = self.transform(floor);
+        let span = self.transform(visual_ceiling) - floor;
+        move |value| band.bottom() - ((self.transform(value) - floor) / span) * band.h
+    }
+
+    /// Draws a hairline across the plot at each value the axis labels.
     ///
     /// Round values from nought to the rounded ceiling, as many as the band
-    /// has room to label, each with a hairline across the plot. A coverage
-    /// track is read for its shape and its order of magnitude, so a short band
-    /// is left with its two ends rather than a ladder of gridlines that would
-    /// be more ink than the profile it is measuring.
-    fn draw_axis(
+    /// has room to label. A coverage track is read for its shape and its order
+    /// of magnitude, so a short band is left with its two ends rather than a
+    /// ladder of gridlines that would be more ink than the profile it is
+    /// measuring.
+    fn draw_grid(
         &self,
         ctx: &mut DrawContext<'_>,
         floor: f64,
@@ -1142,16 +1156,9 @@ impl CoverageTrack {
         clipped: bool,
     ) {
         let band = ctx.band;
-        let size = ctx.theme.font_size - 1.0;
-        let baseline = band.bottom();
-        let transformed_floor = self.transform(floor);
-        let span = self.transform(visual_ceiling) - transformed_floor;
-        let y_of =
-            |value: f64| baseline - ((self.transform(value) - transformed_floor) / span) * band.h;
+        let y_of = self.y_of(band, floor, visual_ceiling);
         let all = self.tick_values(floor, ceiling, clipped);
-        let labels = self.tick_labels(floor, ceiling, clipped);
-        let shown = legible_ticks(&all, y_of, size);
-        for &value in &shown {
+        for value in legible_ticks(&all, &y_of, ctx.theme.font_size - 1.0) {
             if value <= floor {
                 continue;
             }
@@ -1165,6 +1172,25 @@ impl CoverageTrack {
                 ctx.theme.tokens.hairline,
             );
         }
+    }
+
+    /// Draws the reference lines over the profile, and the value axis in the
+    /// strip the figure reserved for it.
+    fn draw_axis(
+        &self,
+        ctx: &mut DrawContext<'_>,
+        floor: f64,
+        ceiling: f64,
+        visual_ceiling: f64,
+        clipped: bool,
+    ) {
+        let band = ctx.band;
+        let size = ctx.theme.font_size - 1.0;
+        let baseline = band.bottom();
+        let y_of = self.y_of(band, floor, visual_ceiling);
+        let all = self.tick_values(floor, ceiling, clipped);
+        let labels = self.tick_labels(floor, ceiling, clipped);
+        let shown = legible_ticks(&all, &y_of, size);
 
         for reference in &self.axis.references {
             if !reference.value.is_finite() || reference.value < floor || reference.value > ceiling
@@ -1483,6 +1509,59 @@ mod tests {
         assert!(!svg.contains(">10.0x</text>"), "not repeated on every tick");
         assert!(svg.contains(">target</text>"));
         assert!(svg.contains("stroke-dasharray"));
+    }
+
+    /// The gridlines were drawn after the profile, so each ruled a line
+    /// through the fill. They go under everything the values draw, whatever
+    /// the style and also where a column pools values that differ, and only a
+    /// reference line, which is there to be read against, goes over.
+    #[test]
+    fn the_gridlines_are_under_the_profile_and_a_reference_line_is_over_it() {
+        use crate::figure::Figure;
+        use crate::style::ReferenceLine;
+        let theme = Theme::light();
+        // Ten bases to a pixel and values that differ, so columns are spreads.
+        let depth: Vec<f64> = (0..8_000).map(|at| f64::from(at % 7) * 5.0).collect();
+        for style in [
+            CoverageStyle::Area,
+            CoverageStyle::Line,
+            CoverageStyle::Bars,
+        ] {
+            for bases in [100, 8_000] {
+                let axis = QuantitativeAxis::new().reference(ReferenceLine::new(12.0));
+                let svg = Figure::new(Region::new("chr1", 0, bases).unwrap())
+                    .show_region_label(false)
+                    .push(
+                        CoverageTrack::new(0, depth.clone())
+                            .color("#123456")
+                            .style(style)
+                            .axis(axis),
+                    )
+                    .to_svg();
+                let rules: Vec<usize> = svg
+                    .match_indices("<line ")
+                    .filter(|(at, _)| {
+                        let tag = svg[*at..].split('>').next().unwrap();
+                        tag.contains(&format!("stroke=\"{}\"", theme.rule))
+                    })
+                    .map(|(at, _)| at)
+                    .collect();
+                assert!(rules.len() > 2, "{style:?}, {bases}: a ladder of rules");
+                // The fade of an area is defined ahead of what it fills, and
+                // the key under the band is drawn in the colour as well.
+                let drawn = svg.rfind("<clipPath").unwrap();
+                let first = drawn
+                    + ["fill=\"#123456\"", "stroke=\"#123456\"", "fill=\"url(#"]
+                        .iter()
+                        .filter_map(|ink| svg[drawn..].find(ink))
+                        .min()
+                        .expect("a profile in its colour");
+                let last = *rules.last().unwrap();
+                assert!(last < first, "{style:?}, {bases}: a rule over the profile");
+                let reference = svg.find("stroke-dasharray").expect("a reference line");
+                assert!(reference > first, "{style:?}, {bases}: under the profile");
+            }
+        }
     }
 
     /// A pin below the data draws the peaks flat at it, which reads as a
