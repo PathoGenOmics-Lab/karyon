@@ -68,7 +68,7 @@ A phylogeny from Newick, drawn as a phylogram when the branch lengths mean somet
 | Method | What it does | Default |
 |:--|:--|:--|
 | `.label("phylogeny")` | Names the track in the left gutter (`--label`) | none |
-| `.row_height(18.0)` | Vertical pitch of one tip (`--row-height`) | `15` |
+| `.row_height(18.0)` | Vertical pitch of one tip (`--row-height`) | `15`; on the command line, less for a tree taller than a page |
 | `.shape(TreeShape::Cladogram)` | `Phylogram`, with branches as long as their lengths, or `Cladogram`, every branch one step (`--shape`) | `Phylogram` |
 | `.projection(TreeProjection::Circular)` | `Rectangular`, `Circular` or `Unrooted` (`--projection`) | `Rectangular` |
 | `.branch_geometry(BranchGeometry::Curved)` | `Orthogonal`, `Diagonal` or `Curved` branches, in the rectangular projection | `Orthogonal` |

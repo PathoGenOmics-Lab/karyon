@@ -906,8 +906,12 @@ neither untangles nor colours them.
     karyon --tree big.nwk --focus L4_D001,L4_H148 -o clade.svg
     ```
 
-A rectangular tree is a row per tip and `row_height` stops at two pixels:
-sixty thousand tips at the default make a figure about 900,000 pixels tall.
+A rectangular tree is a row per tip. The command line fits it to a page: rows
+get shorter as there are more tips, and past about 185 tips they have no names,
+unless `--row-height` says otherwise. In the library a row is 15 pixels until
+you set `row_height`, which stops at two pixels, so sixty thousand tips at the
+default make a figure about 900,000 pixels tall.
+
 `max_rows` folds the smallest clades until the tree fits, so every tip stays on
 the figure inside a counted triangle, and `--max-rows 200` brings that tree to
 about 3,000 pixels. There is no cap unless you ask for one.

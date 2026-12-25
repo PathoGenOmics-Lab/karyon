@@ -133,7 +133,7 @@ The call of each sample at each site of a cohort's VCF: one row per sample and o
 | `.row_height(8.0)` | Height of one row (`--row-height`) | `11` |
 | `.row_gap(2.0)` | Gap between rows, in the page colour | `1` |
 | `.min_cell_width(4.0)` | Narrowest a cell is drawn, which is also how close two sites can be before they are pooled | `3` |
-| `.max_rows(Some(100))` | Caps the sample rows drawn; `None` lifts the cap (`--max-rows`) | `Some(40)` |
+| `.max_rows(Some(100))` | Caps the sample rows drawn; `None` lifts the cap (`--max-rows`) | `Some(40)`; 1,200 on the command line |
 | `.show_names(false)` | Shows or hides sample names (`--no-names`) | shown |
 | `.color("#d55e00")` | The hue of an alternate call | the theme's ink, a colour no category of a strip takes |
 | `.tree(tree)` | Draws a phylogeny beside the rows and puts them in the order of its tips (`--with-tree`) | none |
@@ -151,7 +151,7 @@ A cell is drawn at a floor width, centred on its base, which at the zoom a cohor
 
 The key names the four states while every cell is one call or a stripe a call, and only the ones the figure holds: a haploid cohort has no heterozygous call to key. Once a pixel is an average of calls that differ, too many to stripe, or a call is a share a diploid cannot make, it keys the steps as a ramp instead, with the reference and no call beside it, titled `alternate copies among a pixel's calls` where a pixel pools sites. Each row's tooltip counts what the window holds of that sample: how many sites it was called at and how many it carries an alternate allele at.
 
-The rows stop at forty and the figure counts the rest, as `+N more`. `tree` sorts them by descent and draws the tree beside them; a sample the tree does not name keeps its row at the bottom, and a tip with no row is counted under the rows. On the command line, `--sample S3,S1` chooses the rows and their order, and with `--with-tree` as well the tree orders the rows chosen.
+The rows stop at forty in the library and the figure counts the rest, as `+N more`. The command line draws up to 1,200, shorter as there are more, and leaves out their names once a row is under seven pixels, unless `--row-height` or `--max-rows` says otherwise. `tree` sorts them by descent and draws the tree beside them; a sample the tree does not name keeps its row at the bottom, and a tip with no row is counted under the rows. On the command line, `--sample S3,S1` chooses the rows and their order, and with `--with-tree` as well the tree orders the rows chosen.
 
 A VCF named on its own is still its calls, a [VariantTrack](#varianttrack), since a VCF of one sample is the common case and a row of its own would repeat its sites. A cohort's says so: `karyon: cohort.vcf.gz is drawn as its calls; --genotypes cohort.vcf.gz draws its 40 samples, a row each`. What the reader takes and refuses is under [VCF genotypes](../guide/formats.md#vcf-genotypes).
 
@@ -339,7 +339,7 @@ The variable columns of an alignment and nothing else, spaced evenly, one row pe
 | `.show_positions(false)` | Shows or hides the position under each column | shown |
 | `.show_counts(false)` | Shows or hides each row's count of differences (`--no-counts`) | shown |
 | `.zebra(false)` | Shows or hides the alternating column tint | shown |
-| `.max_rows(Some(100))` | Caps the sample rows drawn; `None` lifts the cap (`--max-rows`) | `Some(40)` |
+| `.max_rows(Some(100))` | Caps the sample rows drawn; `None` lifts the cap (`--max-rows`) | `Some(40)`; 1,200 on the command line |
 | `.match_color("#e5e7eb")` | Colour of a cell that matches the reference | from the theme |
 | `.tree(tree)` | Draws a phylogeny beside the panel and sorts the rows to match it | none |
 | `.tree_width(120.0)` | Width of the tree strip in pixels | `90` |

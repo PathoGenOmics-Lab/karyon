@@ -1671,6 +1671,100 @@ const ARCS: usize = 1_000;
 /// The whitespace round a circle, which `--width` takes off its side.
 const CIRCLE_MARGIN: f64 = 14.0;
 
+/// The height, in pixels, the rows of a tree are fitted into where they would
+/// run past it: a page, at the width a figure is drawn at.
+const PAGE: f64 = 1_300.0;
+
+/// The same for a row a sample under a genome, which shares its page with the
+/// tracks over it.
+const HALF_PAGE: f64 = 700.0;
+
+/// How tall a tree draws the row of a tip.
+const TIP_ROW: f64 = 15.0;
+
+/// The same for two trees drawn facing each other.
+const FACED_ROW: f64 = 16.0;
+
+/// The shortest row whose name can be read.
+const LEGIBLE: f64 = 7.0;
+
+/// The most rows a cohort is drawn with, a pixel each, before the rest are
+/// counted under it.
+const MOST_ROWS: usize = 1_200;
+
+/// How tall each of `rows` rows is so that they fit in `room`, and whether
+/// their names are written: as tall as `natural` where they fit already, as
+/// short as a name can be read at while that is enough, and past that as short
+/// as it takes, without the names.
+fn fitted(rows: usize, natural: f64, room: f64, names: bool) -> (f64, bool) {
+    let each = room / rows.max(1) as f64;
+    if each >= natural {
+        (natural, names)
+    } else if names && each >= LEGIBLE {
+        (each, true)
+    } else {
+        (each.clamp(1.0, natural), false)
+    }
+}
+
+/// How the rows of a cohort are drawn where nobody said: every sample, in
+/// rows short enough to fit. Forty were drawn and the rest counted, which of
+/// a cohort of two hundred drew the first fifth in the order of the file, as
+/// if it were the cohort.
+struct Cohort {
+    /// The height of a row and the gap under it.
+    row: f64,
+    gap: f64,
+    names: bool,
+    cap: Option<usize>,
+}
+
+impl Cohort {
+    /// The rows of `spec`, `rows` of them, of a track whose own are `row`
+    /// high and `gap` apart; what the command line asked for is left to it.
+    fn new(spec: &TrackSpec, rows: usize, row: f64, gap: f64, files: &mut dyn Files) -> Self {
+        let mut cohort = Cohort {
+            row: spec.row_height.unwrap_or(row),
+            gap,
+            names: !spec.no_names,
+            cap: spec.max_rows.map_or(Some(MOST_ROWS), |cap| cap.rows()),
+        };
+        if spec.row_height.is_some() || spec.max_rows.is_some() {
+            return cohort;
+        }
+        let (each, names) = fitted(rows, row + gap, HALF_PAGE, cohort.names);
+        if each < row + gap {
+            // A gap of two pixels in a row of four is half of the figure.
+            cohort.gap = match each {
+                each if each >= LEGIBLE => gap,
+                each if each >= 4.0 => gap.min(0.5),
+                _ => 0.0,
+            };
+            cohort.row = each - cohort.gap;
+        }
+        if cohort.names && !names {
+            let what = if spec.kind == Kind::Msa {
+                "sequences"
+            } else {
+                "samples"
+            };
+            files.note(&unnamed(spec, rows, what, row));
+        }
+        cohort.names = names;
+        cohort
+    }
+}
+
+/// Says that rows are too short for their names, and what writes them.
+fn unnamed(spec: &TrackSpec, rows: usize, what: &str, natural: f64) -> String {
+    format!(
+        "--{}: {} {what} are too many to name on a page, so their rows are drawn without; \
+         --row-height {natural} names each",
+        spec.kind.flag(),
+        crate::track::axis::group_thousands(rows as u64),
+    )
+}
+
 /// The most named features a ring writes the names of. Past this a ring of
 /// annotation drawn with names is a wheel of unreadable text, which is why
 /// [`crate::FeatureRing::show_names`] is off by default.
@@ -9193,6 +9287,9 @@ fn built(
             if let Some(px) = spec.row_height {
                 track = track.row_height(px);
             }
+            if let Some(cap) = spec.max_rows {
+                track = track.max_rows(cap.rows());
+            }
             if spec.no_names {
                 track = track.show_names(false);
             }
@@ -9335,16 +9432,12 @@ fn built(
                 return Err(empty("genotypes"));
             }
             let names = found.samples.clone();
-            let mut track = GenotypeTrack::new(found.samples, found.sites);
-            if let Some(px) = spec.row_height {
-                track = track.row_height(px);
-            }
-            if let Some(cap) = spec.max_rows {
-                track = track.max_rows(cap.rows());
-            }
-            if spec.no_names {
-                track = track.show_names(false);
-            }
+            let cohort = Cohort::new(spec, names.len(), 11.0, 1.0, files);
+            let mut track = GenotypeTrack::new(found.samples, found.sites)
+                .row_height(cohort.row)
+                .row_gap(cohort.gap)
+                .max_rows(cohort.cap)
+                .show_names(cohort.names);
             if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors)? {
                 gather(legend, &traits.legend(theme));
                 track = track.traits(traits);
@@ -9541,6 +9634,7 @@ fn built(
                 }
             }
 
+            let tips = tree.leaf_count();
             let mut track = TreeTrack::new(tree);
             // Named before anything else is asked of the track, so a name that
             // is not in the file stops the figure rather than quietly drawing
@@ -9681,8 +9775,18 @@ fn built(
             if let Some(cap) = spec.max_rows {
                 track = track.max_rows(cap.rows());
             }
+            // A tree on a circle has a size of its own, and one folded to so
+            // many rows has been fitted already.
+            let stacked = spec.projection.is_none()
+                || spec.projection == Some(crate::TreeProjection::Rectangular);
             if let Some(px) = spec.row_height {
                 track = track.row_height(px);
+            } else if stacked && spec.max_rows.is_none() {
+                let (each, named) = fitted(tips, TIP_ROW, PAGE, true);
+                track = track.row_height(each).show_tips(named);
+                if !named {
+                    files.note(&unnamed(spec, tips, "tips", TIP_ROW));
+                }
             }
             gather(legend, &track.legend(theme));
             // What the tree was asked for and does not draw is said under
@@ -9706,6 +9810,7 @@ fn built(
             let (other, right_path) = fetch("against", source, files)?;
             let left = read_tree("--tanglegram", &path, &text, parsed, files)?;
             let right = read_tree("--against", &right_path, &other, parsed, files)?;
+            let tips = left.leaf_count().max(right.leaf_count());
             // Named, because two phylogenies side by side with nothing over
             // them do not say which is which, and which is which is the whole
             // of what a tanglegram is read for.
@@ -9713,6 +9818,12 @@ fn built(
                 TanglegramTrack::new(left, right).names(shortened(&path), shortened(&right_path));
             if let Some(px) = spec.row_height {
                 track = track.row_height(px);
+            } else {
+                let (each, named) = fitted(tips, FACED_ROW, PAGE, true);
+                track = track.row_height(each).show_tips(named);
+                if !named {
+                    files.note(&unnamed(spec, tips, "tips", FACED_ROW));
+                }
             }
             Box::new(named(track, label, TanglegramTrack::label))
         }
@@ -10176,15 +10287,12 @@ fn built(
             if let Some(display) = spec.style.and_then(Style::msa) {
                 track = track.display(display);
             }
-            if let Some(px) = spec.row_height {
-                track = track.row_height(px);
-            }
-            if let Some(cap) = spec.max_rows {
-                track = track.max_rows(cap.rows());
-            }
-            if spec.no_names {
-                track = track.show_names(false);
-            }
+            let cohort = Cohort::new(spec, names.len(), 12.0, 1.0, files);
+            track = track
+                .row_height(cohort.row)
+                .row_gap(cohort.gap)
+                .max_rows(cohort.cap)
+                .show_names(cohort.names);
             if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors)? {
                 gather(legend, &traits.legend(theme));
                 track = track.traits(traits);
@@ -10202,15 +10310,12 @@ fn built(
             if spec.no_counts {
                 track = track.show_counts(false);
             }
-            if let Some(px) = spec.row_height {
-                track = track.row_height(px);
-            }
-            if let Some(cap) = spec.max_rows {
-                track = track.max_rows(cap.rows());
-            }
-            if spec.no_names {
-                track = track.show_names(false);
-            }
+            let cohort = Cohort::new(spec, names.len(), 15.0, 2.0, files);
+            track = track
+                .row_height(cohort.row)
+                .row_gap(cohort.gap)
+                .max_rows(cohort.cap)
+                .show_names(cohort.names);
             if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors)? {
                 gather(legend, &traits.legend(theme));
                 track = track.traits(traits);
@@ -10276,12 +10381,11 @@ fn built(
             if let Some(max) = spec.max {
                 track = track.max(max);
             }
-            if let Some(px) = spec.row_height {
-                track = track.row_height(px);
-            }
-            if spec.no_names {
-                track = track.show_row_names(false);
-            }
+            let cohort = Cohort::new(spec, names.len(), 11.0, 1.0, files);
+            track = track
+                .row_height(cohort.row)
+                .row_gap(cohort.gap)
+                .show_row_names(cohort.names);
             if let Some(traits) = strip(spec, sheet.as_ref(), &names, context.colors)? {
                 gather(legend, &traits.legend(theme));
                 track = track.traits(traits);
@@ -10794,12 +10898,11 @@ fn heatmap(
     if let Some(max) = spec.max {
         track = track.max(max);
     }
-    if let Some(px) = spec.row_height {
-        track = track.row_height(px);
-    }
-    if spec.no_names {
-        track = track.show_row_names(false);
-    }
+    let cohort = Cohort::new(spec, names.len(), 11.0, 1.0, files);
+    track = track
+        .row_height(cohort.row)
+        .row_gap(cohort.gap)
+        .show_row_names(cohort.names);
     if let Some(traits) = strip(spec, sheet, &names, colors)? {
         gather(legend, &traits.legend(theme));
         track = track.traits(traits);
@@ -16211,6 +16314,135 @@ chr1\t.\tgene\t20001\t21000\t.\t-\t.\tID=gene-B;Name=katG
     /// kind. Where it does not, in one place or in several, the figure is
     /// refused with what the file does name: calls on `1` were `no variants
     /// here` over every gene of a figure on `chr1`.
+    /// Rows as tall as a track draws them while they fit, as short as a name
+    /// can be read at next, and without names past that.
+    #[test]
+    fn rows_are_fitted_to_a_page() {
+        assert_eq!(fitted(40, 15.0, 1_300.0, true), (15.0, true));
+        assert_eq!(fitted(130, 15.0, 1_300.0, true), (10.0, true));
+        assert_eq!(fitted(200, 15.0, 1_300.0, true), (6.5, false));
+        assert_eq!(fitted(130, 15.0, 1_300.0, false), (10.0, false));
+        assert_eq!(fitted(100_000, 15.0, 1_300.0, true), (1.0, false));
+        assert_eq!(fitted(0, 15.0, 1_300.0, true), (15.0, true));
+    }
+
+    /// A line a sample, each with the same `cells`.
+    fn rows_of(samples: &[String], cells: &str) -> String {
+        samples
+            .iter()
+            .map(|name| format!("{name}\t{cells}\n"))
+            .collect()
+    }
+
+    /// Two hundred samples are two hundred rows, in a figure no taller than
+    /// a page, and a tree of four hundred tips is one too. Forty of the
+    /// samples were drawn, and the tree was six thousand pixels tall.
+    #[test]
+    fn a_large_cohort_and_a_large_tree_are_drawn_whole() {
+        let samples: Vec<String> = (0..200).map(|at| format!("s{at:03}")).collect();
+        let mut vcf = String::from("##fileformat=VCFv4.2\n");
+        vcf += "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t";
+        vcf += &samples.join("\t");
+        for (at, pos) in [100, 400, 700].into_iter().enumerate() {
+            let calls: Vec<&str> = (0..200)
+                .map(|row| if row % (at + 2) == 0 { "1" } else { "0" })
+                .collect();
+            vcf += &format!("\nchr1\t{pos}\t.\tA\tG\t.\t.\t.\tGT\t{}", calls.join("\t"));
+        }
+        vcf.push('\n');
+        let fasta: String = samples
+            .iter()
+            .enumerate()
+            .map(|(at, name)| format!(">{name}\nACG{}ACGT\n", if at % 3 == 0 { "A" } else { "T" }))
+            .collect();
+        let matrix = format!("sample\t100\t400\n{}", rows_of(&samples, "0.1\t0.9"));
+        let windows = format!(
+            "#chrom\tstart\tend\t{}\nchr1\t0\t500\t{}\n",
+            samples.join("\t"),
+            vec!["3"; 200].join("\t")
+        );
+        let mut tree = String::from("t0:1");
+        for at in 1..400 {
+            tree = format!("({tree},t{at}:1):1");
+        }
+        tree.push(';');
+        let held = [
+            ("cohort.vcf", vcf.as_str()),
+            ("a.fa", fasta.as_str()),
+            ("t.nwk", tree.as_str()),
+            ("m.tsv", matrix.as_str()),
+            ("h.tsv", windows.as_str()),
+        ];
+        let tall = |svg: &str| -> f64 {
+            let size = svg.split("viewBox=\"").nth(1).unwrap();
+            size.split('"')
+                .next()
+                .unwrap()
+                .split(' ')
+                .nth(3)
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        let place = "chr1:1-1,000 --genotypes cohort.vcf";
+        for (line, last) in [
+            (place, "s199"),
+            ("--msa a.fa", "s199"),
+            ("--snps a.fa", "s199"),
+        ] {
+            let svg = drawn_from(line, &held).unwrap();
+            assert!(tall(&svg) < 900.0, "{line}: {}", tall(&svg));
+            assert!(svg.contains(last), "{line}: {last} is not drawn");
+            assert!(
+                !svg.contains("more</text>") && !svg.contains("not shown"),
+                "{line}"
+            );
+            assert!(
+                !svg.contains(">s000</text>"),
+                "{line}: a name in a row of 3 px"
+            );
+            // What the command line says goes over what fits.
+            let svg = drawn_from(&format!("{line} --row-height 11"), &held).unwrap();
+            assert!(svg.contains(&format!(">{last}</text>")), "{line}");
+            assert!(tall(&svg) > 2_200.0, "{line}: {}", tall(&svg));
+            let svg = drawn_from(&format!("{line} --max-rows 30"), &held).unwrap();
+            // A row of an alignment read against its first is 199 of them.
+            let rest = svg.contains(">+170 more</text>")
+                || svg.contains(">+169 more</text>")
+                || svg.contains(">+170 sequences not shown</text>");
+            assert!(rest, "{line}");
+            assert!(svg.contains(">s000</text>"), "{line}");
+        }
+        // Tables of samples have no cap to move, and two trees facing each
+        // other stop at four pixels a row.
+        let sites = ["--matrix m.tsv", "--heatmap h.tsv"];
+        for line in sites {
+            let line = format!("chr1:1-1,000 {line}");
+            let svg = drawn_from(&line, &held).unwrap();
+            assert!(tall(&svg) < 900.0, "{line}: {}", tall(&svg));
+            assert!(
+                svg.contains("s199") && !svg.contains(">s199</text>"),
+                "{line}"
+            );
+            let svg = drawn_from(&format!("{line} --row-height 11"), &held).unwrap();
+            assert!(svg.contains(">s199</text>"), "{line}");
+        }
+        let svg = drawn_from("--tanglegram t.nwk --against t.nwk", &held).unwrap();
+        assert!(tall(&svg) < 1_800.0, "{}", tall(&svg));
+        assert!(!svg.contains(">t0</text>"));
+        let svg = drawn_from("--tree t.nwk", &held).unwrap();
+        assert!(tall(&svg) < 1_400.0, "{}", tall(&svg));
+        assert!(!svg.contains(">t0</text>"));
+        let svg = drawn_from("--tree t.nwk --row-height 15", &held).unwrap();
+        assert!(svg.contains(">t0</text>") && tall(&svg) > 6_000.0);
+        // A circle has a size of its own, and keeps its names.
+        let round = drawn_from("--tree t.nwk --projection circular", &held).unwrap();
+        assert_eq!(tall(&round), {
+            let asked = "--tree t.nwk --projection circular --row-height 15";
+            tall(&drawn_from(asked, &held).unwrap())
+        });
+    }
+
     #[test]
     fn nothing_in_a_window_is_said_only_where_the_file_knows_the_sequence() {
         let calls = |header: &str, sequence: &str| {

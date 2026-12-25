@@ -35,6 +35,19 @@
 //! Only the features in view are packed, which is also what sets the height, so
 //! a cluster off the left edge cannot push the one gene on screen down a row.
 //!
+//! # Too many to name
+//!
+//! A name takes some forty pixels and a gene of a whole genome a fifth of one,
+//! so packing four thousand of them by name drew a column of names 370 rows
+//! deep, taller than any page and of no use on one. Past
+//! [`FeatureTrack::max_rows`] rows, and where most of what is in view is too
+//! narrow to be told apart anyway, the track folds: a row for each strand, each
+//! stretch of it as dark as the share of it that features cover, and the few
+//! wide enough to be seen still drawn, and named where the name fits inside
+//! them. The figure says so in a line under the track. Features that are wide
+//! and overlap, as the transcripts of one gene do, are never folded, since what
+//! they say is in their rows.
+//!
 //! # Three places a colour can come from
 //!
 //! In order: the feature's own colour if it has one, then the track colour set
@@ -44,12 +57,24 @@
 //! function from this module: a reverse feature drawn in the accent would wear
 //! the colour that means forward in the pileup two bands down.
 
+use crate::region::Region;
 use crate::scale::Scale;
 use crate::svg::{text_width, Anchor};
 use crate::theme::{contrast_ink, wash, Theme};
 use crate::track::axis::group_thousands;
 use crate::track::{DrawContext, Track};
 use std::sync::Mutex;
+
+/// The rows a track packs into, names and all, before it folds.
+const NAMED_ROWS: usize = 16;
+
+/// The width, in pixels, half the features in view have to be under for the
+/// track to fold.
+const NARROW: f64 = 8.0;
+
+/// The width a feature of a folded track is drawn from as itself, rather than
+/// as part of the shade of its row.
+const DRAWN: f64 = 4.0;
 
 /// A span as a reader reads it: 1-based, inclusive, thousands separated.
 ///
@@ -428,6 +453,7 @@ pub struct FeatureTrack {
     row_gap: f64,
     color: Option<String>,
     show_names: bool,
+    max_rows: Option<usize>,
     /// The last packing, and what it was computed for. See [`Packing`].
     packing: Mutex<Option<Packing>>,
 }
@@ -482,6 +508,7 @@ impl Clone for FeatureTrack {
             row_gap: self.row_gap,
             color: self.color.clone(),
             show_names: self.show_names,
+            max_rows: self.max_rows,
             packing: Mutex::new(None),
         }
     }
@@ -497,6 +524,7 @@ impl FeatureTrack {
             row_gap: 3.0,
             color: None,
             show_names: true,
+            max_rows: Some(NAMED_ROWS),
             packing: Mutex::new(None),
         }
     }
@@ -531,6 +559,30 @@ impl FeatureTrack {
     /// part in collision detection.
     pub fn show_names(mut self, show: bool) -> Self {
         self.show_names = show;
+        self
+    }
+
+    /// Sets how many rows the features may pack into before they are folded
+    /// into one for each strand, sixteen by default; `None` never folds.
+    ///
+    /// Only features too narrow to be told apart are folded: where half of
+    /// those in view are eight pixels wide or more, each keeps its row however
+    /// many rows that takes.
+    ///
+    /// ```
+    /// use karyon::{Feature, FeatureTrack, Figure, Region};
+    ///
+    /// // A thousand genes over a megabase, half a pixel each.
+    /// let genes: Vec<Feature> = (0..1_000)
+    ///     .map(|at| Feature::new(at * 1_000, at * 1_000 + 800).name(format!("gene{at}")))
+    ///     .collect();
+    /// let figure = |track| Figure::new(Region::new("chr1", 0, 1_000_000).unwrap()).push(track);
+    /// let folded = figure(FeatureTrack::new(genes.clone()));
+    /// let named = figure(FeatureTrack::new(genes).max_rows(None));
+    /// assert!(named.dimensions().1 > 5.0 * folded.dimensions().1);
+    /// ```
+    pub fn max_rows(mut self, rows: Option<usize>) -> Self {
+        self.max_rows = rows.map(|rows| rows.max(1));
         self
     }
 
@@ -572,6 +624,135 @@ impl FeatureTrack {
             count,
         });
         (rows, count)
+    }
+
+    /// The features in view, by the test [`FeatureTrack::draw`] skips the
+    /// rest with.
+    fn in_view(&self, scale: &Scale) -> impl Iterator<Item = &Feature> + '_ {
+        let start = scale.pos_at_x(scale.x0());
+        let end = scale.pos_at_x(scale.x0() + scale.width());
+        self.features
+            .iter()
+            .filter(move |feature| feature.end as f64 > start && (feature.start as f64) < end)
+    }
+
+    /// The strands a folded track has a row for, top to bottom, or `None` for
+    /// one that is not folded at this zoom.
+    fn folded(&self, scale: &Scale, theme: &Theme) -> Option<Vec<Strand>> {
+        let cap = self.max_rows?;
+        if self.layout(scale, theme).1 <= cap {
+            return None;
+        }
+        let per_base = scale.px_per_bp();
+        let (mut all, mut narrow) = (0usize, 0usize);
+        let mut strands = [false; 3];
+        for feature in self.in_view(scale) {
+            all += 1;
+            narrow += usize::from(feature.len() as f64 * per_base < NARROW);
+            strands[lane(feature.strand)] = true;
+        }
+        (narrow * 2 > all).then(|| {
+            [Strand::Forward, Strand::Reverse, Strand::Unknown]
+                .into_iter()
+                .filter(|strand| strands[lane(*strand)])
+                .collect()
+        })
+    }
+
+    /// Shades each row of a folded track by the share of each pixel its
+    /// features cover, leaving out those wide enough to be drawn themselves.
+    ///
+    /// The share is of the pixel and not of the features: two that overlap
+    /// cover what they cover together, so transcripts of one gene are no
+    /// darker than the gene. A pixel holding features of several colours takes
+    /// that of the one covering most of it.
+    fn draw_shades(&self, ctx: &mut DrawContext<'_>, strands: &[Strand]) {
+        let row_height = self.row_height * ctx.visual_scale;
+        let pitch = row_height + self.row_gap * ctx.visual_scale;
+        let per_base = ctx.scale.px_per_bp();
+        // Whole pixels, so the edges of two neighbours are one edge.
+        let from = ctx.band.x.floor();
+        let columns = (ctx.band.right().ceil() - from).max(1.0) as usize;
+        for (row, strand) in strands.iter().enumerate() {
+            let mut spans: Vec<&Feature> = self
+                .in_view(ctx.scale)
+                .filter(|feature| {
+                    feature.strand == *strand && (feature.len() as f64 * per_base) < DRAWN
+                })
+                .collect();
+            spans.sort_by_key(|feature| (feature.start, feature.end));
+            let mut colors: Vec<(String, Vec<f64>)> = Vec::new();
+            let mut reach = 0u64;
+            for feature in spans {
+                let start = feature.start.max(reach);
+                if feature.end <= start {
+                    continue;
+                }
+                reach = feature.end;
+                let color = self.color_of(feature, ctx.theme);
+                let index = match colors.iter().position(|(seen, _)| *seen == color) {
+                    Some(index) => index,
+                    None => {
+                        colors.push((color, vec![0.0; columns]));
+                        colors.len() - 1
+                    }
+                };
+                let left = (ctx.scale.x(start) - from).max(0.0);
+                let right = (ctx.scale.x(feature.end) - from).min(columns as f64);
+                let shares = &mut colors[index].1;
+                let mut at = left.floor();
+                while at < right {
+                    shares[at as usize] += right.min(at + 1.0) - left.max(at);
+                    at += 1.0;
+                }
+            }
+            // In twentieths, so that a run of pixels alike is one mark.
+            let shade = |column: usize| -> Option<(usize, u32)> {
+                let all: f64 = colors.iter().map(|(_, shares)| shares[column]).sum();
+                let most = (0..colors.len())
+                    .max_by(|a, b| colors[*a].1[column].total_cmp(&colors[*b].1[column]))?;
+                (all > 0.0).then(|| (most, ((all.min(1.0) * 20.0).ceil() as u32).max(3)))
+            };
+            let mut column = 0;
+            while column < columns {
+                let Some(run) = shade(column) else {
+                    column += 1;
+                    continue;
+                };
+                let start = column;
+                while column < columns && shade(column) == Some(run) {
+                    column += 1;
+                }
+                ctx.svg.rect_opacity(
+                    from + start as f64,
+                    ctx.band.y + row as f64 * pitch,
+                    (column - start) as f64,
+                    row_height,
+                    &colors[run.0].0,
+                    f64::from(run.1) / 20.0,
+                );
+            }
+        }
+    }
+
+    /// The colour a feature is drawn in: its own, the track's, or its
+    /// strand's.
+    fn color_of(&self, feature: &Feature, theme: &Theme) -> String {
+        feature
+            .color
+            .clone()
+            .or_else(|| self.color.clone())
+            .unwrap_or_else(|| strand_color(feature.strand, theme).to_string())
+    }
+
+    /// How many features are in view, as a sentence says it: `4,000 genes`.
+    fn counted(&self, scale: &Scale) -> String {
+        let count = self.in_view(scale).count();
+        // A row of a BED file has no stated kind, and may be a peak.
+        let gene = |feature: &Feature| feature.kind.is_some() && feature.is_genic();
+        let genes = self.in_view(scale).all(gene);
+        let noun = if genes { "genes" } else { "features" };
+        format!("{} {noun}", group_thousands(count as u64))
     }
 
     /// The packing itself, with nothing remembered.
@@ -1112,6 +1293,21 @@ impl Rows {
     }
 }
 
+/// Which row of a folded track a strand is on, where every strand has one.
+fn lane(strand: Strand) -> usize {
+    match strand {
+        Strand::Forward => 0,
+        Strand::Reverse => 1,
+        Strand::Unknown => 2,
+    }
+}
+
+/// The scale a track asked about `region` at `px_per_bp` is drawn on, for
+/// what does not depend on where the figure puts its left edge.
+fn scale_of(region: &Region, px_per_bp: f64) -> Scale {
+    Scale::new(region, 0.0, px_per_bp * region.len() as f64)
+}
+
 impl Track for FeatureTrack {
     fn noun(&self) -> &str {
         "annotated features"
@@ -1126,7 +1322,10 @@ impl Track for FeatureTrack {
     /// drawn in the figure's, larger names took rows the band had no room for
     /// and half the genes of a figure for slides were clipped away.
     fn height_in(&self, scale: &Scale, theme: &Theme) -> f64 {
-        let (_, rows) = self.layout(scale, theme);
+        let rows = match self.folded(scale, theme) {
+            Some(strands) => strands.len(),
+            None => self.layout(scale, theme).1,
+        };
         rows as f64 * self.row_height + (rows.saturating_sub(1)) as f64 * self.row_gap
     }
 
@@ -1134,15 +1333,67 @@ impl Track for FeatureTrack {
         self.label.as_deref()
     }
 
+    /// How to read a folded track, which looks like no annotation a reader has
+    /// seen drawn gene by gene.
+    fn footnotes(&self, region: &Region, px_per_bp: f64, theme: &Theme) -> Vec<String> {
+        let scale = scale_of(region, px_per_bp);
+        let Some(strands) = self.folded(&scale, theme) else {
+            return Vec::new();
+        };
+        let rows = match strands.as_slice() {
+            [_] => "",
+            [Strand::Forward, Strand::Reverse] => ", the forward strand above the reverse",
+            [Strand::Forward, Strand::Unknown] => ", the forward strand above those with none",
+            [Strand::Reverse, _] => ", the reverse strand above those with none",
+            _ => ", a row each for the forward strand, the reverse and none",
+        };
+        vec![format!(
+            "{}{rows}; the darker a stretch, the more of it they cover",
+            self.counted(&scale)
+        )]
+    }
+
+    /// How close a place has to be for every feature to have its name again.
+    fn notes(&self, region: &Region, px_per_bp: f64, theme: &Theme) -> Vec<String> {
+        let scale = scale_of(region, px_per_bp);
+        let (Some(_), Some(cap)) = (self.folded(&scale, theme), self.max_rows) else {
+            return Vec::new();
+        };
+        let rows = self.layout(&scale, theme).1;
+        // The rows grow with the span, so the span that fits is its share, to
+        // two figures and rounded down.
+        let span = region.len() as f64 * cap as f64 / rows as f64;
+        let step = 10f64.powf(span.max(10.0).log10().floor() - 1.0);
+        let what = if self.show_names { "names" } else { "draws" };
+        vec![format!(
+            "{} are too many to draw one by one at this width; a place of about {} bases \
+             {what} each",
+            self.counted(&scale),
+            group_thousands(((span / step).floor() * step).max(1.0) as u64)
+        )]
+    }
+
     fn draw(&self, ctx: &mut DrawContext<'_>) {
         let band = ctx.band;
-        let (rows, _) = self.layout(ctx.scale, ctx.theme);
+        let folded = self.folded(ctx.scale, ctx.theme);
+        let rows = match &folded {
+            Some(strands) => {
+                self.draw_shades(ctx, strands);
+                let row = |feature: &Feature| {
+                    strands
+                        .iter()
+                        .position(|strand| *strand == feature.strand)
+                        .unwrap_or(0)
+                };
+                self.features.iter().map(row).collect()
+            }
+            None => self.layout(ctx.scale, ctx.theme).0,
+        };
         // Without an override, a feature takes the colour its strand takes
         // everywhere else on the sheet. Drawing every feature in one accent left
         // a reverse one wearing the colour that means forward in the pileup two
         // panels down, which is a quieter kind of wrong than a mislabelled axis
         // and just as misleading.
-        let override_color = self.color.clone();
         let font = ctx.theme.font_size;
         let row_height = self.row_height * ctx.visual_scale;
         let row_gap = self.row_gap * ctx.visual_scale;
@@ -1157,11 +1408,11 @@ impl Track for FeatureTrack {
             let middle = (top + bottom) / 2.0;
             let left = ctx.scale.x(feature.start);
             let right = ctx.scale.x(feature.end).max(left + ctx.px(1.5));
-            let color = feature.color.clone().unwrap_or_else(|| {
-                override_color
-                    .clone()
-                    .unwrap_or_else(|| strand_color(feature.strand, ctx.theme).to_string())
-            });
+            // Shaded into its row already.
+            if folded.is_some() && ctx.scale.px_per_bp() * (feature.len() as f64) < DRAWN {
+                continue;
+            }
+            let color = self.color_of(feature, ctx.theme);
 
             // A gene with a name is the thing a reader most wants to point at,
             // so every feature carries one: the arrow and its label are one
@@ -1258,6 +1509,13 @@ impl Track for FeatureTrack {
                 let baseline = middle + font * 0.35;
                 let view = (ctx.scale.x0(), ctx.scale.x0() + ctx.scale.width());
                 let place = NamePlace::new(width, left, right, room, room_at, view);
+                // Beside a feature is room a folded row did not keep for it.
+                if folded.is_some() && width + 6.0 > room {
+                    if pointable {
+                        ctx.svg.end_group();
+                    }
+                    continue;
+                }
                 let ink = if place.over {
                     contrast_ink(&body)
                 } else {
@@ -1953,6 +2211,128 @@ mod tests {
             .unwrap();
         let count = arrows.matches('M').count();
         assert!((30..=50).contains(&count), "{count} arrows: {arrows}");
+    }
+
+    /// A thousand genes of 800 bases, one a kilobase, on both strands in turn.
+    fn crowd() -> Vec<Feature> {
+        (0..1_000)
+            .map(|at| {
+                let strand = if at % 2 == 0 {
+                    Strand::Forward
+                } else {
+                    Strand::Reverse
+                };
+                Feature::new(at * 1_000, at * 1_000 + 800)
+                    .name(format!("gene{at}"))
+                    .kind("gene")
+                    .strand(strand)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn features_too_many_to_name_fold_into_a_row_a_strand() {
+        let whole = Region::new("chr1", 0, 1_000_000).unwrap();
+        let theme = Theme::default();
+        let per_base = 800.0 / whole.len() as f64;
+        let track = FeatureTrack::new(crowd());
+        assert_eq!(
+            track.height_in(&scale_of(&whole, per_base), &theme),
+            14.0 * 2.0 + 3.0
+        );
+        assert_eq!(
+            Track::footnotes(&track, &whole, per_base, &theme),
+            [
+                "1,000 genes, the forward strand above the reverse; the darker a stretch, the \
+              more of it they cover"
+            ]
+        );
+        let svg = Figure::new(whole.clone()).push(track).to_svg();
+        assert!(!svg.contains(">gene"), "a name in a folded row");
+
+        // The place the note names is one where they are drawn by name again.
+        let track = FeatureTrack::new(crowd());
+        let note = Track::notes(&track, &whole, per_base, &theme).remove(0);
+        let span: u64 = note
+            .split("about ")
+            .nth(1)
+            .and_then(|rest| rest.split(' ').next())
+            .map(|span| span.replace(',', "").parse().unwrap())
+            .unwrap();
+        let near = Region::new("chr1", 0, span).unwrap();
+        let per_base = 800.0 / span as f64;
+        assert!(Track::footnotes(&track, &near, per_base, &theme).is_empty());
+        assert!(Track::notes(&track, &near, per_base, &theme).is_empty());
+        let svg = Figure::new(near).push(track).to_svg();
+        assert!(svg.contains(">gene0</text>"), "{span} bases still fold");
+
+        // And a caller who wants every row has it.
+        let every = FeatureTrack::new(crowd()).max_rows(None);
+        let tall = every.height_in(&scale_of(&whole, 0.0008), &theme);
+        assert!(tall > 500.0, "{tall}");
+    }
+
+    #[test]
+    fn wide_features_that_overlap_keep_their_rows() {
+        // Thirty transcripts of one gene say what they say in their rows.
+        let region = Region::new("chr1", 0, 10_000).unwrap();
+        let transcripts: Vec<Feature> = (0..30)
+            .map(|at| Feature::new(at * 10, 9_000).name(format!("t{at}")))
+            .collect();
+        let track = FeatureTrack::new(transcripts);
+        let theme = Theme::default();
+        assert_eq!(
+            track.height_in(&scale_of(&region, 0.08), &theme),
+            30.0 * 14.0 + 29.0 * 3.0
+        );
+        assert!(Track::footnotes(&track, &region, 0.08, &theme).is_empty());
+    }
+
+    #[test]
+    fn a_folded_row_is_as_dark_as_the_share_it_covers() {
+        // Features a tenth of a pixel wide or less: they cover half of the
+        // first stretch, all of the second, and a quarter of the third, there
+        // twice over.
+        let region = Region::new("chr1", 0, 300_000).unwrap();
+        let mut features: Vec<Feature> = Vec::new();
+        for (stretch, covered) in [(0, 50), (1, 100), (2, 25), (2, 25)] {
+            features.extend((0..1_000).map(|at| {
+                let start = stretch * 100_000 + at * 100;
+                Feature::new(start, start + covered)
+            }));
+        }
+        let track = FeatureTrack::new(features)
+            .show_names(false)
+            .max_rows(Some(1));
+        let ink = strand_color(Strand::Unknown, &Theme::default()).to_string();
+        let svg = Figure::new(region.clone()).push(track).to_svg();
+        let shades: Vec<(f64, f64)> = svg
+            .split("<rect ")
+            .filter(|mark| mark.contains(&format!("fill=\"{ink}\"")))
+            .map(|mark| {
+                let read = |name: &str| -> Option<f64> {
+                    let rest = mark.split(&format!("{name}=\"")).nth(1)?;
+                    rest.split('"').next()?.parse().ok()
+                };
+                // A mark at full strength is written with no opacity.
+                (read(" width").unwrap(), read("fill-opacity").unwrap_or(1.0))
+            })
+            .collect();
+        let wide = |low: f64, high: f64| -> f64 {
+            shades
+                .iter()
+                .filter(|(_, shade)| (low..=high).contains(shade))
+                .map(|(width, _)| width)
+                .sum()
+        };
+        // A third of what is marked at each; a pixel or two at the joins is
+        // at none of them.
+        let all = wide(0.0, 1.0);
+        assert!(all > 700.0, "{all}");
+        for (low, high) in [(0.45, 0.6), (0.9, 1.0), (0.2, 0.35)] {
+            let third = wide(low, high);
+            assert!((third - all / 3.0).abs() < 4.0, "{low}: {third} of {all}");
+        }
     }
 
     #[test]

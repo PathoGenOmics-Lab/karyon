@@ -1241,11 +1241,10 @@ impl Kind {
 
     /// Whether `--max-rows` means anything here.
     ///
-    /// The tracks that stack one row per record and cap themselves. A track
-    /// whose rows come from its data rather than from a cap, a feature track
-    /// packing what fits, is not one of them: it has no cap to move.
+    /// The tracks that stack one row per record and cap themselves, and an
+    /// annotation, which past its cap folds into a row for each strand.
     ///
-    /// A tree is here and answers differently from the other five. They stop
+    /// A tree is here and answers differently from the others. They stop
     /// opening rows and count what they left out, which a tree cannot do: a
     /// tip is not interchangeable with the tip below it and cutting the list
     /// would cut a clade in half. So it collapses the smallest clades instead
@@ -1254,7 +1253,13 @@ impl Kind {
     fn takes_max_rows(self) -> bool {
         matches!(
             self,
-            Kind::Pileup | Kind::Msa | Kind::Snps | Kind::Genotypes | Kind::Bisulfite | Kind::Tree
+            Kind::Pileup
+                | Kind::Msa
+                | Kind::Snps
+                | Kind::Genotypes
+                | Kind::Bisulfite
+                | Kind::Tree
+                | Kind::Features
         )
     }
 
@@ -1981,10 +1986,10 @@ pub enum TreeSupport {
 
 /// What `--max-rows` was given.
 ///
-/// The tracks that stack rows cap themselves, at forty, and say how many they
-/// left out. The cap is there because a pile a thousand deep draws off the
-/// bottom of the page, and it is worth moving because forty is a guess about
-/// the reader's screen rather than about their data.
+/// The tracks that stack rows cap themselves, a pileup at forty, and say how
+/// many they left out. The cap is there because a pile a thousand deep draws
+/// off the bottom of the page, and it is worth moving because forty is a guess
+/// about the reader's screen rather than about their data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowCap {
     /// A number of rows, at least one.
@@ -6002,18 +6007,16 @@ mod tests {
             // because a tip is not interchangeable with the tip below it and
             // cutting the list would cut a clade in half.
             "--tree t.nwk",
+            // And an annotation folds into a row for each strand, where most
+            // of it is too narrow to be told apart.
+            "--features g.bed",
         ] {
             let line = format!("chr1:1-1000 {good} --max-rows 5");
             assert!(parse(&args(&line)).is_ok(), "{good} should take --max-rows");
         }
-        // A feature track packs into as many rows as its data needs and has no
-        // cap to move, so the flag would be accepted and do nothing.
-        for bad in [
-            "--features g.bed",
-            "--coverage d.bg",
-            "--logo a.fa",
-            "--tanglegram t.nwk",
-        ] {
+        // The others have no cap to move, so the flag would be accepted and do
+        // nothing.
+        for bad in ["--coverage d.bg", "--logo a.fa", "--tanglegram t.nwk"] {
             let line = format!("chr1:1-1000 {bad} --max-rows 5");
             let error = parse(&args(&line)).unwrap_err();
             assert!(

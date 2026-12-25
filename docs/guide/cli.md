@@ -384,7 +384,7 @@ takes.
 | `--min-total <N>` | a whole number of samples from 1 | `--frequencies` | every time drawn |
 | `--counts` | nothing | `--frequencies` | frequencies |
 | `--row-height <PX>` | pixels above 0 | `--features`, `--msa`, `--snps`, `--matrix`, `--heatmap`, `--genotypes`, `--pileup`, `--orfs`, `--tree`, `--tanglegram`, `--clades`, `--split-reads`, `--bisulfite`, `--domains` | the track's own |
-| `--max-rows <N|all>` | a number of rows from 1, or `all` | `--pileup`, `--msa`, `--snps`, `--genotypes`, `--bisulfite`, `--tree` | 40 for the first five; no cap on a tree |
+| `--max-rows <N|all>` | a number of rows from 1, or `all` | `--pileup`, `--msa`, `--snps`, `--genotypes`, `--bisulfite`, `--tree`, `--features` | 40 for a pileup and bisulfite reads, 1,200 for the samples of `--msa`, `--snps` and `--genotypes`, 16 for `--features`; no cap on a tree |
 | `--no-names` | nothing | `--features`, `--msa`, `--snps`, `--matrix`, `--heatmap`, `--genotypes`, `--split-reads`, `--structural`, `--bisulfite`, `--domains`, `--loci`, `--clades` | names drawn |
 | `--isoforms` | nothing | `--features` | each gene once, with every exon its transcripts use |
 | `--aggregate <HOW>` | `max`, `mean` or `min`: the one value drawn for a pixel that covers many bases, which for a bigWig also picks the summary its zoom level is drawn from | `--coverage` | the profile along the lowest value of a pixel holding several, under a pale wash up to the highest, keyed as `lowest value in a pixel` and `highest value in a pixel`; `max` on a ring |
@@ -508,21 +508,39 @@ the wrong place turns every gain into a loss.
 
 `--pileup`, `--msa`, `--snps`, `--genotypes` and `--bisulfite` stack their
 data in rows: a pileup packs its reads into rows, and the other four give each
-sequence, sample or molecule a row of its own. Each stops at 40 rows and prints
-how many it left out. `--max-rows` moves the cap, and `all` removes it:
+sequence, sample or molecule a row of its own. `--pileup` and `--bisulfite` stop
+at 40 rows and print how many they left out. `--max-rows` moves the cap, and
+`all` removes it:
 
 ```bash
 karyon chr1:1-400 --pileup reads.sam --max-rows 10 --label reads
 karyon chr1:1-400 --pileup reads.sam --max-rows all --label reads
 ```
 
-A tree has no cap unless you give one, and it answers differently: it folds its
-smallest clades into triangles until it fits, so every tip is still on the
-figure inside a triangle that says how many it holds.
+The samples of `--msa`, `--snps` and `--genotypes` are all drawn, up to 1,200 of
+them, in rows short enough to fit the page. Rows too short for a name are drawn
+without names, and the command says so. `--row-height` brings the names back, in
+a taller figure:
+
+```bash
+karyon chr1:1-400 --genotypes cohort.vcf --row-height 11
+```
+
+The rows of `--matrix` and `--heatmap` get shorter in the same way.
+
+A tree is fitted to a page too, and so are the two of `--tanglegram`. With `--max-rows` it folds its smallest
+clades into triangles until it fits, so every tip is still on the figure inside
+a triangle that says how many it holds.
 
 ```bash
 karyon --tree big.nwk --max-rows 200 --label phylogeny
 ```
+
+An annotation of a whole genome has more names than a page has room for. When
+they would take more than 16 rows and most features are too narrow to be told
+apart, `--features` draws one row for each strand, darker where the features
+cover more, and prints how short a place has to be to name each one.
+`--max-rows all` names them all.
 
 ### The row others are read against
 

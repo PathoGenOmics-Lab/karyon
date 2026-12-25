@@ -57,7 +57,7 @@ A multiple sequence alignment, row by row, painting only what disagrees with the
 | `.display(MsaDisplay::Bases)` | `Differences` only, or every residue with `Bases` (`--style differences` or `all`) | `Differences` |
 | `.coloring(MsaColoring::Residue)` | What a colour means: `Nucleotide`, `Residue` (six amino acid classes) or `Uniform` | `Nucleotide` |
 | `.compare_to(0)` | Reads every row against this row instead of the consensus (`--compare-to NAME`) | the consensus |
-| `.max_rows(Some(100))` | Caps the rows drawn; `None` lifts the cap (`--max-rows`) | `Some(40)` |
+| `.max_rows(Some(100))` | Caps the rows drawn; `None` lifts the cap (`--max-rows`) | `Some(40)`; 1,200 on the command line |
 | `.show_names(false)` | Shows or hides sequence names (`--no-names`) | shown |
 | `.show_letters(false)` | Shows or hides residue letters once a column is wide enough | shown |
 | `.match_color("#e5e7eb")` | Colour of a cell that agrees with the comparison row | from the theme |

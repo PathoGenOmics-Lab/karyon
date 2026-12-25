@@ -872,6 +872,9 @@ pub(crate) fn draw_column(
             height,
             value,
         } = *row;
+        // A corner of two pixels on a row of three is all corner.
+        let radius = ctx.theme.corner_radius.min(2.0);
+        let radius = if height < 6.0 { 0.0 } else { radius };
         let fill = domain.color(column, value, ctx.theme);
         let displayed = value.map(ToString::to_string);
         let title = match &displayed {
@@ -882,14 +885,8 @@ pub(crate) fn draw_column(
         match style {
             TraitStyle::Strip => {
                 if let Some(fill) = &fill {
-                    ctx.svg.rect_rounded(
-                        x,
-                        y,
-                        column.width,
-                        height,
-                        ctx.theme.corner_radius.min(2.0),
-                        fill,
-                    );
+                    ctx.svg
+                        .rect_rounded(x, y, column.width, height, radius, fill);
                 } else {
                     ctx.svg.rect_outline(
                         x,
@@ -916,7 +913,7 @@ pub(crate) fn draw_column(
                         y,
                         column.width * fraction,
                         height,
-                        ctx.theme.corner_radius.min(2.0),
+                        radius,
                         fill.as_deref().unwrap_or(&ctx.theme.accent),
                     );
                 }

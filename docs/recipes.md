@@ -357,8 +357,8 @@ karyon --snps core.aln --label isolates -o sites.svg
   alignment; in the library, `SnpTrack::offset` shifts it onto the genome.
 - The panel places its own columns, so the region is only a label here.
 - `--traits sheet.tsv` draws what is known about each sample as strips beside
-  the rows, and `--max-rows` sets how many rows are drawn before the rest are
-  counted.
+  the rows. The rows get shorter as there are more samples; `--row-height` sets
+  their height, and `--max-rows` draws only so many and counts the rest.
 
 ### A tree beside the variable sites
 

@@ -719,14 +719,17 @@ pub(super) fn draw_trait_columns(
         // the nodes the walk placed once left forty rows of lineage as forty
         // empty outlines.
         let domain = tree_domain(tree, &column.key, *dealt);
+        // The space between two rows is a pixel of each, and two of three
+        // pixels left the column a pattern of stripes on white.
+        let inset = if row_pitch < 6.0 { 0.0 } else { 1.0 };
         let rows: Vec<TraitRow<'_>> = names
             .iter()
             .zip(&scene.terminals)
             .enumerate()
             .map(|(row, (name, node))| TraitRow {
                 name,
-                top: area.y + row as f64 * row_pitch + 1.0,
-                height: (row_pitch - 2.0).max(1.0),
+                top: area.y + row as f64 * row_pitch + inset,
+                height: (row_pitch - 2.0 * inset).max(1.0),
                 value: row_annotation(tree, *node, &column.key, collapsed),
             })
             .collect();

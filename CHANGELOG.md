@@ -1426,6 +1426,21 @@ list of what was added.
 
 ### Changed
 
+- An annotation with more names than a page has room for is drawn as a row for
+  each strand, darker where its genes cover more. Four thousand genes of a whole
+  genome were 370 rows of names, a figure 6,300 pixels tall, and are two rows
+  now. It happens past 16 rows, where most features are too narrow to be told
+  apart; `FeatureTrack::max_rows` and `--max-rows` move the cap or lift it.
+- The command line draws every sample of `--genotypes`, `--msa` and `--snps`, up
+  to 1,200, in rows that get shorter as there are more. Of two hundred samples it
+  drew the first forty and counted the rest. Rows too short for a name are drawn
+  without, as those of `--matrix` and `--heatmap` are, and `--row-height` brings
+  the names back.
+- The command line fits a tree to a page, and so the two of a tanglegram. Four
+  hundred tips were 6,100 pixels tall and are 1,400, without names past 185 tips
+  or so unless `--row-height` is given. The library's defaults are as they were.
+- The pooled cells of a `GenotypeTrack` have no tooltip of their own in a row
+  under six pixels, where the row's tooltip is what a pointer reaches.
 - A figure named with no `-o`, several places joined by commas, a span written as
   three words and a figure for a folder that is not there are each answered with
   what to write. The first three were a gene no file names.
